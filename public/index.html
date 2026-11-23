@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f6f3ed">
+  <title>Echidna · Session workspace</title>
+  <link rel="icon" href="./mark.svg#light" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./panels.css">
+  <script type="module" src="./layout.js"></script>
+  <script type="module" src="./client.js"></script>
+</head>
+<body>
+  <svg class="icon-sheet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="m2.5 9 9.5-7 9.5 7v12h-6.2v-8H8.7v8H2.5z"/></symbol>
+    <symbol id="i-requests" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13"/><g fill="currentColor" stroke="none"><circle cx="3" cy="5" r="1.35"/><circle cx="3" cy="12" r="1.35"/><circle cx="3" cy="19" r="1.35"/></g></symbol>
+    <symbol id="i-usage" viewBox="0 0 24 24"><path d="M2.5 15h3v6h-3zM10.5 9h3v12h-3zM18.5 3h3v18h-3z"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM6.7 9.3 2 12l10 5 10-5-4.7-2.7M6.7 14.4 2 17l10 5 10-5-4.7-2.6"/></symbol>
+    <symbol id="i-collapse" viewBox="0 0 24 24"><path d="m12.5 5-7 7 7 7m6-14-7 7 7 7"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-8 8M10 21H3v-7m0 7 8-8"/></symbol>
+    <symbol id="i-restore" viewBox="0 0 24 24"><path d="M21 3l-7 7m0-6v6h6M3 21l7-7m0 6v-6H4"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+  <div class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
+      <div class="brand"><img class="brand-mark" src="./mark.svg#light" alt=""><span>Echidna</span></div>
+      <button id="new-session" class="new-session" type="button" title="New session">
+        <svg class="icon"><use href="#i-plus"/></svg><span>New session</span>
+      </button>
+      <nav class="workspace-nav" aria-label="Workspace views">
+        <p class="side-heading">Workspace</p>
+        <button type="button" data-view="overview" aria-current="page" title="Overview"><svg class="icon"><use href="#i-home"/></svg><span>Overview</span></button>
+        <button type="button" data-view="requests" title="Requests"><svg class="icon"><use href="#i-requests"/></svg><span>Requests</span></button>
+        <button type="button" data-view="usage" title="Usage"><svg class="icon"><use href="#i-usage"/></svg><span>Usage</span></button>
+        <button type="button" data-view="memory" title="Memory"><svg class="icon"><use href="#i-memory"/></svg><span>Memory</span></button>
+      </nav>
+      <div class="recents">
+        <p class="side-heading" id="recent-heading">Recent sessions</p>
+        <div id="recent-sessions" aria-labelledby="recent-heading"></div>
+      </div>
+      <div class="sidebar-foot"><button id="collapse-sidebar" type="button" aria-expanded="true" aria-controls="sidebar" title="Collapse sidebar">
+        <svg class="icon"><use href="#i-collapse"/></svg><span>Collapse sidebar</span>
+      </button></div>
+    </aside>
+    <button id="drawer-scrim" type="button" tabindex="-1" aria-label="Close sidebar" hidden></button>
+    <main class="main">
+      <header class="topbar">
+        <button id="show-sidebar" class="icon-button mobile-menu" type="button" title="Open sidebar" aria-label="Open sidebar" aria-controls="sidebar" aria-expanded="false"><svg class="icon"><use href="#i-menu"/></svg></button>
+        <div class="breadcrumb"><span>Projects</span><span class="slash" aria-hidden="true">/</span><span id="project-name"></span></div>
+        <div id="connection-status" data-state="connecting" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connection-label">Connecting</span></div>
+      </header>
+      <div class="workspace-head">
+        <div class="workspace-heading"><h1 id="workspace-title">Session workspace</h1><span class="session-divider" aria-hidden="true"></span><span id="session-label"></span></div>
+        <div class="workspace-actions">
+          <div class="panel-picker-wrap">
+            <button id="add-panel" class="action-button" type="button" aria-expanded="false" aria-controls="panel-picker"><svg class="icon"><use href="#i-plus"/></svg><span>Add panel</span></button>
+            <div id="panel-picker" class="panel-picker" hidden>
+              <fieldset><legend>Visible panels</legend><div id="panel-options"></div></fieldset>
+              <button id="reset-layout" class="reset-layout" type="button">Restore default layout</button>
+            </div>
+          </div>
+          <button id="edit-layout" class="action-button" type="button" aria-pressed="true"><svg class="icon"><use href="#i-grid"/></svg><span>Done editing</span></button>
+          <button id="return-overview" class="action-button" type="button" hidden><svg class="icon"><use href="#i-grid"/></svg><span>Back to overview</span></button>
+        </div>
+      </div>
+      <div class="panel-stage">
+        <div id="panel-grid" class="panel-grid" aria-label="Workspace panels">
+          <section class="panel" data-panel="requests" aria-labelledby="requests-title">
+            <header class="panel-head"><h2 id="requests-title">Request inspector</h2></header>
+            <div id="requests-content" class="panel-content"></div>
+          </section>
+          <section class="panel" data-panel="usage" aria-labelledby="usage-title">
+            <header class="panel-head"><h2 id="usage-title">Token usage</h2></header>
+            <div id="usage-content" class="panel-content"></div>
+          </section>
+          <section class="panel" data-panel="conversation" aria-labelledby="conversation-title">
+            <header class="panel-head"><h2 id="conversation-title">Conversation</h2></header>
+            <div id="conversation-content" class="panel-content"></div>
+          </section>
+          <section class="panel" data-panel="memory" aria-labelledby="memory-title">
+            <header class="panel-head"><h2 id="memory-title">Memory editor</h2></header>
+            <div id="memory-content" class="panel-content"></div>
+          </section>
+        </div>
+        <div id="empty-layout" class="empty-layout" hidden><p>Choose a panel for your workspace.</p><button id="empty-add" class="action-button" type="button">Add panel</button></div>
+      </div>
+    </main>
+  </div>
+  <p id="move-help" class="sr-only">Drag onto another panel or use the arrow keys to move this panel.</p>
+  <p id="resize-help" class="sr-only">Drag or use the arrow keys to resize this panel.</p>
+  <div id="layout-feedback" role="status" class="sr-only"></div>
+</body>
+</html>
