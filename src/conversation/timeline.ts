@@ -1,0 +1,171 @@
+import {node as el} from '../dom.js';
+import { attention, label, stamp } from './presentation.js';
+import { richText } from './rich-text.js';
+import { frameState, sameEvent, updateTool } from './tool-activity.js';
+import type { Message, ChatMessage } from '../../shared/conversation.js';
+import type { Options, ListChildren, OnError, ReadOutput, Row, SessionView, Timeline, ToolElement, ToolRecord } from './types.js';
+
+function chatRow(item: ChatMessage, onError: OnError) {
+  const row = el('article', 'chat-entry ' + item.role), head = el('header', '');
+  head.append(el('strong', '', {user:'You', assistant:'Echidna', system:'CLI'}[item.role]));
+  if (item.time) head.append(stamp(item.time));
+  if (item.role === 'assistant') {
+    const state = el('small', 'message-state', label(item.state));
+    state.hidden = !item.state;
+    head.append(state);
+  }
+  const body = el('div', 'message-body');
+  if (item.role === 'system') body.textContent = item.text;
+  else richText(body, item.text, onError);
+  row.append(head);
+  if (item.image_name || item.image_artifact) row.append(el('span', 'chat-image-name', item.image_name || 'Image attachment'));
+  row.append(body);
+  return row;
+}
+
+function project(messages: Message[]) {
+  const rows: Row[] = [];
+  let activity: Timeline | undefined, command = false, stopped = false;
+  const openTools = new Map<string, ToolRecord>();
+  for (const msg of messages) {
+    if (msg.role === 'user') {
+      activity = undefined;
+      openTools.clear();
+      command = msg.text.startsWith('/') && !msg.text.includes('\n');
+      stopped = false;
+    }
+    if (msg.role === 'tool' || msg.role === 'activity' || msg.role === 'summary') {
+      if (!activity) {
+        activity = {role:'timeline', items:[]};
+        rows.push(activity);
+      }
+      if (msg.role !== 'tool') {
+        activity.items.push(msg);
+        continue;
+      }
+      let tool = openTools.get(msg.call_id);
+      if (!tool || msg.stage === 'started') {
+        tool = {role:'tool', name:msg.name, frames:[]};
+        activity.items.push(tool);
+        if (msg.call_id) openTools.set(msg.call_id, tool);
+      }
+      tool.frames.push(msg);
+      if (msg.stage === 'recorded' || msg.stage === 'unknown') openTools.delete(msg.call_id);
+      continue;
+    }
+    if (msg.role === 'system') {
+      if (msg.state === 'stopped') stopped = true;
+      const notice = ['error','stopped','cancelled'].includes(msg.state || '') ||
+        msg.state === null && msg.text.startsWith('Task input not accepted or saved:');
+      const reply = msg.time && (command || stopped) && (msg.state === null || msg.state === 'diagnostic') &&
+        msg.text.trim() && !msg.text.startsWith('[request budget]');
+      if (!notice && !reply) continue;
+    } else if (msg.role !== 'assistant' && msg.role !== 'user') continue;
+    rows.push(msg);
+  }
+  return rows;
+}
+
+function activityCard() {
+  const box = el('details', 'chat-activity');
+  const heading = el('summary', 'activity-head');
+  heading.append(el('strong', '', 'Activity'), el('span', 'activity-count'));
+  box.append(heading, el('div', 'activity-list'));
+  return box;
+}
+
+function updateActivity(box: Element, group: Timeline, old: Timeline | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
+  let calls = 0, samples = 0, problem = false, latest = '';
+  const list = box.lastElementChild!;
+  group.items.forEach((item, i) => {
+    const previous = old?.items[i], existing = list.children[i];
+    let view: HTMLElement;
+    if (item.role === 'tool') {
+      calls++;
+      problem ||= item.frames.some(m => attention.has(m.state || ''));
+      latest = (item.name || 'Tool') + ' · ' + frameState(item.frames[item.frames.length - 1]);
+      if (existing && previous?.role === 'tool' && previous.name === item.name && previous.frames[0].call_id === item.frames[0].call_id) {
+        updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren);
+        return;
+      }
+      const detail = el('details', 'tool-record');
+      updateTool(detail, item, undefined, onReadOutput, onListChildren);
+      view = detail;
+    } else {
+      const sample = item.role === 'activity' && item.kind === 'sample';
+      if (sample) samples++;
+      problem ||= attention.has(item.state || '');
+      latest = item.role === 'summary' ? 'Reasoning summary' : item.text;
+      if (sameEvent(previous, item)) return;
+      if (item.role === 'summary') {
+        view = el('section', 'reasoning-summary');
+        view.append(el('strong', '', 'Reasoning summary'), el('div', '', item.text));
+      } else {
+        view = el('div', sample ? 'activity-sample' : 'activity-notice');
+        view.append(el('span', '', item.text));
+        if (item.time) view.append(stamp(item.time));
+      }
+    }
+    if (existing) existing.replaceWith(view);
+    else list.append(view);
+  });
+  const summary = box.querySelector('.activity-count')!;
+  let count = [samples ? samples + (samples === 1 ? ' model request' : ' model requests') : '',
+    calls ? calls + (calls === 1 ? ' tool call' : ' tool calls') : ''].filter(Boolean).join(' · ');
+  const hasSummary = group.items.some(item => item.role === 'summary');
+  if (hasSummary) count = [count, 'Summary'].filter(Boolean).join(' · ');
+  summary.textContent = problem ? [count, 'Needs attention'].filter(Boolean).join(' · ') : group.live ? latest : count || latest;
+  summary.classList.toggle('attention', problem);
+}
+
+export function updateSelectionProgress(element: HTMLElement, {messages, session, connected, ready}: SessionView & {messages: Message[]}, realtime: boolean) {
+  const current = messages.findLast(
+    m => m.role === 'user' || (m.role === 'activity' && m.kind === 'sample')
+  );
+  element.hidden = !(realtime && session && connected && !ready && current?.role === 'activity' &&
+    current.provider_role === 'task selection' && current.state === 'started');
+}
+
+export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren}: Options) {
+  let previous: Row[] = [];
+  return (messages: Message[], {switched, ready, connected, session}: SessionView & {switched: boolean}) => {
+    const pinned = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 56;
+    const rows = project(messages);
+    if (switched || !previous.length) {
+      transcript.replaceChildren();
+      previous = [];
+    }
+    if (!rows.length) {
+      transcript.replaceChildren(el('p', 'panel-hint', session ? 'No messages in this session yet.' : 'Start a session to begin a conversation.'));
+    } else {
+      const lastUser = rows.findLastIndex(item => item.role === 'user');
+      rows.forEach((item, i) => {
+        const old = previous[i], existing = transcript.children[i];
+        if (item.role === 'timeline') {
+          item.live = connected && !ready && i > lastUser;
+          const reuse = old?.role === 'timeline';
+          const card = reuse ? existing : activityCard();
+          updateActivity(card, item, reuse ? old : undefined, onReadOutput, onListChildren);
+          if (!reuse) {
+            if (existing) existing.replaceWith(card);
+            else transcript.append(card);
+          }
+        } else if (!sameEvent(old, item)) {
+          if (item.role === 'assistant' && old?.role === 'assistant' && old.time === item.time) {
+            const state = existing.querySelector<HTMLElement>('.message-state')!;
+            state.textContent = label(item.state);
+            state.hidden = !item.state;
+            if (old.text !== item.text) richText(existing.lastElementChild!, item.text, onError);
+            return;
+          }
+          const view = chatRow(item, onError);
+          if (existing) existing.replaceWith(view);
+          else transcript.append(view);
+        }
+      });
+      while (transcript.children.length > rows.length) transcript.lastElementChild!.remove();
+    }
+    if (switched || pinned) transcript.scrollTop = transcript.scrollHeight;
+    previous = rows;
+  };
+}

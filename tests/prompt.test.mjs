@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { promptMessages } from '../public/prompt.mjs';
+import { promptMessages } from '../public/assets/requests/prompt.js';
 
 const prompt = 'Summarize the field notes.';
 const transcript = [{role: 'user', text: prompt}];

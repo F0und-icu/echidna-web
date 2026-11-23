@@ -1,0 +1,82 @@
+export const NOTES = 'The team finished the first draft. The next review is on Friday.';
+export const CORE = '# Field notes\n\n## Project decisions\n- Keep summaries concise.\n- Review the draft on Friday.\n';
+export const CHECK_TASK = 'Run the two release checks and show the JSON result.';
+export const CHECK_ANSWER = 'Both release checks completed.\n\n```json\n{"checks": 2, "status": "passed"}\n```';
+export const CHECK_SUMMARY = 'I will compare both command results before reporting the release status.';
+export const IMAGE_ANSWER = 'The offline demo received the attached image.';
+const candidatesPrefix = 'TASK_CONTEXT_CANDIDATES_V1\n';
+
+interface DemoPart { type?: string; text?: string }
+interface DemoInput { type?: string; role?: string; content?: DemoPart[]; call_id?: string; output?: string }
+export interface DemoRequest { input: DemoInput[]; tools?: unknown[]; instructions?: string }
+export type DemoEvent =
+  | {type:'response.output_text.delta'; delta:string}
+  | {type:'response.output_item.done'; item:{type:'function_call'; call_id:string; name:string; arguments:string}}
+  | {type:'response.reasoning_summary_text.done'; output_index:number; summary_index:number; text:string}
+  | {type:'response.completed'; response:{id:string; usage:{
+      input_tokens:number; input_tokens_details:{cached_tokens:number}; output_tokens:number;
+    }}};
+
+function selection(items: DemoInput[]): string {
+  const lists = items.flatMap(item => (item.content ?? []).flatMap(part =>
+    part.text?.startsWith(candidatesPrefix) ? [part.text.slice(candidatesPrefix.length)] : []));
+  if (lists.length !== 1) throw new Error('Expected one Echidna task selection candidate list.');
+  const candidates = JSON.parse(lists[0]) as {tasks:{ref:string}[]; context:{ref:string}[]; input:{ref:string}};
+  const ref = (row: {ref:string}) => {
+    if (typeof row.ref !== 'string') throw new Error('Expected a task selection reference.');
+    return row.ref;
+  };
+  const first = candidates.tasks[0];
+  return JSON.stringify({
+    relation:first ? 'continue' : 'new',
+    focus:first ? {kind:'existing',task_ref:ref(first)} : {kind:'new_from_input',input_ref:ref(candidates.input)},
+    related_task_refs:[], required_context_refs:candidates.context.map(ref), unresolved_references:[],
+  });
+}
+
+function toolAnswer(item: DemoInput): string {
+  if (typeof item.output !== 'string' || typeof item.call_id !== 'string') throw new Error('Expected a tool result.');
+  if (item.call_id.startsWith('demo-checks-')) {
+    const batch = JSON.parse(item.output) as {status:string; output:{commands:{status:string}[]}};
+    const commands = batch.output.commands;
+    if (batch.status !== 'succeeded' || commands.length !== 2 || commands.some(c => c.status !== 'succeeded')) {
+      throw new Error('The release checks did not both complete.');
+    }
+    return CHECK_ANSWER;
+  }
+  return item.output.includes(NOTES) ? NOTES :
+    'The offline demo received the file result. The original sample notes are unavailable.';
+}
+
+export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
+  const events: DemoEvent[] = [];
+  let counts: [number, number, number] = [1240, 820, 18];
+  if (!wire.tools?.length) {
+    events.push({type:'response.output_text.delta', delta:selection(wire.input)});
+    counts = [560, 320, 48];
+  } else {
+    const latest = wire.input.findLast(item => item.type === 'function_call_output' || item.role === 'user');
+    if (!latest) throw new Error('Expected user input or a tool result.');
+    if (latest.type === 'function_call_output') {
+      events.push({type:'response.output_text.delta', delta:toolAnswer(latest)});
+      counts = [1420, 1110, 24];
+    } else if (!Array.isArray(latest.content)) {
+      throw new Error('Expected user content parts.');
+    } else if (latest.content.some(part => part.type === 'input_image')) {
+      events.push({type:'response.output_text.delta', delta:IMAGE_ANSWER});
+    } else if (latest.content.some(part => part.text === CHECK_TASK)) {
+      events.push({type:'response.reasoning_summary_text.done', output_index:0, summary_index:0, text:CHECK_SUMMARY});
+      const commands = [{argv:['printf', 'Release checks passed\\n']},
+        {argv:[process.execPath, '-e', "console.error('Review reminder')"]}];
+      events.push({type:'response.output_item.done', item:{type:'function_call', call_id:'demo-checks-' + number,
+        name:'run_commands', arguments:JSON.stringify({mode:'serial', commands})}});
+    } else {
+      events.push({type:'response.output_item.done', item:{type:'function_call', call_id:'demo-read-' + number,
+        name:'read_file', arguments:JSON.stringify({path:'field-notes.md'})}});
+    }
+  }
+  const [input_tokens, cached_tokens, output_tokens] = counts;
+  events.push({type:'response.completed', response:{id:'demo-response-' + number,
+    usage:{input_tokens, input_tokens_details:{cached_tokens}, output_tokens}}});
+  return events;
+}

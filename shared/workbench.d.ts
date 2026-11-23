@@ -1,0 +1,22 @@
+import type {Message} from './conversation.js';
+
+export interface SessionSummary { id: string; title: string; updated: string | null }
+export interface RequestSummary { id: string; role: string; state: string; time: string; detail_revision: number }
+export interface RequestDetail extends RequestSummary {
+  body: string | null; method: string | null; path: string | null; headers: Record<string, string>;
+}
+export interface TokenCounts {
+  input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reasoning_output_tokens?: number | null;
+}
+export interface Usage extends TokenCounts { audit_id: string; request_id: string | null; time: string; role: string }
+export type MemoryScope = 'project' | 'agent';
+export interface MemoryDoc {
+  scope: MemoryScope; identity: string | null; available: boolean; writable: boolean; present?: boolean;
+  text: string; revision: string; reason?: string;
+}
+export interface MemoryWrite { scope: MemoryScope; session: string | null; revision: string; text: string }
+export interface WorkspaceState {
+  project: string; session: string | null; connected: boolean; ready: boolean;
+  sessions: SessionSummary[]; messages: Message[]; requests: RequestSummary[]; usage: Usage[];
+  revision: number; demo: boolean; memory_identity: [string | null, string | null];
+}

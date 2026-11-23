@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import type {Locator, Page} from 'playwright-core';
+import type {ActivityMessage, Message, OutputStream, ToolFrame} from '../../shared/conversation.js';
+import type {ReadOutput} from '../../src/conversation/types.js';
+import {openDetails, ready, screenshot, state, submit, waitText} from './support.ts';
+
+type Renderer = typeof import('../../src/conversation/timeline.js');
+const timelinePath = '/assets/conversation/timeline.js';
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64');
+const isOpen = (locator: Locator) => locator.evaluate(el => (el as HTMLDetailsElement).open);
+
+export async function selectionChecks(page: Page) {
+  const live = (await state(page)).messages.find((m): m is ActivityMessage =>
+    m.role === 'activity' && m.kind === 'sample' && m.provider_role === 'task selection');
+  assert.equal(live?.state, 'completed', 'real selector sample observed');
+  const result = await page.evaluate(async ({live,path}) => {
+    const {updateSelectionProgress}: Renderer = await import(path);
+    const indicator = document.querySelector('.selection-progress')!.cloneNode(true) as HTMLElement;
+    const bar = indicator.querySelector('[role=progressbar]')!;
+    const show = (messages: Message[], realtime = true) => {
+      updateSelectionProgress(indicator, {session:'fixture', ready:false, connected:true, messages}, realtime);
+      return !indicator.hidden;
+    };
+    const started = {...live, state:'started'};
+    return {label:bar.getAttribute('aria-labelledby'), determinate:bar.hasAttribute('aria-valuenow'), started:show([started]),
+      stopped:['completed','rejected','interrupted','unknown'].map(state => show([{...started, state}])),
+      nextUser:show([started,{role:'user', text:'new input', state:null, time:null}]),
+      nextSample:show([started,{...started, provider_role:'primary'}]), disconnected:show([started], false)};
+  }, {live:live!,path:timelinePath});
+  assert.ok(result.label);
+  assert.equal(result.determinate, false);
+  assert.ok(result.started);
+  assert.deepEqual(result.stopped, [false,false,false,false]);
+  assert.ok(!result.nextUser && !result.nextSample && !result.disconnected);
+}
+
+export async function commandOutputChecks(page: Page) {
+  const tool = page.locator('.tool-record').filter({has:page.locator('.tool-name', {hasText:/^run_commands$/})}).first();
+  const activity = tool.locator('xpath=ancestor::details[contains(@class,"chat-activity")]');
+  if (!await isOpen(activity)) await activity.locator(':scope > summary').click();
+  if (!await isOpen(tool)) await tool.locator(':scope > summary').click();
+  const children = tool.locator('.subcommand');
+  assert.equal(await children.count(), 2);
+  assert.deepEqual(await children.evaluateAll(rows => rows.map(row => (row as HTMLDetailsElement).open)), [false,false]);
+  for (const [i,[stream,text]] of [['stdout','Release checks passed\n'], ['stderr','Review reminder\n']].entries()) {
+    const child = children.nth(i), head = child.locator(':scope > summary');
+    assert.match((await head.getAttribute('aria-label'))!, new RegExp('Subcommand ' + (i + 1) + '/2'));
+    await head.click();
+    assert.ok(await isOpen(child));
+    assert.ok(!await isOpen(children.nth(1-i)));
+    const output = child.locator('.stream-text');
+    await output.waitFor();
+    assert.equal(await output.textContent(), text);
+    const regions = child.locator('.stream-region');
+    assert.equal(await regions.count(), 1);
+    assert.equal(await regions.getAttribute('data-stream'), stream);
+    assert.equal(await child.locator('.output-exit').textContent(), 'Exit 0');
+    const original = child.locator('details.frame-source');
+    assert.equal(await original.locator('summary').textContent(), 'Original record');
+    assert.ok(!await isOpen(original));
+    assert.doesNotMatch(await child.innerText(), /truncated: false|configured deadline/);
+    await openDetails(original, true);
+    assert.ok((await original.locator('pre').innerText()).trim());
+    await openDetails(original, false);
+    await head.click();
+  }
+}
+
+export async function outputStateChecks(page: Page) {
+  // Exercise missing, partial and failed retained reads independently of the real successful fixture commands.
+  await page.evaluate(async path => {
+    const {createConversationRenderer}: Renderer = await import(path);
+    const log = document.createElement('div');
+    log.id = 'output-test';
+    document.body.append(log);
+    const calls = [0,0,0,0];
+    log.dataset.calls = calls.join(',');
+    log.dataset.single = '0';
+    const empty: OutputStream = {stream:'stdout', text:'', complete:true, retained_bytes:0, observed_bytes:0};
+    const read: ReadOutput = async (id, i) => {
+      if (id === 'single' && i === null) {
+        log.dataset.single = String(Number(log.dataset.single) + 1);
+        return {exit_code:0, streams:[{...empty, text:'one', observed_bytes:3, retained_bytes:3}]};
+      }
+      if (id !== 'batch' || i === null) throw new Error('Output read for a different command.');
+      calls[i]++;
+      log.dataset.calls = calls.join(',');
+      if (i === 0 && calls[i] === 1) throw new Error('Test read interrupted');
+      if (i === 0) return {exit_code:3, streams:[
+        {...empty, stream:'stderr', text:'err\n', complete:false, retained_bytes:4, observed_bytes:83}, empty]};
+      return {exit_code:0, streams:i === 1 ? [empty,{...empty, stream:'stderr'}] : []};
+    };
+    const render = createConversationRenderer(log, {onReadOutput:read, onError:error => { throw error; }});
+    const frames: ToolFrame[] = calls.map((_, index) => ({
+      role:'tool', stage:'child_result', time:null, state:index === 0 ? 'failed' : 'succeeded', name:'run_commands',
+      call_id:'batch', count:calls.length, index, argv:['check', String(index)], text:'fixture record',
+      ...(index === 3 && {result:{exit_code:0, stdout:'Saved observation\n', stderr:'', truncated:false}}),
+    }));
+    frames.push({role:'tool', stage:'recorded', time:null, state:'succeeded', name:'run_command', call_id:'single', text:'{}'});
+    render(frames, {session:'test', switched:true, ready:true, connected:true});
+  }, timelinePath);
+  const log = page.locator('#output-test');
+  try {
+    await openDetails(log.locator('.chat-activity'), true);
+    const tools = log.locator('.tool-record');
+    await openDetails(tools.first(), true);
+    const children = tools.first().locator('.subcommand'), failed = children.first();
+    assert.equal(await log.getAttribute('data-calls'), '0,0,0,0');
+    await openDetails(failed, true);
+    const retry = failed.locator('.output-retry');
+    await retry.waitFor();
+    assert.ok((await failed.innerText()).includes('Test read interrupted'));
+    assert.equal(await log.getAttribute('data-calls'), '1,0,0,0');
+    await retry.click();
+    await waitText(failed.locator('.stream-text'), 'err');
+    assert.equal(await failed.locator('.stream-text').textContent(), 'err\n');
+    assert.equal(await failed.locator('.output-exit').textContent(), 'Exit 3');
+    assert.match((await failed.locator('.stream-note').textContent())!, /4 of 83 bytes retained/);
+    for (const open of [false,true]) {
+      await failed.evaluate((node, open) => new Promise<void>(done => {
+        node.addEventListener('toggle', () => done(), {once:true});
+        (node as HTMLDetailsElement).open = open;
+      }), open);
+    }
+    assert.equal(await log.getAttribute('data-calls'), '2,0,0,0');
+    for (const [offset, text] of ['No output.', 'No retained output.', 'Saved observation'].entries()) {
+      const child = children.nth(offset+1);
+      await openDetails(child, true);
+      await waitText(child.locator('.output-streams'), text);
+    }
+    assert.equal(await log.getAttribute('data-calls'), '2,1,1,1');
+    assert.equal(await children.nth(1).locator('.stream-region').count(), 0);
+    assert.equal(await children.nth(3).locator('.output-label').textContent(), 'Saved preview');
+    assert.equal(await log.getAttribute('data-single'), '0');
+    await openDetails(tools.last(), true);
+    await waitText(tools.last().locator('.stream-text'), 'one');
+    assert.equal(await log.getAttribute('data-single'), '1');
+  } finally { await log.evaluate(node => node.remove()); }
+}
+
+export async function conversationChecks(page: Page, screenshots?: string) {
+  await submit(page, 'Run the two release checks and show the JSON result.');
+  const code = page.locator('.chat-entry.assistant .chat-code-block');
+  await code.waitFor();
+  await ready(page);
+  assert.equal(await code.locator('.code-language').textContent(), 'json');
+  const source = '{"checks": 2, "status": "passed"}\n';
+  assert.equal(await code.locator('code').textContent(), source);
+  await code.locator('.code-copy').click();
+  await waitText(code.locator('.code-copy'), 'Copied');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source);
+  const summary = page.locator('.reasoning-summary');
+  assert.match((await summary.textContent())!, /I will compare both command results before reporting the release status/);
+  const activity = summary.locator('xpath=ancestor::details[contains(@class,"chat-activity")]');
+  assert.ok(!await isOpen(activity));
+  await activity.locator(':scope > summary').click();
+  assert.ok(await isOpen(activity) && await activity.locator('.activity-sample').count());
+  await commandOutputChecks(page);
+  if (screenshots) {
+    const child = page.locator('.subcommand').first();
+    await openDetails(child, true);
+    await waitText(child.locator('.stream-text'), 'Release checks passed');
+    await child.evaluate(el => {
+      const log = el.closest<HTMLElement>('.conversation-log')!;
+      log.scrollTop += el.closest('.tool-record')!.getBoundingClientRect().top - log.getBoundingClientRect().top;
+    });
+    await screenshot(page, screenshots, 'conversation.png');
+  }
+  await page.locator('#image-file').setInputFiles({name:'review.png', mimeType:'image/png', buffer:png});
+  const draft = page.locator('.image-draft'), name = draft.locator('span'), input = page.locator('#message-text');
+  await page.waitForFunction(() => document.querySelector<HTMLImageElement>('.image-draft img')?.naturalWidth === 1);
+  assert.equal(await draft.isVisible(), true);
+  assert.equal(await name.textContent(), 'review.png');
+  await page.locator('.remove-image').click();
+  assert.ok(!await draft.isVisible());
+  assert.equal(await draft.locator('img').getAttribute('src'), null);
+  for (const kind of ['drop','paste'] as const) {
+    const filename = kind === 'paste' ? 'pasted.png' : 'dropped.png';
+    const handled = await input.evaluate((el, {data,kind,filename}) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(data)], filename, {type:'image/png'}));
+      const event = kind === 'paste'
+        ? new ClipboardEvent('paste', {bubbles:true,cancelable:true,clipboardData:transfer})
+        : new DragEvent('drop', {bubbles:true,cancelable:true,dataTransfer:transfer});
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, {data:[...png],kind,filename});
+    assert.ok(handled);
+    assert.equal(await name.textContent(), filename);
+  }
+  await input.fill('Inspect the attached image.');
+  const session = page.locator('#session-label'), first = (await session.textContent())!;
+  await page.locator('#new-session').click();
+  await page.waitForFunction(first => !!document.querySelector('#session-label')?.textContent &&
+    document.querySelector('#session-label')!.textContent !== first, first);
+  await ready(page);
+  assert.ok(!await draft.isVisible());
+  assert.equal(await input.inputValue(), '');
+  await page.locator('.recent-session[data-id=' + JSON.stringify(first) + ']').click();
+  await waitText(session, first);
+  await ready(page);
+  assert.ok(await draft.isVisible());
+  assert.equal(await name.textContent(), 'pasted.png');
+  assert.equal(await input.inputValue(), 'Inspect the attached image.');
+  await page.locator('.composer [type=submit]').click();
+  await waitText(page.locator('.chat-entry.assistant'), 'The offline demo received the attached image.');
+  await ready(page);
+  assert.ok(!await draft.isVisible());
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await page.locator('.chat-entry.user .chat-image-name').textContent(), 'pasted.png');
+}

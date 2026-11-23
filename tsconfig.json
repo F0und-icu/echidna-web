@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "NodeNext", "moduleResolution": "NodeNext", "types": [],
+    "strict": true, "noEmitOnError": true, "verbatimModuleSyntax": true,
+    "rootDir": "src", "outDir": "public/assets"
+  },
+  "include": ["src/**/*.ts"]
+}

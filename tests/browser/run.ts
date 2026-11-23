@@ -1,0 +1,73 @@
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {existsSync} from 'node:fs';
+import {delimiter, join, resolve} from 'node:path';
+import {createInterface} from 'node:readline';
+import {parseArgs} from 'node:util';
+import {chromium, type Browser} from 'playwright-core';
+import {billingNavigation, billingRanges, mobileBilling} from './billing.ts';
+import {commandOutputChecks, conversationChecks, outputStateChecks, selectionChecks} from './conversation.ts';
+import {desktopLayout, legacyLayout, mobileLayout, viewport} from './layout.ts';
+import {screenshot, waitText} from './support.ts';
+import {memoryChecks, requestChecks} from './workspace.ts';
+
+const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
+const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
+  ['chromium','google-chrome','chromium-browser'].map(name => join(dir,name)));
+installed.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
+const executablePath = values.chrome ?? installed.find(existsSync);
+if (!executablePath) throw new Error('Use --chrome to select an installed Chromium executable.');
+
+const args = ['dist/server/main.js', '--demo', '--port', '0'];
+if (values.binary) args.push('--binary', resolve(values.binary));
+const server = spawn(process.execPath, args, {stdio:['ignore','pipe','inherit']});
+const closed = once(server, 'close');
+const lines = createInterface({input:server.stdout});
+let browser: Browser | undefined;
+try {
+  const timeout = setTimeout(() => server.kill(), 45_000);
+  let origin: string | undefined;
+  try {
+    for await (const line of lines) {
+      origin = /^Echidna Web: (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
+      if (origin) break;
+    }
+  } finally {
+    clearTimeout(timeout);
+    lines.close();
+  }
+  if (!origin) throw new Error('The offline CLI demo did not start.');
+  browser = await chromium.launch({executablePath});
+  const context = await browser.newContext({baseURL:origin, viewport:{width:1672,height:941}, hasTouch:true});
+  await context.grantPermissions(['clipboard-read','clipboard-write'], {origin});
+  const page = await context.newPage();
+  const cdp = await context.newCDPSession(page);
+  await viewport(page, cdp, 'desktop');
+  await page.goto('/', {waitUntil:'domcontentloaded'});
+  await page.locator('#connection-status[data-state=connected]').waitFor();
+  await page.locator('.chat-entry.assistant').first().waitFor();
+  await page.locator('.prompt-message').first().waitFor();
+  await waitText(page.locator('.memory-status'), 'Saved locally');
+  await screenshot(page, values.screenshots, 'desktop.png');
+  await selectionChecks(page);
+  await requestChecks(page);
+  await conversationChecks(page, values.screenshots);
+  await outputStateChecks(page);
+  await memoryChecks(page);
+  await commandOutputChecks(page);
+  await billingNavigation(page, values.screenshots);
+  await billingRanges(page);
+  await desktopLayout(page);
+  await viewport(page, cdp, 'mobile');
+  await mobileLayout(page, cdp);
+  await mobileBilling(page);
+  await screenshot(page, values.screenshots, 'mobile.png');
+  await legacyLayout(page, cdp);
+  console.log('Passed desktop and mobile workspace checks with the offline CLI demo.');
+} finally {
+  try { await browser?.close(); }
+  finally {
+    server.kill();
+    await closed;
+  }
+}
