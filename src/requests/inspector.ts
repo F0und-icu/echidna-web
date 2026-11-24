@@ -2,6 +2,7 @@ import type {WorkspaceState, RequestDetail} from '../../shared/workbench.js';
 import {promptMessages, type PromptMessage} from './prompt.js';
 import {at, node, readable} from '../dom.js';
 import {api} from '../api.js';
+import {renderMarkdown} from '../guidance/markdown.js';
 
 const clock = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
 const timeLabel = (value:string) => value ? clock.format(new Date(value)) : '—';
@@ -9,18 +10,28 @@ const timeLabel = (value:string) => value ? clock.format(new Date(value)) : '—
 export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>void) {
   let state: WorkspaceState;
   requests.innerHTML = `
-    <div class="request-sidebar"><h3>Requests</h3><div class="request-list" aria-label="Requests, newest first"></div></div>
+    <div class="request-sidebar"><h3>Requests</h3><div class="request-list" aria-label="Requests, newest first"><p class="panel-hint">No requests yet.</p></div></div>
     <div class="request-detail"><div class="request-toolbar"><h3>Sent prompt</h3>
-    <button type="button" class="small-button request-copy" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M7 4H4v13h10v-3M7 2h6l3 3v9H7z"/></svg><span>Copy</span></button></div>
+    <button type="button" class="small-button request-copy" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M7 4H4v13h10v-3M7 2h6l3 3v9H7z"/><path class="copy-check" d="m3.5 10 4.25 4.25 8.75-9"/></svg><span aria-live="polite">Copy</span></button></div>
     <div class="request-data" aria-label="Sent prompt by role" tabindex="0"></div></div>`;
   const reqList = at('.request-list', requests), reqData = at('.request-data', requests);
-  const copyBtn = at<HTMLButtonElement>('.request-copy', requests);
+  const emptyRequests = at('.panel-hint', reqList);
+  const copyBtn = at<HTMLButtonElement>('.request-copy', requests), copyLabel = at('span', copyBtn);
   let selectedId: string | undefined, followLatest = true, requestKey = '', detailSerial = 0, shownPrompt: PromptMessage[] = [];
+  let copyTimer: number | undefined;
+
+  function resetCopy() {
+    if (copyTimer === undefined) return;
+    window.clearTimeout(copyTimer);
+    copyTimer = undefined;
+    copyBtn.classList.remove('copied');
+    copyLabel.textContent = 'Copy';
+  }
 
   function renderPrompt(messages: PromptMessage[], hint:string, retry = false) {
     shownPrompt = messages;
     copyBtn.disabled = !messages.length;
-    at('span', copyBtn).textContent = 'Copy';
+    resetCopy();
     reqData.replaceChildren();
     reqData.scrollTop = 0;
     if (!messages.length) {
@@ -34,8 +45,9 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     }
     const fragment = document.createDocumentFragment();
     for (const msg of messages) {
-      const section = node('section', 'prompt-message', '');
-      section.append(node('h4', '', readable(msg.role)), node('pre', '', msg.text));
+      const section = node('section', 'prompt-message'), body = node('div', 'markdown-body');
+      renderMarkdown(body, msg.text);
+      section.append(node('h4', '', readable(msg.role)), body);
       fragment.append(section);
     }
     reqData.append(fragment);
@@ -47,7 +59,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     selectedId = id;
     markRequest();
     const req = state.requests.find(r => r.id === id);
-    const key = JSON.stringify([state.session, id, req?.state, req?.detail_revision]);
+    const key = JSON.stringify([state.session, id, req?.detail_revision]);
     if (requestKey === key) return;
     requestKey = key;
     const serial = ++detailSerial;
@@ -69,17 +81,23 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     state = next;
     if (!changed) return;
     if (switched) followLatest = true;
-    const fragment = document.createDocumentFragment();
-    for (let i = state.requests.length - 1; i >= 0; i--) {
-      const req = state.requests[i], btn = node('button', 'request-item', '');
-      btn.type = 'button';
-      btn.dataset.id = req.id;
+    const existing = new Map(Array.from(reqList.querySelectorAll('button'), btn => [btn.dataset.id, btn]));
+    emptyRequests.hidden = !!state.requests.length;
+    let nextRow = emptyRequests;
+    for (const [i, req] of state.requests.entries()) {
+      let btn = existing.get(req.id);
+      if (btn) existing.delete(req.id);
+      else {
+        btn = node('button', 'request-item');
+        btn.type = 'button';
+        btn.dataset.id = req.id;
+        btn.append(node('code', '', '#' + String(i + 1).padStart(3, '0')), node('span', '', readable(req.role)), node('time', '', timeLabel(req.time)));
+      }
       btn.title = [req.id, readable(req.role), req.state].filter(Boolean).join(' · ');
-      btn.append(node('code', '', '#' + String(i + 1).padStart(3, '0')), node('span', '', readable(req.role)), node('time', '', timeLabel(req.time)));
-      fragment.append(btn);
+      if (btn.nextElementSibling !== nextRow) reqList.insertBefore(btn, nextRow);
+      nextRow = btn;
     }
-    if (!state.requests.length) fragment.append(node('p', 'panel-hint', 'No requests yet.'));
-    reqList.replaceChildren(fragment);
+    for (const removed of existing.values()) removed.remove();
     if (followLatest || !state.requests.some(r => r.id === selectedId)) selectedId = state.requests.at(-1)?.id;
     void selectRequest(selectedId);
   }
@@ -94,7 +112,12 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     const text = current.map(msg => readable(msg.role) + '\n' + msg.text).join('\n\n');
     try {
       await navigator.clipboard.writeText(text);
-      if (shownPrompt === current) at('span', copyBtn).textContent = 'Copied';
+      if (shownPrompt === current) {
+        window.clearTimeout(copyTimer);
+        copyBtn.classList.add('copied');
+        copyLabel.textContent = 'Copied';
+        copyTimer = window.setTimeout(resetCopy, 1800);
+      }
     } catch (err) {
       showError(err);
     }

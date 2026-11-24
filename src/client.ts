@@ -5,6 +5,8 @@ import {setupConversation} from './conversation/panel.js';
 import {setupRequests} from './requests/inspector.js';
 import {setupStatement} from './usage/statement.js';
 import {setupMemory} from './memory/editor.js';
+import {setupConfiguration} from './configuration/editor.js';
+import {setupGuidance} from './guidance/editor.js';
 
 const errorBar = node('div', 'client-error'), errorText = node('span');
 const retryRead = node('button', 'small-button', 'Retry connection');
@@ -24,14 +26,60 @@ function showError(error: unknown, connection = false) {
 let state: WorkspaceState | undefined, realtime = false, stateFailed = false, acting = false;
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
 const billingPage = at('#billing-page');
-const renderStatement = setupStatement(billingPage);
-let statementDirty = true;
-function refreshStatement() {
-  if (!state || billingPage.hidden || !statementDirty) return;
-  const {project, session, requests, usage} = state;
-  renderStatement({project, session, requests, usage});
-  statementDirty = false;
+const configurationPage = at('#configuration-page'), workspacePanels = at('#workspace-panels');
+const configuration = setupConfiguration(configurationPage);
+const guidancePage = at('#guidance-page');
+const guidance = setupGuidance(guidancePage);
+const receiptView = at('#receipt-view'), dailyView = at('#daily-view');
+const receiptStage = at('#receipt-stage'), directory = at('#task-directory');
+const renderStatement = setupStatement(receiptView);
+let daily: ReturnType<typeof import('./usage/daily.js').setupDailyUsage> | undefined;
+let taskBills: ReturnType<typeof import('./usage/task-bill.js').setupTaskBills> | undefined;
+let bill: 'task' | 'session' | 'daily' | null = null;
+const billingLinks = billingPage.querySelectorAll<HTMLAnchorElement>('.billing-views a');
+async function selectBillingView() {
+  const param = new URLSearchParams(location.search).get('view');
+  const next = billingPage.hidden ? null : param === 'daily' || param === 'session' ? param : 'task';
+  if (bill === next) return;
+  bill = next;
+  taskBills?.hide();
+  daily?.hide();
+  billingPage.scrollTop = 0;
+  receiptStage.hidden = next === 'daily';
+  directory.hidden = next !== 'task';
+  receiptStage.classList.toggle('task-layout', next === 'task');
+  receiptView.hidden = next !== 'session';
+  dailyView.hidden = next !== 'daily';
+  for (const link of billingLinks) {
+    if (link.dataset.bill === next) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  try {
+    if (next === 'daily') {
+      if (!daily) {
+        const {setupDailyUsage} = await import('./usage/daily.js');
+        if (dailyView.hidden) return;
+        daily ??= setupDailyUsage(dailyView);
+      }
+      await daily.show();
+    } else if (next === 'task') {
+      if (!taskBills) {
+        const {setupTaskBills} = await import('./usage/task-bill.js');
+        if (directory.hidden) return;
+        taskBills ??= setupTaskBills(directory, receiptView, renderStatement);
+      }
+      if (state) await taskBills.update(state);
+    } else if (next === 'session' && state) renderStatement(state);
+  } catch (error) { showError(error); }
 }
+for (const link of billingLinks) link.onclick = event => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  event.preventDefault();
+  if (link.href === location.href) return;
+  history.pushState(history.state, '', link.href);
+  void selectBillingView();
+};
+window.addEventListener('popstate', () => { void selectBillingView(); });
 const renderRequests = setupRequests(at('#requests-content'), showError);
 const loadMemory = setupMemory(at('#memory-content'), api<MemoryDoc>);
 const conversation = setupConversation(at('#conversation-content'), setBusy, refresh, showError);
@@ -46,7 +94,8 @@ function controls() {
     !state ? ['connecting', 'Connecting'] : !state.connected ? ['offline', 'Disconnected'] :
     state.ready ? ['connected', 'Connected'] : ['busy', conversation.selecting ? 'Selecting context' : 'Processing'];
   at('#connection-status').dataset.state = kind;
-  at('#connection-label').textContent = state?.demo ? 'Offline demo · ' + label : label;
+  const connection = at('#connection-label'), text = state?.demo ? 'Offline demo · ' + label : label;
+  if (connection.textContent !== text) connection.textContent = text;
 }
 function setBusy(value:boolean) {
   acting = value;
@@ -108,10 +157,13 @@ function refreshPanels(next: WorkspaceState, returning = false) {
   const changed = switched || rowsChanged(old.requests, next.requests, ['id','role','time','state','detail_revision']);
   renderRequests(next, switched, changed);
 }
-billingPage.addEventListener('billing-visibility', () => {
+document.addEventListener('workspace-page-change', () => {
+  void selectBillingView();
+  if (configurationPage.hidden) configuration.hide();
+  else configuration.show();
+  if (!guidancePage.hidden) void guidance.show();
   if (!state) return;
-  if (billingPage.hidden) refreshPanels(state, true);
-  else refreshStatement();
+  if (!workspacePanels.hidden) refreshPanels(state, true);
   controls();
 });
 function applyState(next: WorkspaceState) {
@@ -120,12 +172,17 @@ function applyState(next: WorkspaceState) {
   const switched = !old || old.session !== next.session;
   at('#project-name').textContent = next.project;
   at('#session-label').textContent = at('#session-label').title = next.session || '';
+  configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title, !next.connected || next.ready);
+  guidance.setSession(next.session);
   if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated'])) renderSessions(next);
-  if (billingPage.hidden) refreshPanels(next);
+  if (!workspacePanels.hidden) refreshPanels(next);
   else conversation.selection(next, realtime);
-  statementDirty ||= switched || next.project !== old.project || rowsChanged(old.requests, next.requests, ['id'])
+  const reportsChanged = switched || next.project !== old.project
     || rowsChanged(old.usage, next.usage, ['audit_id','request_id','role','time','input_tokens','output_tokens','cached_input_tokens','reasoning_output_tokens']);
-  refreshStatement();
+  const usageChanged = reportsChanged || rowsChanged(old.requests, next.requests, ['id','detail_revision']);
+  if (bill === 'task' && (reportsChanged || (next.ready && !old?.ready))) void taskBills?.update(next);
+  if (bill === 'session' && usageChanged) renderStatement(next);
+  if (bill === 'daily' && old && usageChanged) void daily?.refresh();
 }
 
 let needsRefresh = false, pendingRead: Promise<void> | null = null;
@@ -156,8 +213,12 @@ window.addEventListener('online', refresh);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     void refresh();
-    if (state && billingPage.hidden) void loadMemory(state.session, JSON.stringify(state.memory_identity));
+    if (bill === 'daily') void daily?.refresh();
+    if (state && !workspacePanels.hidden) void loadMemory(state.session, JSON.stringify(state.memory_identity));
   }
 });
 controls();
+void selectBillingView();
+if (!configurationPage.hidden) configuration.show();
+if (!guidancePage.hidden) void guidance.show();
 void refresh();

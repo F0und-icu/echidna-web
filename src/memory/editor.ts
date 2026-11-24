@@ -1,4 +1,6 @@
 import type {MemoryDoc, MemoryScope, MemoryWrite} from '../../shared/workbench.js';
+import {revealPaperContent} from '../dom.js';
+import {renderMarkdown} from '../guidance/markdown.js';
 
 type MemoryApi = (path: string, method?: 'PUT', data?: MemoryWrite) => Promise<MemoryDoc>;
 
@@ -6,15 +8,19 @@ interface EditorDocument {
   base: MemoryDoc | null;
   draft: string;
   remote: MemoryDoc | null;
-  busy: boolean;
+  busy: 'read' | 'save' | null;
   refreshQueued: boolean;
   error: string;
+  editing: boolean;
+  previewTop: number;
+  cursor?: {start: number; end: number; direction: 'forward' | 'backward' | 'none'; top: number; left: number};
 }
 
 const newDocument = (): EditorDocument => ({
-  base: null, draft: '', remote: null, busy: false, refreshQueued: false, error: ''
+  base: null, draft: '', remote: null, busy: null, refreshQueued: false, error: '', editing: false, previewTop: 0
 });
 const newDocuments = (): Record<MemoryScope, EditorDocument> => ({project: newDocument(), agent: newDocument()});
+const textareaText = (text: string) => text.replace(/\r\n?/g, '\n');
 
 function dirty(doc: EditorDocument): doc is EditorDocument & {base: MemoryDoc} {
   return !!doc.base?.available && doc.draft !== doc.base.text;
@@ -23,8 +29,10 @@ function dirty(doc: EditorDocument): doc is EditorDocument & {base: MemoryDoc} {
 export function setupMemory(root: HTMLElement, api: MemoryApi) {
   root.innerHTML = `
     <div class="panel-tabs" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button></div>
-    <div class="memory-file"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 1.5h7l5 5v12H4zM11 1.5v5h5M7 10h6m-6 3h6"/></svg>core.md</div>
-    <div class="memory-editor"><pre class="memory-lines" aria-hidden="true"></pre><div class="memory-page"><pre class="memory-paint" aria-hidden="true"></pre><textarea aria-label="Project memory Markdown" spellcheck="false" wrap="off" readonly></textarea></div></div>
+    <div class="memory-file"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 1.5h7l5 5v12H4zM11 1.5v5h5M7 10h6m-6 3h6"/></svg>core.md
+      <button type="button" class="small-button memory-mode" hidden>Edit</button></div>
+    <article class="markdown-body memory-preview" aria-label="Project memory" tabindex="0" hidden></article>
+    <div class="memory-editor" hidden><pre class="memory-lines" aria-hidden="true"></pre><div class="memory-page"><pre class="memory-paint" aria-hidden="true"></pre><textarea aria-label="Project memory Markdown" spellcheck="false" wrap="off" readonly></textarea></div></div>
     <p class="panel-hint memory-hint" hidden></p>
     <details class="memory-conflict" hidden><summary>Review changes on disk</summary>
       <pre aria-label="Latest disk version"></pre><div><button class="small-button" type="button" data-resolve="disk">Use disk version</button>
@@ -35,10 +43,12 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
   const edit = at<HTMLTextAreaElement>('textarea');
   const editor = at('.memory-editor'), hint = at('.memory-hint'), paint = at('.memory-paint'), lines = at('.memory-lines');
   const status = at('.memory-status'), save = at<HTMLButtonElement>('.memory-save');
+  const preview = at('.memory-preview'), mode = at<HTMLButtonElement>('.memory-mode');
   const reload = at<HTMLButtonElement>('.memory-reload'), conflict = at<HTMLDetailsElement>('details');
   let scope: MemoryScope = 'project';
   const draftsByIdentity = new Map<string | null, EditorDocument>();
   let session: string | null = null, binding: string | undefined, docs = newDocuments();
+  let shown: EditorDocument | undefined, previewText: string | undefined;
   function remember(doc: EditorDocument) {
     if (dirty(doc)) draftsByIdentity.set(doc.base.identity, doc);
   }
@@ -68,26 +78,49 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     const doc = docs[scope], changed = dirty(doc);
     const available = doc.base?.available;
     const writable = (doc.remote || doc.base)?.writable;
-    edit.readOnly = !writable || doc.busy;
-    editor.hidden = !available;
+    const editing = !!available && !!writable && doc.editing;
+    const enterEdit = editing && (editor.hidden || shown !== doc);
+    const enterPreview = available && !editing && (preview.hidden || shown !== doc);
+    if (shown && !editor.hidden && (!editing || shown !== doc)) {
+      shown.cursor = {start:edit.selectionStart, end:edit.selectionEnd, direction:edit.selectionDirection,
+        top:edit.scrollTop, left:edit.scrollLeft};
+    }
+    if (shown && !preview.hidden && (editing || !available || shown !== doc)) shown.previewTop = preview.scrollTop;
+    if (shown !== doc) {
+      preview.replaceChildren();
+      previewText = undefined;
+      shown = doc;
+    }
+    edit.readOnly = !editing || doc.busy === 'save';
+    editor.hidden = !editing;
+    preview.hidden = !available || editing;
+    mode.hidden = !available || !writable;
+    const modeLabel = editing ? 'Preview' : 'Edit';
+    if (mode.textContent !== modeLabel) mode.textContent = modeLabel;
+    if (!preview.hidden && previewText !== doc.draft) {
+      renderMarkdown(preview, doc.draft);
+      previewText = doc.draft;
+    }
+    if (enterPreview) preview.scrollTop = doc.previewTop;
     hint.hidden = !!available;
     hint.textContent = doc.base?.reason || doc.error || 'Loading memory…';
     let label = 'Loading…';
-    if (!doc.busy && doc.base) {
+    if (doc.busy === 'save') label = 'Saving…';
+    else if (doc.base) {
       if (doc.remote) label = writable ? 'Changed on disk' : 'Draft retained · read only';
       else if (changed) label = 'Unsaved changes';
       else if (!available) label = 'Unavailable';
       else if (!writable) label = 'Read only';
       else label = doc.base.present ? '✓  Saved locally' : 'New file · not saved';
     }
-    status.textContent = doc.error || label;
+    if (status.textContent !== (doc.error || label)) status.textContent = doc.error || label;
     status.title = (doc.remote || doc.base)?.reason || '';
     status.classList.toggle('saved', label.startsWith('✓') && !doc.error);
     status.classList.toggle('error', !!doc.error || !!doc.remote);
     save.hidden = !writable || !changed || !!doc.remote;
-    save.disabled = doc.busy;
+    save.disabled = !!doc.busy;
     reload.hidden = !doc.error;
-    reload.disabled = doc.busy;
+    reload.disabled = !!doc.busy;
     conflict.hidden = !doc.remote;
     if (doc.remote) {
       at('details pre').textContent = doc.remote.available ? doc.remote.text : (doc.remote.reason ?? null);
@@ -95,9 +128,16 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     } else {
       conflict.open = false;
     }
-    if (edit.value !== doc.draft) {
+    if (edit.value !== textareaText(doc.draft)) {
       edit.value = doc.draft;
       colorLines();
+    }
+    if (enterEdit) {
+      const cursor = doc.cursor;
+      edit.setSelectionRange(cursor?.start ?? 0, cursor?.end ?? 0, cursor?.direction);
+      edit.scrollTop = cursor?.top ?? 0;
+      edit.scrollLeft = cursor?.left ?? 0;
+      syncScroll();
     }
   }
 
@@ -107,7 +147,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       doc.refreshQueued = true;
       return;
     }
-    doc.busy = true;
+    doc.busy = 'read';
     doc.error = '';
     if (scope === key) render();
     try {
@@ -132,7 +172,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     } catch (err) {
       doc.error = err instanceof Error ? err.message : String(err);
     } finally {
-      doc.busy = false;
+      doc.busy = null;
       if (doc === docs[scope]) render();
       if (doc.refreshQueued && doc === docs[key]) {
         doc.refreshQueued = false;
@@ -147,17 +187,28 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       scope = nextScope;
       for (const btn of root.querySelectorAll('[data-scope]')) btn.setAttribute('aria-pressed', String(btn === tab));
       edit.setAttribute('aria-label', tab.textContent + ' memory Markdown');
+      preview.setAttribute('aria-label', tab.textContent + ' memory');
       render();
       void read(scope);
     };
   }
+  mode.onclick = () => {
+    const doc = docs[scope];
+    doc.editing = !doc.editing;
+    render();
+    const target = doc.editing ? edit : preview;
+    target.focus({preventScroll:true});
+    revealPaperContent(target);
+  };
   edit.oninput = () => {
-    docs[scope].draft = edit.value;
+    const doc = docs[scope], base = doc.base!.text;
+    // A textarea uses LF even when the file uses CRLF. Preserve the file's line endings on save.
+    doc.draft = edit.value === textareaText(base) ? base : edit.value.replaceAll('\n', base.match(/\r\n|\r|\n/)?.[0] ?? '\n');
     colorLines();
     render();
   };
   edit.onscroll = syncScroll;
-  edit.onkeydown = event => {
+  root.onkeydown = event => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       event.preventDefault();
       if (!save.hidden && !save.disabled) save.click();
@@ -165,25 +216,31 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
   };
   save.onclick = async () => {
     const key = scope, doc = docs[key];
-    doc.busy = true;
+    const startedOnSave = document.activeElement === save;
+    doc.busy = 'save';
     doc.error = '';
     render();
-    status.textContent = 'Saving…';
     let stale = false;
     try {
       const disk = await api('/api/memory', 'PUT', { scope: key, text: doc.draft, revision: doc.base!.revision, session });
       doc.base = disk;
       doc.draft = disk.text;
+      doc.editing = false;
     } catch (err) {
       stale = err instanceof Error && 'status' in err && err.status === 409;
       doc.error = err instanceof Error ? err.message : String(err);
     } finally {
-      doc.busy = false;
+      doc.busy = null;
       if ((stale || doc.refreshQueued) && doc === docs[key]) {
         doc.refreshQueued = false;
         await read(key, doc.error);
       }
-      if (doc === docs[scope]) render();
+      if (doc === docs[scope]) {
+        const returnFocus = document.activeElement === edit || document.activeElement === save
+          || (startedOnSave && document.activeElement === document.body);
+        render();
+        if (!doc.editing && !dirty(doc) && returnFocus) mode.focus({preventScroll:true});
+      }
     }
   };
   reload.onclick = () => read(scope);
@@ -191,11 +248,12 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     btn.onclick = () => {
       const doc = docs[scope];
       doc.base = doc.remote;
-      if (btn.dataset.resolve === 'disk') doc.draft = doc.remote!.text;
+      doc.editing = btn.dataset.resolve === 'draft';
+      if (!doc.editing) doc.draft = doc.remote!.text;
       doc.remote = null;
       doc.error = '';
       render();
-      edit.focus();
+      (doc.editing ? edit : preview).focus({preventScroll:true});
     };
   }
   window.addEventListener('beforeunload', event => {

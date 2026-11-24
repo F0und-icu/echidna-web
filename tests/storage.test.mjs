@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import test from 'node:test';
 import koffi from 'koffi';
 import {CommandOutput} from '../dist/server/storage/command-output.js';
+import {TaskLedger} from '../dist/server/storage/task-usage.js';
 import {BadRequest, Conflict} from '../dist/server/errors.js';
 import {Memory} from '../dist/server/storage/memory.js';
 
@@ -41,6 +42,31 @@ test('creating missing and empty memory preserves revision identity, exact bytes
   assert.equal(statSync(path).mode & 0o777, 0o640);
   assert.deepEqual(readFileSync(path), Buffer.from(text));
   assert.deepEqual(memory.write('project', 'fixture', 'project', text, saved.revision), saved);
+});
+
+test('task attribution requires exact source evidence and completes a partial adoption on the next read', async t => {
+  const {root,control} = project(t), session = 'test-session';
+  const folder = join(control,'sessions',session), path = join(folder,'events.jsonl');
+  mkdirSync(folder,{recursive:true});
+  const ledger = new TaskLedger(root,session);
+  const audits = ['selector','main','rejected-selector','unrecorded','other-input'];
+  const rows = [
+    {event_type:'session.task_selection_usage_recorded',payload:{request_audit_event_id:'selector',capture_event_id:'capture'}},
+    {event_type:'session.task_selection_usage_recorded',payload:{request_audit_event_id:'rejected-selector',capture_event_id:'other'}},
+    {event_type:'session.request_audit_recorded',event_id:'unrecorded',payload:{full_context_delivery_map:{content_items:[
+      {provenance:{freshness:{producer_version:'task-progress:1'},references:{source_event_refs:['boundary']}}}]}}},
+    {event_type:'session.request_audit_recorded',event_id:'other-input',payload:{full_context_delivery_map:{content_items:[
+      {provenance:{freshness:{producer_version:'task-input-time:1'},references:{source_event_refs:['boundary','unrelated']}}}]}}},
+    {event_type:'session.task_context_selected',payload:{capture_event_id:'capture',input_boundary_event_id:'boundary',input_ref:'input',
+      task_revisions:[{task_id:'focus',goal:'Field notes'},{task_id:'another-objective',goal:'Later goal'}]}},
+  ].map(row => JSON.stringify(row));
+  writeFileSync(path, rows.join('\n'));
+  assert.deepEqual((await ledger.read(audits)).tasks,[]);
+  appendFileSync(path,'\n' + JSON.stringify({event_type:'session.request_audit_recorded',event_id:'main',
+    payload:{full_context_delivery_map:{content_items:[{provenance:{freshness:{producer_version:'task-input-time:1'},
+      references:{source_event_refs:['boundary','input']}}}]}}}) + '\n');
+  const expected = {session,tasks:[{id:'focus',title:'Field notes',audit_ids:['selector','main']}]};
+  assert.deepEqual(await Promise.all([ledger.read(audits),ledger.read(audits)]),[expected,expected]);
 });
 
 test('agent namespaces, read-only scopes, and external edits', t => {

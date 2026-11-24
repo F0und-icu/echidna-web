@@ -25,7 +25,12 @@
 .chat-activity[open] > .activity-head::before, .tool-record[open] > .tool-head::before, .subcommand[open] > summary::before, .batch-frame[open] > summary::before, :is(.frame-source, .batch-records)[open] > summary::before {
   transform: translateY(-.23rem) rotate(45deg);
 }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-activity summary::before { transition: transform var(--motion-fast) var(--ease-enter); }
+}
 .activity-head { padding: .38rem .64rem; }
+.activity-head:hover { background: #eeeae1; border-radius: inherit; }
+.activity-head:focus-visible { outline-offset: -2px; border-radius: inherit; }
 .activity-head strong { color: var(--sage); font: 600 .85rem var(--sans); }
 .activity-count, .tool-state, .activity-sample, .activity-notice, .frame-head { color: var(--muted); font: .76rem/1.42 var(--sans); }
 .activity-count { margin-left: auto; text-align: right; overflow-wrap: anywhere; }

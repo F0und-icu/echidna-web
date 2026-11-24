@@ -1,10 +1,12 @@
 import {PanelCanvas} from './layout/canvas.js';
+import {icon} from './dom.js';
 import {defaultLayout, loadLayout, storeLayout, type Layout} from './layout/preferences.js';
 import {installResizeHandles} from './layout/resize.js';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const grid = byId("panel-grid");
 const panels = new Map([...grid.querySelectorAll<HTMLElement>("[data-panel]")].map(panel => [panel.dataset.panel!, panel] as const));
+const pages = new Map([...document.querySelectorAll<HTMLElement>("[data-workspace-page]")].map(page => [page.dataset.workspacePage!, page] as const));
 const names = [...panels.keys()];
 const title = (id: string) => panels.get(id)!.querySelector("h2")!.textContent!;
 const compact = matchMedia("(max-width: 960px)");
@@ -22,8 +24,12 @@ catch (error) {
   announce("Could not load saved layout. " + (error instanceof Error ? error.message : String(error)), true);
   layout = defaultLayout(names);
 }
+function pageFor(view: string | null) {
+  return view !== null && pages.has(view) ? view : null;
+}
 function locationView(): string | null {
-  if (location.pathname === '/billing') return 'billing';
+  const page = pageFor(location.pathname.slice(1));
+  if (page) return page;
   return panels.has(history.state?.panel) ? history.state.panel : null;
 }
 let focusView = locationView();
@@ -51,15 +57,7 @@ function iconButton(className: string, iconName: string | null, label: string) {
   button.className = className;
   button.title = label;
   button.setAttribute("aria-label", label);
-  if (iconName) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.classList.add("icon");
-    svg.setAttribute("aria-hidden", "true");
-    const use = document.createElementNS(svg.namespaceURI, "use");
-    use.setAttribute("href", "#i-" + iconName);
-    svg.append(use);
-    button.append(svg);
-  }
+  if (iconName) button.append(icon(iconName));
   return button;
 }
 
@@ -74,8 +72,11 @@ function setPicker(open: boolean) {
 }
 
 function setDrawer(open: boolean) {
-  const focusWasInSidebar = byId("sidebar").contains(document.activeElement);
+  const sidebar = byId("sidebar");
+  const focusWasInSidebar = sidebar.contains(document.activeElement);
+  if (open) document.body.classList.add("drawer-interacted");
   document.body.classList.toggle("sidebar-open", open);
+  sidebar.inert = drawer.matches && !open;
   document.querySelector("main")!.inert = open;
   byId("drawer-scrim").hidden = !open;
   byId("show-sidebar").setAttribute("aria-expanded", String(open));
@@ -90,17 +91,18 @@ function render() {
     if (grid.children[index] !== panel) grid.insertBefore(panel, grid.children[index]);
   }
   if (active instanceof HTMLElement && grid.contains(active) && document.activeElement !== active) active.focus({ preventScroll: true });
-  const billing = focusView === 'billing';
-  const shown = billing ? [] : focusView ? [focusView] : visiblePanels();
+  const page = pageFor(focusView);
+  const shown = page ? [] : focusView ? [focusView] : visiblePanels();
   const split = shown.length === 3 ? 1 : 2;
   const rows = [shown.slice(0, split), shown.slice(split)];
   const editing = !focusView && layout.editing;
   document.body.classList.toggle("editing", editing);
-  document.body.classList.toggle("focused-view", Boolean(focusView) && !billing);
-  byId("workspace-panels").hidden = billing;
-  byId("billing-page").hidden = !billing;
+  document.body.classList.toggle("focused-view", Boolean(focusView) && !page);
+  byId("workspace-panels").hidden = Boolean(page);
+  for (const [name, surface] of pages) surface.hidden = page !== name;
   document.body.classList.toggle("sidebar-collapsed", layout.collapsed);
-  const pageTitle = billing ? "Billing" : focusView ? title(focusView) : "Session workspace";
+  const pageTitle = page ? byId("sidebar").querySelector<HTMLElement>(`[data-view="${page}"]`)!.title :
+    focusView ? title(focusView) : "Session workspace";
   byId("workspace-title").textContent = pageTitle;
   document.title = "Echidna · " + pageTitle;
   byId("return-overview").hidden = !focusView;
@@ -142,26 +144,25 @@ function render() {
   }
   const boxes = focusView ? null : compact.matches ? layout.compactCanvas : layout.canvas;
   canvas.show(boxes);
-  if (!billing) {
+  if (!page) {
     const front = boxes && Object.keys(boxes).findLast(id => shown.includes(id));
     selectPanel(front || (selected && shown.includes(selected) ? selected : shown[0]));
   }
 }
 
 function view(id: string | null, origin?: HTMLElement, fromHistory = false) {
-  const wasBilling = focusView === "billing";
-  const billing = id === "billing";
+  const previousPage = pageFor(focusView), page = pageFor(id);
   if (!fromHistory) {
-    if (billing !== wasBilling) history.pushState({panel:id}, "", billing ? "/billing" : "/");
-    else if (!billing) history.replaceState({panel:id}, "");
+    if (page !== previousPage) history.pushState({panel:id}, "", "/" + (page ?? ""));
+    else if (!page) history.replaceState({panel:id}, "");
   }
   setPicker(false);
   setDrawer(false);
   if (id) focusReturn = origin ?? null;
   focusView = id;
   render();
-  if (billing !== wasBilling) byId("billing-page").dispatchEvent(new Event("billing-visibility"));
-  const target = billing || (wasBilling && !id) ? byId("workspace-title") :
+  if (page !== previousPage) document.dispatchEvent(new Event("workspace-page-change"));
+  const target = page || (previousPage && !id) ? byId("workspace-title") :
     id ? panels.get(id)!.querySelector<HTMLButtonElement>(".expand-panel")! : focusReturn;
   if (target?.checkVisibility()) target.focus({preventScroll:target.id === "workspace-title"});
   else if (!id) (drawer.matches ? byId("show-sidebar") : byId("overview-link")).focus();
@@ -195,7 +196,9 @@ for (const [id, panel] of panels) {
     render();
     saveLayout();
   });
-  option.append(checkbox, title(id));
+  const caption = document.createElement("span");
+  caption.textContent = title(id);
+  option.append(icon(id === "conversation" ? "persona" : id), checkbox, caption);
   byId("panel-options").append(option);
 }
 
@@ -205,7 +208,11 @@ byId("edit-layout").addEventListener("click", () => {
   render();
   saveLayout();
 });
-byId("add-panel").addEventListener("click", () => setPicker(byId("panel-picker").hidden));
+byId("add-panel").addEventListener("click", event => {
+  const open = byId("panel-picker").hidden;
+  setPicker(open);
+  if (open && event.detail === 0) byId("panel-options").querySelector("input")!.focus();
+});
 byId("empty-add").addEventListener("click", () => {
   setPicker(true);
   byId("panel-options").querySelector("input")!.focus();
@@ -241,7 +248,8 @@ byId("collapse-sidebar").addEventListener("click", () => {
 });
 byId("show-sidebar").addEventListener("click", () => {
   setDrawer(true);
-  byId("new-session").focus();
+  const currentLink = byId("sidebar").querySelector<HTMLElement>('.workspace-nav [aria-current="page"]');
+  (currentLink ?? byId("overview-link")).focus();
 });
 byId("drawer-scrim").addEventListener("click", () => {
   setDrawer(false);
@@ -250,7 +258,7 @@ byId("drawer-scrim").addEventListener("click", () => {
 byId("sidebar").addEventListener("click", event => {
   const control = event.target instanceof Element && event.target.closest("#new-session, .recent-session");
   if (control) {
-    if (focusView && (focusView !== "billing" || control.id === "new-session")) view(null);
+    if ((focusView && !pageFor(focusView)) || (focusView === "billing" && control.id === "new-session")) view(null);
     setDrawer(false);
   }
 });
@@ -259,11 +267,17 @@ document.addEventListener("pointerdown", event => {
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
+    if (document.querySelector(":popover-open, dialog:modal")) return;
     if (!byId("panel-picker").hidden) { setPicker(false); byId("add-panel").focus(); }
     else if (document.body.classList.contains("sidebar-open")) { setDrawer(false); byId("show-sidebar").focus(); }
-    else if (focusView && focusView !== "billing") view(null);
+    else if (focusView && !pageFor(focusView)) view(null);
   }
 });
 compact.addEventListener("change", render);
-drawer.addEventListener("change", () => { setDrawer(false); render(); });
+drawer.addEventListener("change", () => {
+  document.body.classList.remove("drawer-interacted");
+  setDrawer(false);
+  render();
+});
+setDrawer(false);
 render();

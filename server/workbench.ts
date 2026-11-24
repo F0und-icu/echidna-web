@@ -1,32 +1,50 @@
 import {readFileSync} from 'node:fs';
 import type {MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
+import type {ComposerEdit, ComposerSettings} from '../shared/composer.js';
 import type {Archive} from './storage/archive.js';
 import {configTable, parseConfig} from './config.js';
 import {CommandOutput} from './storage/command-output.js';
-import {Conflict} from './errors.js';
+import {TaskLedger} from './storage/task-usage.js';
+import {BadRequest, Conflict, errorMessage} from './errors.js';
+import {subscriptionCommand} from './cli/subscription.js';
+import {testMcp} from './cli/mcp-test.js';
+import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from './settings/subscription.js';
 import {WorkspaceEvents} from './http/events.js';
 import {Memory} from './storage/memory.js';
+import {mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
+import {composerSettings} from './settings/composer.js';
+import {GuidanceFiles} from './storage/guidance.js';
 import {Runtime} from './cli/runtime.js';
 
 export class Workbench {
   readonly events = new WorkspaceEvents();
   readonly runtime: Runtime;
+  private guidance?: GuidanceFiles;
   private readonly outputs: CommandOutput;
-  private readonly memory: Memory;
+  private ledger?: TaskLedger;
+  private memory: Memory;
+  private signingIn = false;
+  private testingMcp = false;
+  private queuedComposer: ComposerSettings | null = null;
   private control: Promise<unknown> = Promise.resolve();
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false) {
     this.runtime = new Runtime(binary, project, config, archive, this.events.changed);
     this.outputs = new CommandOutput(project);
-    const settings = parseConfig(readFileSync(config));
+    this.memory = this.configuredMemory(this.runtime.config);
+  }
+
+  private configuredMemory(path: string) {
+    const settings = parseConfig(readFileSync(path));
     const runtime = configTable(settings.runtime ?? {}, 'Expected a runtime configuration table.');
     const budget = configTable(runtime.context_budget ?? {}, 'Expected a context budget table.');
     // Memory validates the integer and its permitted range before using it.
-    this.memory = new Memory(project, (budget.max_core_file_bytes ?? 524288) as number);
+    return new Memory(this.runtime.project, (budget.max_core_file_bytes ?? 524288) as number);
   }
 
   state(): WorkspaceState {
-    return {...this.runtime.state(), revision:this.events.revision, demo:this.demo,
+    return {...this.runtime.state(), queuedComposer:this.queuedComposer?.session === this.runtime.session ? this.queuedComposer : null,
+      revision:this.events.revision, demo:this.demo,
       memory_identity:[this.runtime.agentId, this.runtime.effectiveScope]};
   }
 
@@ -39,15 +57,139 @@ export class Workbench {
 
   private active(id: unknown): string {
     const current = this.runtime.session;
-    if (!current || id !== current) throw new Conflict('The active session changed. Refresh the workspace.');
+    if (!current) throw new Conflict('Open a session first.');
+    if (id !== current) throw new Conflict('The active session changed. Refresh the workspace.');
     return current;
   }
 
-  switch(id: string | null) { return this.exclusive(() => this.runtime.switch(id)); }
+  switch(id: string | null, reopen = false) {
+    return this.exclusive(async () => {
+      if (reopen) {
+        this.active(id);
+        if (this.runtime.active && !this.runtime.ready) throw new Conflict('Wait for the session to be ready before reopening.');
+        if (this.runtime.appliedRevision === this.runtime.configuration.read().revision) {
+          throw new Conflict('The session already uses the saved configuration.');
+        }
+      }
+      const sameProcess = this.runtime.active && this.runtime.session === id && !reopen;
+      await this.runtime.switch(id, reopen);
+      if (!sameProcess) this.queuedComposer = null;
+      if (!sameProcess) this.memory = this.configuredMemory(this.runtime.configuration.info().path);
+    });
+  }
 
-  send(id: unknown, text: string, image?: {path:string; name:string}) {
+  settings(id: unknown, edit?: {revision:string; changes:unknown}) {
+    return this.exclusive(async () => {
+      const session = this.active(id), file = this.runtime.configuration;
+      const doc = edit ? await saveSettings(file, edit.revision, edit.changes) : readSettings(file);
+      if (edit) { this.queuedComposer = null; this.events.changed(); }
+      return {...doc, session, pendingReopen:doc.revision !== this.runtime.appliedRevision};
+    });
+  }
+
+  async testMcp(id: unknown, revision: string, server: string, changes: unknown) {
+    const candidate = await this.exclusive(() => {
+      this.active(id);
+      if (this.testingMcp) throw new Conflict('An MCP connection test is in progress.');
+      const config = mcpTestConfig(this.runtime.configuration, revision, server, changes);
+      this.testingMcp = true;
+      return config;
+    });
+    try { return await testMcp(this.runtime.binary, candidate); }
+    finally { this.testingMcp = false; }
+  }
+
+  subscription(id: unknown, provider: string, signal: AbortSignal) {
     return this.exclusive(() => {
       this.active(id);
+      const doc = this.runtime.configuration.read();
+      const providers = configTable(parseConfig(Buffer.from(doc.text)).providers);
+      const entry = Object.hasOwn(providers,provider) && configTable(providers[provider]);
+      if (!entry || !(entry.chatgpt_subscription || entry.codex_subscription)) throw new BadRequest('Select a saved subscription provider.');
+      return subscriptionCommand(this.runtime.binary,this.runtime.project,doc.path,provider,signal);
+    });
+  }
+
+  async login(id: unknown, input: SubscriptionLogin, signal: AbortSignal, authorize: (url: string) => void) {
+    const selection = await this.exclusive(async () => {
+      const session = this.active(id), file = this.runtime.configuration;
+      if (this.signingIn) throw new Conflict('A subscription sign-in is already in progress.');
+      const selection = await prepareSubscription(file,this.archive.directory,input);
+      this.signingIn = true;
+      return {...selection,session,file};
+    });
+    const {config,current,session,file,changed} = selection;
+    try {
+      const status = await authorizeSubscription(this.runtime.binary,this.runtime.project,this.archive.directory,file.origin,
+        config,input.provider,signal,authorize);
+      if (changed) await this.exclusive(async () => {
+        if (signal.aborted) throw new Conflict('Subscription request interrupted.');
+        if (this.runtime.session !== session || file.read().revision !== current.revision) {
+          throw new Conflict('Signed in. The session or settings changed, so the connection was not applied.');
+        }
+        const reopen = this.runtime.ready && this.runtime.appliedRevision === current.revision;
+        const saved = await savePatchedConfig(file,current,config);
+        this.queuedComposer = null;
+        this.events.changed();
+        if (reopen) {
+          try { await this.runtime.switch(session,true,saved.revision); }
+          catch { throw new Conflict('Signed in and settings saved. Reopen the session to apply the connection.'); }
+        }
+      });
+      return status;
+    } finally { this.signingIn = false; }
+  }
+
+  composer(id: unknown, edit?: ComposerEdit) {
+    return this.exclusive(async () => {
+      const session = this.active(id);
+      const queued = this.queuedComposer?.session === session ? this.queuedComposer : null;
+      const selection = await composerSettings(this.runtime.configuration, session, queued?.revision ?? this.runtime.appliedRevision, edit);
+      if (!edit || !selection.pendingReopen) return {...selection, queued:!!queued && !selection.pendingReopen};
+      this.queuedComposer = {...selection, pendingReopen:false, queued:true};
+      this.events.changed();
+      if (!this.runtime.ready) return this.queuedComposer;
+      await this.applyComposer(session);
+      return composerSettings(this.runtime.configuration, session, this.runtime.appliedRevision);
+    });
+  }
+
+  private async applyComposer(session: string) {
+    const selection = this.queuedComposer;
+    if (!selection || selection.session !== session) return;
+    // Apply only at an idle input boundary. A failed reopen stays visible and is not retried by the next send.
+    this.queuedComposer = null;
+    try { await this.runtime.switch(session, true, selection.revision); }
+    catch (error) {
+      this.events.changed();
+      throw new Conflict('Settings were saved. Reopening failed. Review the session in Configuration. ' + errorMessage(error), {cause:error});
+    }
+  }
+
+  private selectedGuidance(session: unknown) {
+    this.active(session);
+    const file = this.runtime.configuration;
+    if (this.guidance?.configPath !== file.info().path) {
+      this.guidance = new GuidanceFiles(file.info().path, this.runtime.binary, file.origin);
+    }
+    return this.guidance;
+  }
+
+  guidanceCatalog(session: unknown) {
+    return this.exclusive(() => this.selectedGuidance(session).list());
+  }
+  guidanceDocument(session: unknown, id: string, edit?: {text:string; revision:string}) {
+    return this.exclusive(() => {
+      const files = this.selectedGuidance(session);
+      return edit ? files.save(id, edit.text, edit.revision) : files.read(id);
+    });
+  }
+
+  send(id: unknown, text: string, image?: {path:string; name:string}) {
+    return this.exclusive(async () => {
+      const session = this.active(id);
+      if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
+      await this.applyComposer(session);
       return this.runtime.send(text, image);
     });
   }
@@ -57,6 +199,14 @@ export class Workbench {
     const name = this.runtime.commandName(call);
     if (name !== 'run_commands' && !(name === 'run_command' && child === null)) return null;
     const result = await this.outputs.read(session, call, child, name === 'run_commands' && child === null);
+    this.active(id);
+    return result;
+  }
+
+  async taskUsage(id: unknown) {
+    const session = this.active(id);
+    if (this.ledger?.session !== session) this.ledger = new TaskLedger(this.runtime.project, session);
+    const result = await this.ledger.read(this.archive.usageAuditIds(session));
     this.active(id);
     return result;
   }

@@ -1,0 +1,513 @@
+import type {SessionSettingsDoc, SettingChange, SettingField, SettingGroup} from '../../shared/settings.js';
+import type {SubscriptionAttempt} from './subscription.js';
+import type {GuidanceCatalog} from '../../shared/guidance.js';
+import {api} from '../api.js';
+import {at, icon, node, revealPaperContent} from '../dom.js';
+import {action, fieldRow, segments, type DraftValue} from './fields.js';
+import {budgetFields} from './budget.js';
+
+const descriptions: Record<string,string> = {
+  providers:'Set the model, endpoint and credentials for each provider.',
+  capabilities:'Declare the input types, features and limits supported by each model.',
+  runtime:'Adjust request limits and compaction for this session.',
+  rsi:'RSI switches belong to the Agent definition. This view shows the source file, not the saved binding of an existing session.',
+  context:'Drag a slider or enter a percentage to two decimal places.',
+  prompts:'Choose the agent definition and files used to assemble instructions.',
+  mcp:'Connect tools through local processes or HTTP endpoints.',
+};
+const singular: Record<string,string> = {
+  providers:'Provider', capabilities:'Mapping', mcp:'Server',
+};
+const categoryIcons: Record<string,string> = {
+  providers:'domains', capabilities:'grid', runtime:'settings', rsi:'persona', context:'memory', prompts:'guidance', mcp:'work',
+};
+const authLabels: Record<string,string> = {
+  api_key:'Inline API key', credential_ref:'Environment variable', chatgpt_subscription:'ChatGPT subscription',
+  codex_subscription:'Codex subscription',
+};
+const key = (path: string[]) => JSON.stringify(path);
+
+function sessionEditor(session: string) {
+  const root = node('div', 'config-sheet');
+  root.innerHTML = `
+      <header class="config-filebar">
+        <div class="config-file-icon" aria-hidden="true"><svg class="icon"><use href="#i-settings"/></svg></div>
+        <div><p>Session configuration</p><strong id="config-session-title"></strong> <span id="config-session-id"></span></div>
+        <button type="button" id="config-reload">Reload from disk</button>
+      </header>
+      <div class="config-layout">
+        <aside class="config-index"><nav id="config-category" aria-label="Settings categories"></nav></aside>
+        <section class="config-section" aria-labelledby="config-section-title">
+          <h2 id="config-section-title"></h2><p class="config-description"></p>
+          <div id="config-fields"></div>
+        </section>
+      </div>
+      <div id="config-confirm" class="config-confirm" hidden>
+        <p>Load the latest file and keep your edits, or discard them and start from disk?</p>
+        <div><button id="config-cancel" type="button">Cancel</button><button id="config-discard" type="button">Discard edits</button>
+        <button id="config-rebase" type="button">Reload and keep edits</button></div>
+      </div>
+      <footer class="config-footer"><p role="status" tabindex="-1" id="config-status"></p>
+        <div id="config-actions"><button type="button" id="config-apply" hidden>Reopen to apply</button>
+        <button type="button" id="config-save" class="config-primary" aria-keyshortcuts="Control+S Meta+S">Save changes</button></div>
+      </footer>`;
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) => at<T>(selector, root);
+  const body = find('#config-fields'), status = find('#config-status'), confirm = find('#config-confirm');
+  const pane = find('.config-section'), sessionTitle = find('#config-session-title'), sessionId = find('#config-session-id');
+  const save = find<HTMLButtonElement>('#config-save'), reload = find<HTMLButtonElement>('#config-reload');
+  const apply = find<HTMLButtonElement>('#config-apply');
+  const nav = find('#config-category'), layout = find('.config-layout');
+  const requestedSection = new URL(location.href).searchParams.get('section');
+  let section = requestedSection && Object.hasOwn(descriptions, requestedSection) ? requestedSection : 'providers';
+  let doc: SessionSettingsDoc | undefined, busy = '', message = '', error = '', stale = false, ready = false;
+  const selected = new Map<string,string>(), auth = new Map<string,string>(), expanded = new Set<string>();
+  const changes = new Map<string,SettingChange>();
+  const scrollBySection = new Map<string, number>();
+  const logins = new Map<string, SubscriptionAttempt>();
+
+  function updateStatus() {
+    const count = changes.size;
+    // Valid percentage drafts contain integer bps. Keep unfinished text local, even when its row is hidden.
+    const invalid = count && doc?.groups.find(group => group.id === 'context')?.fields.find(field =>
+      field.unit === 'bps' && typeof changes.get(key(field.path))?.value === 'string');
+    save.disabled = !count || !!invalid || !!busy || stale || !confirm.hidden;
+    reload.disabled = !!busy || !confirm.hidden;
+    apply.hidden = !doc?.pendingReopen;
+    apply.disabled = !ready || !!busy || !confirm.hidden;
+    layout.inert = !!busy || !confirm.hidden;
+    const label = busy || error || (invalid ? 'Check ' + invalid.label + ' in Context budget.' : '') || message
+      || (count ? count + (count === 1 ? ' unsaved change' : ' unsaved changes')
+      : doc?.pendingReopen ? 'Saved. Reopen this session to apply settings.' : 'All changes saved');
+    if (status.textContent !== label) status.textContent = label;
+    status.classList.toggle('config-error', !!error || !!invalid);
+    status.classList.toggle('config-dirty', !!count && !busy && !error && !invalid);
+  }
+
+  function changed() {
+    status.classList.remove('editor-saved');
+    message = '';
+    if (!stale) error = '';
+    updateStatus();
+  }
+
+  function change(field: SettingField, value: DraftValue | undefined) {
+    if (value === undefined || (value === null && !field.configured) ||
+        (value !== null && JSON.stringify(value) === JSON.stringify(field.value))) changes.delete(key(field.path));
+    else changes.set(key(field.path), {path:field.path, value});
+    changed();
+  }
+
+  function entityNames(group: SettingGroup) {
+    const names = new Set(group.fields.filter(f => f.path[0] === group.collection).map(f => f.path[1]));
+    for (const {path,value} of changes.values()) {
+      if (path[0] !== group.collection || path.length !== 2) continue;
+      if (value === null) names.delete(path[1]);
+      else names.add(path[1]);
+    }
+    return [...names].sort();
+  }
+
+  function fieldsOf(group: SettingGroup, name: string) {
+    const existing = group.fields.filter(f => f.path[0] === group.collection && f.path[1] === name);
+    return existing.length ? existing : group.template!.map(f => ({...f, path:[group.collection!, name, ...f.path]}));
+  }
+
+  function row(field: SettingField) {
+    const name = field.path.at(-1)!;
+    const ref = name === 'capability_mapping' ? 'capabilities' : undefined;
+    if (ref && field.kind === 'select') {
+      const group = doc!.groups.find(g => g.id === ref)!, ids = entityNames(group);
+      field = {...field, options:ids};
+    }
+    return fieldRow(field, changes.get(key(field.path))?.value, value => change(field, value), renderSection);
+  }
+
+  function subsection(title: string, fields: SettingField[], symbol?: string) {
+    const block = node('section', 'config-block'), heading = node('h3', '', title);
+    if (symbol) heading.prepend(icon(symbol));
+    block.append(heading, ...fields.map(row));
+    return block;
+  }
+
+  function providerFields(name: string, fields: SettingField[]) {
+    const connection = fields.filter(f => f.path[2] === 'model' || f.path[2] === 'base_url');
+    connection.sort((a, b) => Number(b.path[2] === 'model') - Number(a.path[2] === 'model'));
+    const credentials = fields.filter(f => Object.hasOwn(authLabels, f.path[2]));
+    const others = fields.filter(f => !connection.includes(f) && !credentials.includes(f));
+    const block = subsection('Authentication', []);
+    const modes = new Set(credentials.map(f => f.path[2]));
+    const configured = credentials.find(f => {
+      const edit = changes.get(key(f.path));
+      return edit ? edit.value !== null : f.configured;
+    });
+    const mode = auth.get(name) ?? configured?.path[2] ?? 'api_key';
+    const subscription = mode === 'codex_subscription' || mode === 'chatgpt_subscription';
+    body.append(subsection('Connection', subscription ? connection.filter(f => f.path[2] === 'model') : connection));
+    const wrap = node('div', 'config-row'), label = node('div', 'config-caption', 'Credential source');
+    const picker = segments('config-auth-mode', 'Credential source', [...modes].map(id => [id, authLabels[id]]), mode, value => {
+      auth.set(name, value);
+      if (value === 'chatgpt_subscription' || value === 'codex_subscription') {
+        // OAuth installs the binding after consent. Selecting a sign-in method is only a view change.
+        for (const f of credentials) changes.delete(key(f.path));
+        changes.delete(key(['providers', name, 'base_url']));
+        changed();
+      } else {
+        for (const f of credentials) {
+          if (f.path[2] !== value) change(f, null);
+          else if (changes.get(key(f.path))?.value === null) change(f, undefined);
+        }
+      }
+      renderSection();
+      find('#config-auth-mode input:checked').focus();
+    });
+    wrap.append(label, picker);
+    block.append(wrap);
+    if (subscription) {
+      const account = node('div', 'subscription-account');
+      block.append(account);
+      const creation = key(['providers',name]), create = changes.get(creation)?.value != null;
+      const login = {session, provider:name, revision:doc!.revision, kind:mode, ...(create ? {create:true} : {})} as const;
+      const bound = credentials.some(f => f.path[2] === mode && f.path[3] === 'account' && f.configured);
+      void import('./subscription.js').then(({subscriptionLogin}) => {
+        if (account.isConnected) subscriptionLogin(account, login, bound, logins, async connected => {
+          // Return through the existing page navigation, preserving this editor and its drafts.
+          if (root.isConnected) {
+            at<HTMLAnchorElement>('[data-view=configuration]').click();
+            window.focus();
+            selected.set('providers', name);
+            if (section !== 'providers') choose('providers');
+          }
+          if (connected) {
+            if (create && changes.get(creation)?.value != null) changes.delete(creation);
+            await load(changes.size ? 'rebase' : 'discard');
+          }
+        });
+      }).catch(cause => { account.textContent = cause instanceof Error ? cause.message : String(cause); });
+      if (bound) others.push(...credentials.filter(f => f.path[2] === mode && !['account','auth_store'].includes(f.path[3])));
+    } else block.append(...credentials.filter(f => f.path[2] === mode).map(row));
+    body.append(block);
+    const details = node('details', 'config-advanced'), summary = node('summary', '', 'Protocol and limits');
+    details.open = expanded.has(name);
+    details.ontoggle = () => {
+      if (details.open) expanded.add(name);
+      else expanded.delete(name);
+    };
+    details.append(summary, ...others.map(row));
+    body.append(details);
+  }
+
+  function entityBar(group: SettingGroup, names: string[], name: string | undefined) {
+    const noun = singular[group.id], bar = node('div', 'config-entities');
+    async function editServer(id?: string) {
+      try {
+        const {editMcpServer} = await import('./mcp-dialog.js');
+        if (!bar.isConnected || root.parentElement?.hidden || root.querySelector('dialog[open]')) return;
+        const occupied = new Set([...names, ...group.fields.map(field => field.path[1])]);
+        editMcpServer(root, session, doc!.revision, id, [...occupied], fieldsOf(group, id ?? ''), field => changes.get(key(field.path))?.value, (server, edits) => {
+          const path = [group.collection!, server];
+          if (!id) changes.set(key(path), {path, value:{}});
+          for (const field of fieldsOf(group, server)) change(field, edits.get(field.path.at(-1)!));
+          selected.set(group.id, server);
+          renderSection();
+          find<HTMLButtonElement>('.mcp-edit').focus();
+        });
+      } catch (cause) {
+        error = cause instanceof Error ? cause.message : String(cause);
+        updateStatus();
+      }
+    }
+    const add = action('Add ' + noun.toLowerCase(), () => {
+      if (group.id === 'mcp') { editServer(); return; }
+      const editor = node('div', 'config-entity-prompt'), input = node('input');
+      input.type = 'text';
+      input.autocomplete = 'off';
+      input.placeholder = noun + ' name';
+      input.setAttribute('aria-label', 'New ' + noun.toLowerCase() + ' name');
+      const create = () => {
+        const id = input.value.trim(), path = [group.collection!, id];
+        if (!id || names.includes(id)) {
+          input.setCustomValidity('Enter a unique ' + noun.toLowerCase() + ' name.');
+          input.reportValidity();
+          return;
+        }
+        if (changes.get(key(path))?.value === null) changes.delete(key(path));
+        else changes.set(key(path), {path, value:{}});
+        selected.set(group.id, id);
+        changed();
+        renderSection();
+      };
+      input.oninput = () => input.setCustomValidity('');
+      input.onkeydown = event => { if (event.key === 'Enter') create(); };
+      editor.append(input, action('Add', create), action('Cancel', renderSection));
+      bar.replaceChildren(editor);
+      input.focus();
+    });
+    if (name !== undefined) {
+      const label = node('span', '', noun);
+      const picker = segments('config-entity', noun, names.map(id => [id,id]), name, value => {
+        selected.set(group.id, value);
+        renderSection();
+        find('#config-entity input:checked').focus();
+      });
+      const remove = action('Remove', () => {
+        const question = node('p', '', 'Remove ' + noun.toLowerCase() + ' “' + name + '” when you save?');
+        bar.replaceChildren(question, action('Cancel', renderSection), action('Remove ' + noun.toLowerCase(), () => {
+          const path = [group.collection!, name];
+          for (const [id, edit] of changes) if (edit.path[0] === path[0] && edit.path[1] === name) changes.delete(id);
+          if (group.fields.some(f => f.path[0] === path[0] && f.path[1] === name)) changes.set(key(path), {path, value:null});
+          if (group.id === 'providers') auth.delete(name);
+          changed();
+          renderSection();
+        }));
+      });
+      remove.setAttribute('aria-label', 'Remove ' + noun.toLowerCase());
+      bar.append(label, picker);
+      if (group.id === 'mcp') bar.append(action('Edit server', () => editServer(name), 'config-text-action mcp-edit'));
+      bar.append(add, remove);
+    } else bar.append(node('span', '', 'No ' + group.title.toLowerCase() + ' configured.'), add);
+    return bar;
+  }
+
+  function renderSection() {
+    find('#config-actions').hidden = section === 'rsi';
+    if (section === 'rsi') {
+      find('#config-section-title').textContent = 'Self-improvement (RSI)';
+      find('.config-description').textContent = descriptions.rsi;
+      const view = node('div');
+      view.append(node('p', '', 'Reading the Agent definition…'));
+      body.replaceChildren(view);
+      void api<GuidanceCatalog>('/api/guidance?session=' + encodeURIComponent(session)).then(catalog => {
+        const {rsi} = catalog;
+        view.replaceChildren(node('h3', '', catalog.name));
+        for (const [label, enabled] of [['RSI',rsi.enabled], ['Persona changes',rsi.persona], ['Method changes',rsi.methods], ['Active improvement',rsi.improvement]] as const) {
+          const row = node('div', 'config-row');
+          row.append(node('span', 'config-caption', label), node('strong', '', enabled ? 'Enabled' : 'Disabled'));
+          view.append(row);
+        }
+        view.append(node('p', '', rsi.source ? 'Source: ' + rsi.source : 'Source: built-in Agent definition (read-only).'),
+          node('p', '', 'Edit [rsi] in the Agent definition to change these switches, then use a new session. Reopening or /agent reload keeps the existing session’s RSI binding.'));
+        if (rsi.fixedRulesFile) view.append(node('p', '', 'Fixed rules: ' + rsi.fixedRulesFile));
+      }).catch(cause => { view.textContent = cause instanceof Error ? cause.message : String(cause); });
+      return;
+    }
+    const group = doc!.groups.find(g => g.id === section)!;
+    find('#config-section-title').textContent = group.title;
+    find('.config-description').textContent = descriptions[section];
+    body.replaceChildren();
+    if (group.collection) {
+      const general = group.fields.filter(f => f.path[0] !== group.collection);
+      if (general.length) body.append(...general.map(row));
+      const names = entityNames(group), pref = selected.get(group.id);
+      const name = pref !== undefined && names.includes(pref) ? pref : names[0];
+      body.append(entityBar(group, names, name));
+      if (name === undefined) return;
+      const fields = fieldsOf(group, name);
+      if (section === 'providers') providerFields(name, fields);
+      else if (section === 'mcp') {
+        const endpoints = fields.filter(field => ['command','url'].includes(field.path[2]));
+        for (const field of endpoints) {
+          const edit = changes.get(key(field.path)), value = edit ? edit.value : field.value;
+          if (value) body.append(node('p', 'mcp-address', (field.path[2] === 'command' ? 'Stdio · ' : 'HTTP · ') + value));
+        }
+      }
+      else body.append(...fields.map(row));
+    } else if (section === 'context') body.append(...budgetFields(group.fields, row));
+    else body.append(...group.fields.map(row));
+  }
+
+  function choose(id: string) {
+    const switched = id !== section;
+    if (switched) scrollBySection.set(section, pane.scrollTop);
+    const top = switched ? scrollBySection.get(id) ?? 0 : pane.scrollTop;
+    section = id;
+    if (location.pathname === '/configuration' && root.isConnected) {
+      const url = new URL(location.href);
+      if (id === 'providers') url.searchParams.delete('section');
+      else url.searchParams.set('section', id);
+      history.replaceState(history.state, '', url);
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-category]')) {
+      if (button.dataset.category === id) {
+        button.setAttribute('aria-current', 'true');
+        if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft += button.getBoundingClientRect().left - nav.getBoundingClientRect().left
+          - (nav.clientWidth - button.offsetWidth) / 2;
+      }
+      else button.removeAttribute('aria-current');
+    }
+    renderSection();
+    pane.scrollTop = top;
+    if (switched) revealPaperContent(body);
+  }
+
+  function showDocument(next: SessionSettingsDoc) {
+    doc = next;
+    nav.replaceChildren();
+    for (const group of [...next.groups.filter(group => group.id !== 'profiles'), {id:'rsi',title:'Self-improvement (RSI)'}]) {
+      const button = action(group.title, () => { if (group.id !== section) choose(group.id); }, 'config-nav-item');
+      button.dataset.category = group.id;
+      button.prepend(icon(categoryIcons[group.id]));
+      nav.append(button);
+    }
+    choose(section);
+  }
+
+  async function load(mode: 'discard' | 'rebase' | 'reopened' = 'discard') {
+    busy = 'Reading settings…';
+    status.classList.remove('editor-saved');
+    message = error = '';
+    confirm.hidden = true;
+    updateStatus();
+    try {
+      const next = await api<SessionSettingsDoc>('/api/settings?session=' + encodeURIComponent(session));
+      if (mode === 'reopened' && changes.size) {
+        // Applying the saved file does not also rebase an unrelated writer's changes.
+        stale = next.revision !== doc!.revision;
+        doc = {...doc!, pendingReopen:next.pendingReopen};
+        if (stale) error = 'Changed on disk. Your edits are here. Reload to review the latest file.';
+        return;
+      }
+      if (mode === 'rebase') {
+        // A removed or newly occupied name cannot safely receive an old entity edit.
+        for (const group of next.groups.filter(g => g.collection)) {
+          const existing = new Set(group.fields.filter(f => f.path[0] === group.collection).map(f => f.path[1]));
+          for (const edit of changes.values()) {
+            if (edit.path[0] !== group.collection) continue;
+            const insert = changes.get(key(edit.path.slice(0, 2)))?.value;
+            if (insert != null ? existing.has(edit.path[1]) : !existing.has(edit.path[1])) {
+              throw new Error(group.title + ' changed on disk. Your draft is still open. Discard it to load this file.');
+            }
+          }
+        }
+        message = 'Latest file loaded. Review your edits before saving.';
+      } else {
+        changes.clear();
+        auth.clear();
+      }
+      showDocument(next);
+      stale = false;
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = '';
+      updateStatus();
+    }
+  }
+
+  save.onclick = async () => {
+    const focused = document.activeElement;
+    const row = focused?.closest<HTMLElement>('.config-row');
+    const controls = 'button,input';
+    const index = row && focused ? [...row.querySelectorAll(controls)].indexOf(focused) : -1;
+    busy = 'Validating and saving…';
+    message = error = '';
+    updateStatus();
+    try {
+      const next = await api<SessionSettingsDoc>('/api/settings', 'PUT', {session, revision:doc!.revision, changes:[...changes.values()]});
+      changes.clear();
+      auth.clear();
+      showDocument(next);
+      message = next.pendingReopen ? 'Saved. Reopen this session to apply settings.' : 'Settings saved for this session.';
+      status.classList.add('editor-saved');
+      revealPaperContent(status);
+    } catch (cause) {
+      stale = cause instanceof Error && 'status' in cause && cause.status === 409;
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = '';
+      updateStatus();
+      if (document.activeElement === document.body && root.getClientRects().length) {
+        const replacement = row && index >= 0 && body.querySelector('[data-setting=' + CSS.escape(row.dataset.setting!) + ']')
+          ?.querySelectorAll<HTMLElement>(controls)[index];
+        if (replacement) replacement.focus({preventScroll:true});
+        else if (focused === save) (save.disabled ? status : save).focus({preventScroll:true});
+      }
+    }
+  };
+  apply.onclick = async () => {
+    busy = 'Reopening session…';
+    status.classList.remove('editor-saved');
+    message = error = '';
+    updateStatus();
+    try {
+      await api('/api/session', 'POST', {id:session, reopen:true});
+      await load('reopened');
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = '';
+      updateStatus();
+    }
+  };
+  reload.onclick = () => {
+    if (!changes.size) { void load(); return; }
+    confirm.hidden = false;
+    updateStatus();
+    find('#config-cancel').focus();
+  };
+  find('#config-cancel').onclick = () => { confirm.hidden = true; updateStatus(); reload.focus(); };
+  find('#config-discard').onclick = () => void load();
+  find('#config-rebase').onclick = () => void load('rebase');
+  nav.onkeydown = event => {
+    const buttons = [...nav.querySelectorAll('button')], index = buttons.indexOf(event.target as HTMLButtonElement);
+    if (index < 0) return;
+    let next: number;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'ArrowRight': next = (index + 1) % buttons.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = buttons.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    buttons[next].click();
+    buttons[next].focus({preventScroll:true});
+  };
+  return {
+    root,
+    get dirty() { return changes.size > 0; },
+    get signingIn() { return logins.size > 0; },
+    show() { if (!busy && !changes.size && !logins.size) void load(); },
+    describe(title: string | undefined, sessionReady: boolean) {
+      const label = title || session, id = title && title !== session ? session : '';
+      if (sessionTitle.textContent !== label) sessionTitle.textContent = label;
+      if (sessionId.textContent !== id) sessionId.textContent = id;
+      if (ready !== sessionReady) { ready = sessionReady; updateStatus(); }
+    },
+    save() { if (section !== 'rsi' && !save.disabled) save.click(); },
+  };
+}
+
+export function setupConfiguration(root: HTMLElement) {
+  root.classList.add('config-stage');
+  const empty = node('section', 'config-empty');
+  empty.append(node('h2', '', 'No active session'), node('p', '', 'Open a recent session or start a new one to edit its settings.'));
+  let id: string | null | undefined, current: ReturnType<typeof sessionEditor> | undefined;
+  const drafts = new Map<string, ReturnType<typeof sessionEditor>>();
+  root.replaceChildren(node('p', 'config-empty', 'Loading session…'));
+
+  window.addEventListener('keydown', event => {
+    if (root.hidden || !current || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+    event.preventDefault();
+    current.save();
+  });
+  window.addEventListener('beforeunload', event => {
+    if (current?.dirty || current?.signingIn || [...drafts.values()].some(draft => draft.dirty || draft.signingIn)) { event.preventDefault(); event.returnValue = ''; }
+  });
+  return {
+    setSession(next: string | null, title?: string, ready = false) {
+      if (next !== id) {
+        // An in-flight reply can only update the editor for its originating session.
+        current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+        if (id && (current?.dirty || current?.signingIn)) drafts.set(id, current);
+        id = next;
+        current = id ? drafts.get(id) ?? sessionEditor(id) : undefined;
+        if (id) drafts.delete(id);
+        root.replaceChildren(current?.root ?? empty);
+        if (!root.hidden) current?.show();
+      }
+      current?.describe(title, ready);
+    },
+    show() { root.hidden = false; current?.show(); },
+    hide() { current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close(); root.hidden = true; },
+  };
+}

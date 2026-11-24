@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent activity · Echidna design preview</title>
+<link rel="stylesheet" href="../public/style.css">
+<style>
+  body { min-height:100vh; background:var(--receipt-desk); }
+  .context { display:flex; align-items:center; gap:.7rem; padding:.65rem max(1rem,calc((100vw - 68rem)/2)); border-bottom:1px solid var(--line); background:var(--paper); font-size:.9rem; }
+  .context img { width:2rem; height:2rem; border-radius:.35rem; }
+  .context small { margin-left:auto; color:var(--muted); }
+  main { max-width:70rem; margin:auto; padding:2rem 1.25rem; }
+  h1 { font:500 clamp(2rem,5vw,3.2rem)/1.12 var(--serif); }
+  .session { margin:.4rem 0 1.5rem; color:var(--muted); }
+  .sheet { background:var(--receipt-stock); border:1px solid #c9c1b1; box-shadow:0 8px 20px #594c3714; }
+  .head { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:.6rem 1rem; padding:1.1rem 1.5rem; border-bottom:3px double var(--receipt-rule); }
+  .head h2, article h2 { margin:0; font:550 1.65rem/1.15 var(--serif); }
+  .head small, legend, .kind { display:block; margin:0 0 .5rem; color:var(--walnut); font:600 .75rem/1.3 var(--mono); text-transform:uppercase; letter-spacing:.07em; }
+  .state { display:inline-flex; align-items:center; gap:.45rem; font:.84rem/1.4 var(--mono); }
+  .state::before { content:""; width:.55rem; height:.55rem; border-radius:50%; background:var(--sage); }
+  .body { display:grid; grid-template-columns:minmax(17rem,.9fr) minmax(0,1.1fr); }
+  fieldset { min-width:0; margin:0; padding:1.3rem 1rem; border:0; border-right:1px dashed var(--receipt-rule); }
+  legend { float:left; width:100%; padding:0 .5rem .4rem; }
+  label { position:relative; display:grid; grid-template-columns:.8rem 1fr auto; align-items:center; gap:.8rem; padding:.8rem .55rem; border-radius:.25rem; cursor:pointer; }
+  label::before { content:""; width:.62rem; height:.62rem; border-radius:50%; background:var(--sage); border:2px solid #fffdf4; box-shadow:0 0 0 1px #77906d; }
+  label:not(:last-child)::after { content:""; position:absolute; left:.94rem; top:calc(50% + .52rem); bottom:calc(-50% + .52rem); border-left:1px dotted var(--receipt-rule); }
+  label:last-child::before { background:var(--walnut); box-shadow:0 0 0 1px var(--walnut); }
+  label:has(:checked) { background:#e1e7d9; }
+  label:hover { box-shadow:inset 0 0 0 1px #c3cbbb; }
+  label:has(:focus-visible) { outline:2px solid var(--sage); }
+  label small, time, dt { color:var(--muted); }
+  label small { display:block; margin-top:.2rem; font-size:.8rem; }
+  time { font:.75rem var(--mono); }
+  article { display:none; padding:1.4rem 1.55rem; }
+  .sheet:has(#context:checked) #selection, .sheet:has(#plan:checked) #sample,
+  .sheet:has(#read:checked) #tool, .sheet:has(#write:checked) #response { display:block; }
+  article p { max-width:50ch; line-height:1.55; }
+  dl { margin:1.15rem 0 0; font:.83rem/1.5 var(--mono); }
+  dl div { display:flex; justify-content:space-between; gap:1rem; padding:.45rem 0; border-top:1px dotted #b4ad9f; }
+  dd { margin:0; overflow-wrap:anywhere; text-align:right; }
+  footer { padding:.65rem 1.5rem; border-top:1px dashed var(--receipt-rule); color:var(--muted); font:.8rem/1.5 var(--mono); }
+  @media (max-width:680px) {
+    main { padding:1.3rem .7rem; } .body { grid-template-columns:1fr; }
+    fieldset { border:0; border-bottom:1px dashed var(--receipt-rule); } .context { padding-inline:.75rem; }
+  }
+</style>
+<header class="context"><img src="../public/mark.svg#light" alt=""><strong>Echidna</strong><span>/</span><span>Field notes</span><small>Design preview · Sample data</small></header>
+<main>
+  <h1>Agent activity</h1>
+  <p class="session">Field notes editor · Editorial review session</p>
+  <section class="sheet" aria-label="Turn activity">
+    <header class="head"><div><small>Current turn</small><h2>Review the field notes for publication.</h2></div><span class="state">Writing response</span></header>
+    <div class="body">
+      <fieldset>
+        <legend>Timeline</legend>
+        <label><input class="sr-only" type="radio" name="event" id="context"><span>Context selected<small>Task selection · Completed</small></span><time>09:42:10</time></label>
+        <label><input class="sr-only" type="radio" name="event" id="plan"><span>Request a file<small>Primary model · Completed</small></span><time>09:42:11</time></label>
+        <label><input class="sr-only" type="radio" name="event" id="read" checked><span>Read field-notes.md<small>Tool · Recorded</small></span><time>09:42:13</time></label>
+        <label><input class="sr-only" type="radio" name="event" id="write"><span>Write the summary<small>Primary model · Streaming</small></span><time>09:42:14</time></label>
+      </fieldset>
+      <article id="selection"><span class="kind">Task selection</span><h2>Context selected</h2><p>The selector finished before the primary model began its request.</p><dl><div><dt>Request</dt><dd>1</dd></div><div><dt>State</dt><dd>Completed</dd></div></dl></article>
+      <article id="sample"><span class="kind">Model sample</span><h2>Request a file</h2><p>The primary model requested the original field notes for this review.</p><dl><div><dt>Request</dt><dd>2</dd></div><div><dt>State</dt><dd>Completed</dd></div></dl></article>
+      <article id="tool"><span class="kind">Tool event</span><h2>Read field-notes.md</h2><p>The editor received the local field notes and continued drafting the summary.</p><dl><div><dt>Tool</dt><dd>read_file</dd></div><div><dt>Call ID</dt><dd>demo-read-02</dd></div><div><dt>Stage</dt><dd>Recorded</dd></div></dl></article>
+      <article id="response"><span class="kind">Model sample</span><h2>Write the summary</h2><p>Response text is arriving. A completion time will appear when the CLI reports the result.</p><dl><div><dt>Request</dt><dd>3</dd></div><div><dt>State</dt><dd>Streaming</dd></div></dl></article>
+    </div>
+    <footer>4 observed events</footer>
+  </section>
+</main>
+</html>

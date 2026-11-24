@@ -2,6 +2,8 @@ import type {ChildProcessWithoutNullStreams} from 'node:child_process';
 import {realpathSync} from 'node:fs';
 import {basename} from 'node:path';
 import type {Archive} from '../storage/archive.js';
+import type {ConfigurationFile} from '../storage/configuration.js';
+import {SessionConfigurations, withAgentSource, type ConfigSnapshot} from '../storage/session-configurations.js';
 import {Capture} from '../provider/capture.js';
 import type {Wire} from '../provider/observation.js';
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
@@ -24,6 +26,10 @@ export class Runtime {
   readonly binary: string;
   readonly project: string;
   readonly config: string;
+  private readonly configurations: SessionConfigurations;
+  private file?: ConfigurationFile;
+  private inheritAgent?: ConfigSnapshot;
+  appliedRevision: string | null = null;
   session: string | null = null;
   agentId: string | null = null;
   effectiveScope: 'project' | 'agent' | 'none' | null = null;
@@ -47,6 +53,12 @@ export class Runtime {
     this.binary = realpathSync(binary);
     this.project = realpathSync(project);
     this.config = realpathSync(config);
+    this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project);
+  }
+
+  get configuration() {
+    if (!this.file) throw new Conflict('Open a session to view its configuration.');
+    return this.file;
   }
 
   get active() { return !!this.child && this.child.exitCode === null && this.child.signalCode === null && this.child.pid !== undefined; }
@@ -63,7 +75,9 @@ export class Runtime {
     const cached = new Map(this.archive.recents().map(row => [row.id, row]));
     const sessions = [...this.known].map(id => cached.get(id) ?? {id, title:id, updated:null});
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
+    const applied = this.active && !this.broken && this.appliedRevision ? this.relay : undefined;
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
+      composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       sessions, messages:this.display.messages, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session)};
   }
 
@@ -83,41 +97,59 @@ export class Runtime {
     return result;
   }
 
-  switch(id: string | null) {
+  switch(id: string | null, reopen = false, expectedRevision?: string) {
     return this.exclusive(async () => {
       if (this.active && !this.ready) throw new Conflict('Echidna is processing this session.');
-      if (this.active && id === this.session) return;
-      let display = new TurnDisplay();
-      if (id !== null) {
-        if (!this.known.has(id)) throw new BadRequest('Unknown session in this project.');
-        const data = await jsonCommand(this.binary, this.project, this.config, ['session', 'export', '--format', 'json', id]);
-        if (data.session_id !== id) throw new BadRequest('Session export returned a different session.');
-        display = new TurnDisplay(historyFromExport(data));
+      if (this.active && id === this.session && !reopen) return;
+      if (id !== null && !this.known.has(id)) throw new BadRequest('Unknown session in this project.');
+      const snapshot = this.configurations.snapshot(id);
+      if (expectedRevision !== undefined && this.configuration.revision(snapshot.bytes) !== expectedRevision) {
+        throw new Conflict('The saved settings changed before the session could reopen.');
       }
-      await this.close();
-      this.display = display;
-      this.inputReady = this.broken = false;
-      this.session = this.agentId = this.effectiveScope = null;
-      this.binding = 'needed';
-      this.samples.clear();
-      this.started = deferred<void>();
       // Keep callbacks scoped to the relay instance that observed the request.
-      const relay: Capture = await Capture.open(this.config, wire => {
+      const relay: Capture = await Capture.open(snapshot, wire => {
         if (this.relay === relay && this.session !== null) this.captured(this.session, wire);
       }, (key, text) => {
         if (this.relay !== relay || this.session === null) return;
         this.display.summary(key, text);
         this.changed();
       });
+      let display = new TurnDisplay();
+      try {
+        if (id !== null) {
+          const data = await jsonCommand(this.binary, this.project, relay.config, ['session', 'export', '--format', 'json', id]);
+          if (data.session_id !== id) throw new BadRequest('Session export returned a different session.');
+          display = new TurnDisplay(historyFromExport(data));
+        }
+        await this.close();
+      } catch (error) {
+        await relay.close();
+        throw error;
+      }
+      this.display = display;
+      this.inputReady = this.broken = false;
+      this.session = this.agentId = this.effectiveScope = this.appliedRevision = null;
+      this.file = undefined;
+      this.binding = 'needed';
+      this.samples.clear();
+      this.started = deferred<void>();
       this.relay = relay;
       try {
         // Shutdown can begin during export, previous-session cleanup or relay setup.
         if (this.closing) throw new WorkspaceClosing();
         this.child = startChat(this.binary, this.project, relay.config, id);
-        this.reader = this.observe(this.child, id, relay);
+        this.reader = this.observe(this.child, id, relay, snapshot);
         await this.started.promise;
       } catch (error) {
         await this.close();
+        if (id !== null && !this.closing) {
+          // Resume can fail before the first display frame, after the old CLI already exited.
+          // Keep this known session editable so the operator can repair its saved settings.
+          this.session = id;
+          this.file ??= this.configurations.bind(id, snapshot);
+          this.appliedRevision = null;
+          this.changed();
+        }
         throw error;
       }
     });
@@ -161,6 +193,9 @@ export class Runtime {
     else if ((this.binding === 'waiting' || this.binding === 'needed') && refusals.has(text.replace(/\n$/, ''))) {
       this.agentId = this.effectiveScope = null;
       this.binding = 'unavailable';
+      // Native recovery can refuse /agent. An older session then inherits the operator's
+      // selected defaults, as it does for model settings with no prior Web snapshot.
+      if (this.inheritAgent) this.bindConfiguration(this.session!, this.inheritAgent);
       this.display.system(text);
     } else if (this.binding === 'waiting') {
       const record = parseRecord(text);
@@ -169,18 +204,38 @@ export class Runtime {
       }
       this.agentId = record.agent_id === null ? null : stringField(record, 'agent_id');
       this.effectiveScope = record.memory as 'agent' | 'project' | 'none';
+      if (this.inheritAgent) {
+        const source = object(record.source);
+        if (source.kind !== 'local' && source.kind !== 'builtin') throw new Error('Unknown Agent definition source.');
+        const manifest = source.kind === 'local' ? stringField(source, 'manifest_path') : null;
+        this.bindConfiguration(this.session, withAgentSource(this.inheritAgent, manifest));
+      }
       this.binding = 'known';
     } else this.display.system(text);
   }
 
-  private async record(row: Record<string, unknown>, expected: string | null, relay: Capture) {
+  private bindConfiguration(id: string, snapshot: ConfigSnapshot) {
+    this.file = this.configurations.bind(id, snapshot);
+    this.appliedRevision = this.file.revision(snapshot.bytes);
+    this.inheritAgent = undefined;
+  }
+
+  private async record(row: Record<string, unknown>, expected: string | null, relay: Capture, snapshot: ConfigSnapshot) {
     if (row.v !== 1) throw new Error('Unsupported Echidna display version ' + row.v + '.');
     switch (row.type) {
       case 'session': {
         const id = stringField(row, 'session_id');
         if (this.session === null && expected !== null && id !== expected) throw new Error('Echidna resumed a different session.');
-        if (this.session !== null && this.session !== id) this.display = new TurnDisplay();
+        const cliSwitched = this.session !== null && this.session !== id;
+        if (cliSwitched) this.display = new TurnDisplay();
         this.display.disconnect();
+        // /agent use opens another native session inside the same process. Its definition,
+        // and the definition of a pre-Web session, come from the native /agent binding.
+        if (cliSwitched || (expected !== null && !snapshot.archived)) {
+          this.inheritAgent = snapshot;
+          this.file = undefined;
+          this.appliedRevision = null;
+        } else this.bindConfiguration(id, snapshot);
         this.session = id;
         this.agentId = this.effectiveScope = null;
         this.binding = 'needed';
@@ -203,7 +258,11 @@ export class Runtime {
         }
         break;
       }
-      case 'usage': this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), stringField(row, 'role'), tokenCounts(row.usage)); break;
+      case 'usage': {
+        const role = stringField(row, 'role');
+        this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), relay.selections.get(role)?.model);
+        break;
+      }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
       case 'turn': this.display.turn(stringField(row, 'state')); break;
       case 'tool': this.display.tool(stringField(row, 'name'), stringField(row, 'call_id'), stringField(row, 'stage'),
@@ -218,7 +277,7 @@ export class Runtime {
     this.changed();
   }
 
-  private async observe(child: ChildProcessWithoutNullStreams, expected: string | null, relay: Capture) {
+  private async observe(child: ChildProcessWithoutNullStreams, expected: string | null, relay: Capture, snapshot: ConfigSnapshot) {
     // Node emits 'error' as well as invoking individual stdin write callbacks for a broken pipe.
     child.stdin.on('error', () => {});
     const exited = childExit(child).then(({code, signal}) => signal ?? code, error => errorMessage(error));
@@ -230,7 +289,7 @@ export class Runtime {
     })();
     let detail: string | undefined;
     try {
-      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected, relay);
+      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected, relay, snapshot);
     } catch (error) {
       detail = 'Cannot read Echidna display: ' + errorMessage(error);
       this.broken = true;

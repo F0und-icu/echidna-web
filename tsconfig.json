@@ -3,7 +3,8 @@
     "target": "ES2022", "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "NodeNext", "moduleResolution": "NodeNext", "types": [],
     "strict": true, "noEmitOnError": true, "verbatimModuleSyntax": true,
-    "rootDir": "src", "outDir": "public/assets"
+    "rootDir": "src", "outDir": "public/assets",
+    "paths": {"/assets/guidance/markdown-it.js": ["./node_modules/markdown-it/dist/markdown-it.d.mts"]}
   },
   "include": ["src/**/*.ts"]
 }

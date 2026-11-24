@@ -26,8 +26,8 @@ async function config(t, base, {vision, provider = 'api_key = "' + secret + '"'}
     'personal_file = "/absolute.md"', '[mcp_servers.local]', 'command = "./relative/tool"',
     'args = ["./from-cwd"]', '[mcp_servers.search]', 'command = "node"', 'cwd = "relative"',
     '[agent_profiles.operator]', 'primary = "p"', ...(vision ? ['vision = "' + vision + '"'] : []),
-    '[providers.p]', 'base_url = "' + base + '"', provider,
-    ...(vision === 'v' ? ['[providers.v]', 'base_url = "https://sub.invalid"', subscribe] : []),
+    '[providers.p]', 'model = "text-v1"', 'base_url = "' + base + '"', provider,
+    ...(vision === 'v' ? ['[providers.v]', 'model = "vision-v1"', 'base_url = "https://sub.invalid"', subscribe] : []),
   ].join('\n');
   await writeFile(source, text);
   return source;
@@ -116,6 +116,12 @@ test('temporary config preserves source, relative paths, large integers and prov
   const original = await readFile(source);
   const {capture} = await routed(t, source);
   assert.deepEqual([...capture.unavailable], ['vision']);
+  assert.deepEqual([...capture.selections], [['primary',{model:'text-v1',effort:null}],['vision',{model:'vision-v1',effort:null}]]);
+  const newer = await Capture.open({bytes:Buffer.from(original.toString().replace('text-v1','text-v2')), origin:dirname(source)},
+    assert.fail, undefined, {});
+  t.after(newer.close);
+  assert.equal(newer.selections.get('primary').model,'text-v2');
+  assert.equal(capture.selections.get('primary').model,'text-v1');
   const cfg = await readConfig(capture.config), originalCfg = await readConfig(source);
   assert.equal(cfg.exact, 9223372036854775807n);
   assert.deepEqual(cfg.providers.v, originalCfg.providers.v);

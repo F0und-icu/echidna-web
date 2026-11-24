@@ -91,6 +91,46 @@ test('usage upserts preserve audit identity, role, missing attribution and optio
   assert.deepEqual(db.usages('beta'), [{audit_id:'a',request_id:null,time:'t3',role:'primary',...counts}]);
 });
 
+test('daily usage separates physical requests and audit reports across models, sessions and DST', async t => {
+  const {db} = await fixture(t);
+  db.session('alpha');
+  db.session('beta');
+  function post(session, time, body) {
+    const id = db.addRequest(session, 'primary', 'captured', time);
+    db.capture(session, id, {...wire,body});
+    return id;
+  }
+  const first = '2026-03-07T05:00:00Z', sunday = '2026-03-08T01:45:00-05:00', monday = '2026-03-09T04:00:00Z';
+  post('alpha', '2026-03-07T04:59:59Z', '{"model":"outside"}');
+  const id = post('alpha', first, '{"model":"one"}');
+  post('beta', sunday, '{"model":"one"}');
+  post('beta', '2026-03-09T03:59:59.999999Z', '{"model":"two"}');
+  post('alpha', monday, 'incomplete {');
+  post('beta', '2026-03-10T03:56:00Z', '{"model":"future"}');
+  db.addRequest('alpha', 'vision', 'started', monday);
+  db.usage('alpha','same',id,first,'primary',{input_tokens:99,output_tokens:9});
+  db.usage('alpha','same',null,first,'primary',{...counts,cached_input_tokens:0,reasoning_output_tokens:2});
+  db.usage('beta','same',null,sunday,'primary',{...counts,cached_input_tokens:0,reasoning_output_tokens:5},'one');
+  db.usage('beta','more',null,sunday,'primary',{...counts,reasoning_output_tokens:0},'one');
+  db.usage('alpha','new-model',null,monday,'primary',counts,'two');
+  db.usage('alpha','subscription',null,monday,'vision',counts,'subscription');
+  db.usage('beta','unmapped',null,monday,'vision',counts);
+
+  const result = db.dailyUsage(3,'America/New_York',new Date('2026-03-10T03:55:00Z'));
+  assert.deepEqual(result.dates, ['2026-03-07','2026-03-08','2026-03-09']);
+  const rows = new Map(result.models.map(row => [row.model,row.days]));
+  assert.deepEqual([...rows.keys()].sort(), [null,'one','subscription','two'].sort());
+  const day = (requests, reports, input_tokens = 0, output_tokens = 0, cached_input_tokens = null, reasoning_output_tokens = null) =>
+    ({requests,reports,input_tokens,output_tokens,cached_input_tokens,reasoning_output_tokens});
+  assert.deepEqual(rows.get('one'), [day(1,1,23,4,0,2),day(1,2,46,8,null,5),day(0,0)]);
+  assert.deepEqual(rows.get('two'), [day(0,0),day(1,0),day(0,1,23,4)]);
+  assert.deepEqual(rows.get(null)[2], day(1,1,23,4));
+  assert.deepEqual(rows.get('subscription')[2], day(0,1,23,4));
+  const tokyo = db.dailyUsage(1,'Asia/Tokyo',new Date('2026-03-09T04:10:00Z'));
+  assert.deepEqual(tokyo.dates,['2026-03-09']);
+  assert.equal(tokyo.models.find(row => row.model === 'two').days[0].requests,1);
+});
+
 test('shared directories and symlink destinations are rejected without changing the target', async t => {
   const ctx = await fixture(t);
   const shared = join(ctx.dir,'shared');
@@ -124,16 +164,19 @@ test('opens a database populated with the previous Python release schema and kee
         PRIMARY KEY (session, audit_id),
         FOREIGN KEY (session, request_id) REFERENCES requests(session, id));
       INSERT INTO sessions VALUES ('legacy', 'Existing title', '2026-10-23T07:03:01.884527+00:00');
-      INSERT INTO requests VALUES ('legacy','old-request','primary','completed','t1',1,
-        'POST','/v1/responses','{"accept":"application/json"}','{ "input": "old" }');
-      INSERT INTO usages VALUES ('legacy','audit-1','old-request','t1','primary','{"input_tokens":12,"output_tokens":0}');`);
+      INSERT INTO requests VALUES ('legacy','old-request','primary','completed','2026-10-23T07:03:01.884527+00:00',1,
+        'POST','/v1/responses','{"accept":"application/json"}','{ "model": "old" }');
+      INSERT INTO usages VALUES ('legacy','audit-1','old-request','2026-10-23T07:04:00Z','primary','{"input_tokens":12,"output_tokens":0}');
+      INSERT INTO usages VALUES ('legacy','audit-2',NULL,'2026-10-23T07:05:00Z','primary','{"input_tokens":5,"output_tokens":2}');`);
   } finally { old.close(); }
   const db = new Archive(path);
   try {
     assert.equal(db.recents()[0].title, 'Existing title');
-    assert.equal(db.request('legacy','old-request').body, '{ "input": "old" }');
-    assert.deepEqual(db.usages('legacy'), [{audit_id:'audit-1',request_id:'old-request',time:'t1',
-      role:'primary',input_tokens:12,output_tokens:0}]);
+    assert.equal(db.request('legacy','old-request').body, '{ "model": "old" }');
+    assert.equal(db.usages('legacy').length,2);
+    const oldDays = db.dailyUsage(1,'UTC',new Date('2026-10-23T08:00:00Z')).models;
+    assert.deepEqual(oldDays.map(row => [row.model,row.days[0].requests,row.days[0].reports,row.days[0].input_tokens]),
+      [['old',1,1,12],[null,0,1,5]]);
     db.session('current');
     assert.deepEqual(db.recents().map(r => r.id), ['current','legacy']);
     const id = db.addRequest('legacy','vision','started','t2');

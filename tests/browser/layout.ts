@@ -159,11 +159,15 @@ export async function desktopLayout(page: Page) {
   await page.locator(panel('requests') + ' .expand-panel').click();
   assert.ok(!await page.locator(panel('memory')).isVisible() && await page.locator('#return-overview').isVisible());
   await page.locator('#return-overview').click();
-  await page.locator('#add-panel').click();
-  await page.locator('#show-memory').click();
+  await page.locator('#add-panel').press('Enter');
+  assert.equal(await page.locator(':focus').getAttribute('id'), 'show-conversation');
+  const visiblePanels = page.getByRole('group', {name:'Visible panels'});
+  assert.equal(await visiblePanels.locator('label svg[aria-hidden=true]').count(), 3);
+  await visiblePanels.getByRole('checkbox', {name:'Memory editor', checked:true}).press('Space');
+  assert.ok(!await page.locator(panel('memory')).isVisible());
   await page.locator('#add-panel').click();
   await page.locator('#edit-layout').click();
-  const locked = await center(page, panel('requests') + ' h2');
+  const locked = await center(page, '#requests-title');
   await drag(page, locked, {x:locked.x + 41, y:locked.y - 57});
   assert.deepEqual((await positions(page)).requests, moved.requests, 'locked header stays in place');
   await page.locator('#collapse-sidebar').click();

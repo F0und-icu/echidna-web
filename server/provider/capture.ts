@@ -4,12 +4,14 @@ import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http';
 import {BlockList, isIP, type AddressInfo} from 'node:net';
 import {tmpdir} from 'node:os';
-import {dirname, isAbsolute, join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {stringify, type TomlTable, type TomlValue} from 'smol-toml';
 import {Agent, ProxyAgent, request, type Dispatcher} from 'undici';
 import {ResponseSummaries, type PublishSummary} from './response-summary.js';
-import {configTable, parseConfig} from '../config.js';
+import {configTable, parseConfig, rebasePaths} from '../config.js';
+import {configuredVision, providerSelection} from '../settings/composer.js';
+import type {ComposerSelection, VisionSelection} from '../../shared/composer.js';
 import {displayHeaders, type Wire} from './observation.js';
 
 const responseHeaders = ['content-type', 'content-length', 'content-encoding', 'retry-after'];
@@ -78,6 +80,7 @@ function routesFor(config: TomlTable, env: NodeJS.ProcessEnv) {
   const active = config.active_agent_profile;
   if (typeof active !== 'string') throw new Error(profileError);
   const profile = configTable(configTable(config.agent_profiles)[active]);
+  const vision = profile.vision_mode === undefined ? null : configuredVision(config, profile).selection;
   const providers = configTable(config.providers);
   const rolesByProvider = new Map<string, string[]>();
   for (const role of profile.vision === undefined ? ['primary'] : ['primary', 'vision']) {
@@ -87,8 +90,11 @@ function routesFor(config: TomlTable, env: NodeJS.ProcessEnv) {
   }
   const routes = new Map<string, Route>();
   const unavailable = new Set<string>();
+  const selections = new Map<string,ComposerSelection>();
   for (const [provider, roles] of rolesByProvider) {
     const settings = configTable(providers[provider]);
+    const selected = providerSelection(config,settings);
+    if (selected) for (const role of roles) selections.set(role, selected);
     if ('chatgpt_subscription' in settings || 'codex_subscription' in settings) {
       roles.forEach(role => unavailable.add(role));
       continue;
@@ -110,32 +116,7 @@ function routesFor(config: TomlTable, env: NodeJS.ProcessEnv) {
     routes.set('/' + randomBytes(32).toString('base64url') + '/responses',
       {provider, roles, settings, endpoint:base, dispatcher, readTimeout});
   }
-  return {routes, unavailable};
-}
-
-function rebasePaths(config: TomlTable, parent: string) {
-  function rebase(settings: TomlTable, key: string) {
-    const value = settings[key];
-    if (typeof value === 'string' && value && !isAbsolute(value)) {
-      // Keep ".." intact when a component of the configured path is a symlink.
-      settings[key] = parent + '/' + value.replace(/^(?:\.\/)+/, '');
-    }
-  }
-  rebase(config, 'agent_definition');
-  if (config.prompts) {
-    const prompts = configTable(config.prompts);
-    rebase(prompts, 'personal_file');
-    rebase(prompts, 'project_file');
-  }
-  if (config.mcp_servers) {
-    for (const raw of Object.values(configTable(config.mcp_servers))) {
-      const server = configTable(raw);
-      if (typeof server.command !== 'string') continue;
-      if (server.command.includes('/') || ['.', '..'].includes(server.command)) rebase(server, 'command');
-      server.cwd ??= parent;
-      rebase(server, 'cwd');
-    }
-  }
+  return {routes, unavailable, selections, vision};
 }
 
 async function forward(req: IncomingMessage, res: ServerResponse, routes: Map<string, Route>,
@@ -185,14 +166,17 @@ async function forward(req: IncomingMessage, res: ServerResponse, routes: Map<st
 }
 
 export class Capture {
-  private constructor(readonly config: string, readonly unavailable: Set<string>, readonly close: () => Promise<void>) {}
+  private constructor(readonly config: string, readonly unavailable: Set<string>,
+                      readonly selections: ReadonlyMap<string,ComposerSelection>,
+                      readonly vision: VisionSelection | null,
+                      readonly close: () => Promise<void>) {}
 
-  static async open(source: string, observe: (wire: Wire) => void, publish?: PublishSummary,
-                    env: NodeJS.ProcessEnv = process.env): Promise<Capture> {
-    const path = resolve(source);
-    const config = parseConfig(await readFile(path));
-    const {routes, unavailable} = routesFor(config, env);
-    if (!routes.size) return new Capture(path, unavailable, async () => {});
+  static async open(source: string | {bytes:Buffer; origin:string}, observe: (wire: Wire) => void,
+                    publish?: PublishSummary, env: NodeJS.ProcessEnv = process.env): Promise<Capture> {
+    const {bytes, origin} = typeof source === 'string' ? {bytes:await readFile(source), origin:dirname(resolve(source))} : source;
+    const config = parseConfig(bytes);
+    const {routes, unavailable, selections, vision} = routesFor(config, env);
+    if (!routes.size && typeof source === 'string') return new Capture(resolve(source), unavailable, selections, vision, async () => {});
     const server = createServer((req, res) => {
       // Preserve failed and partial upstream exchanges as transport errors for the CLI.
       void forward(req, res, routes, observe, publish).catch(() => res.destroy());
@@ -210,17 +194,19 @@ export class Capture {
       }
     })();
     try {
-      rebasePaths(config, dirname(path));
-      server.listen(0, '127.0.0.1');
-      await once(server, 'listening');
-      const port = (server.address() as AddressInfo).port;
-      for (const [path, route] of routes) {
-        route.settings.base_url = 'http://127.0.0.1:' + port + path.slice(0, -'/responses'.length);
+      rebasePaths(config, origin);
+      if (routes.size) {
+        server.listen(0, '127.0.0.1');
+        await once(server, 'listening');
+        const port = (server.address() as AddressInfo).port;
+        for (const [path, route] of routes) {
+          route.settings.base_url = 'http://127.0.0.1:' + port + path.slice(0, -'/responses'.length);
+        }
       }
       directory = await mkdtemp(join(tmpdir(), 'echidna-web-capture-'));
       const routed = join(directory, 'routed.toml');
       await writeFile(routed, stringify(config), {mode:0o600});
-      return new Capture(routed, unavailable, close);
+      return new Capture(routed, unavailable, selections, vision, close);
     } catch (error) {
       await close();
       throw error;

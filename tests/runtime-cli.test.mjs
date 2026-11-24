@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import {EventEmitter, once} from 'node:events';
-import {appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {appendFileSync, cpSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import {parse} from 'smol-toml';
 import {Archive} from '../dist/server/storage/archive.js';
 import {jsonCommand} from '../dist/server/cli/process.js';
 import {demoEvents, NOTES, startDemo} from '../dist/server/demo/project.js';
 import {Memory} from '../dist/server/storage/memory.js';
 import {Runtime} from '../dist/server/cli/runtime.js';
+import {Workbench} from '../dist/server/workbench.js';
 
 const binary = process.env.ECHIDNA_BIN;
 const options = {skip:binary ? false : 'Set ECHIDNA_BIN to a JSONL-capable Echidna executable.'};
@@ -55,6 +57,9 @@ test('real CLI handles multiline input, correlated usage, independent sessions a
     assert.equal('authorization' in detail.headers, false);
   }
   assert.deepEqual(usage.map(u => [u.request_id,u.cached_input_tokens]), [[null,320],[null,820],[null,1110]]);
+  const models = archive.dailyUsage(2, 'UTC').models;
+  assert.deepEqual(models.map(row => [row.model, row.days.reduce((n,d) => n + d.requests,0),
+    row.days.reduce((n,d) => n + d.reports,0)]), [['fixture-text',3,3]]);
   await assert.rejects(runtime.switch('unknown-session-id'), /Unknown session/);
   assert.equal(runtime.ready, true);
   await runtime.switch(null);
@@ -72,20 +77,49 @@ test('real CLI handles multiline input, correlated usage, independent sessions a
   assert.equal(runtime.state().connected, false);
 });
 
-test('real CLI resume with a limited context keeps recovery commands available', options, async t => {
-  const {demo, runtime, wait} = await fixture(t);
-  const config = readFileSync(demo.config, 'utf8');
+test('CLI-created and pre-Web sessions retain the native definition and receive their own settings', options, async t => {
+  const {demo,runtime,wait} = await fixture(t);
+  const other = join(demo.project,'other');
+  cpSync(join(demo.root,'writer'),other,{recursive:true});
   await runtime.switch(null);
+  const first = runtime.session, firstDoc = runtime.configuration.read();
+  await runtime.send('/agent use ./other');
+  await wait();
+  const second = runtime.session, secondDoc = runtime.configuration.read();
+  assert.notEqual(second,first);
+  assert.notEqual(secondDoc.path,firstDoc.path);
+  assert.equal(parse(secondDoc.text).agent_definition, join(runtime.project,'other','agent.toml'));
+  await runtime.switch(first);
+  assert.equal(runtime.configuration.read().revision,firstDoc.revision);
+  await runtime.close();
+
+  // Another Web archive has never seen this native session and can only inherit the startup
+  // model settings. The CLI still knows the exact Agent that was attached to the session.
+  const unseen = new Archive(join(demo.root,'unseen','view.sqlite'));
+  const fresh = new Runtime(binary,demo.project,demo.config,unseen,() => {});
+  try {
+    await fresh.discover();
+    await fresh.switch(second);
+    const recovered = parse(fresh.configuration.read().text);
+    assert.equal(recovered.agent_definition,join(runtime.project,'other','agent.toml'));
+    assert.equal(recovered.providers.primary.model,'fixture-text');
+  } finally { await fresh.close(); unseen.close(); }
+});
+
+test('real CLI resume with a limited context keeps recovery commands available', options, async t => {
+  const {runtime, wait} = await fixture(t);
+  await runtime.switch(null);
+  const {path, text:config} = runtime.configuration.read();
   const id = runtime.session;
   await runtime.send('Read the field notes. ' + 'draft '.repeat(2500));
   await wait();
   const requests = runtime.state().requests;
   await runtime.close();
-  writeFileSync(demo.config, config.replace('context_window = 272000', 'context_window = 1024'));
+  writeFileSync(path, config.replace('context_window = 272000', 'context_window = 1024'));
   await runtime.switch(id);
   assert.deepEqual([runtime.agentId,runtime.effectiveScope], [null,null]);
   assert.ok(runtime.state().messages.some(m => m.text.includes('use /context, /compact or /exit')));
-  const memory = new Memory(demo.project, 524288);
+  const memory = new Memory(runtime.project, 524288);
   const view = memory.read('project', runtime.agentId, runtime.effectiveScope);
   assert.equal(view.writable, false);
   assert.throws(() => memory.write('project', runtime.agentId, runtime.effectiveScope, 'edited', view.revision), /current scope/);
@@ -97,9 +131,36 @@ test('real CLI resume with a limited context keeps recovery commands available',
   }
   assert.deepEqual(runtime.state().requests, requests);
   await runtime.close();
-  writeFileSync(demo.config, config);
+  writeFileSync(path, config);
   await runtime.switch(id);
   assert.deepEqual([runtime.agentId,runtime.effectiveScope], ['field-notes-editor','project']);
+});
+
+test('failed native resume leaves that session editable until an explicit retry', options, async t => {
+  const {demo,runtime,archive} = await fixture(t);
+  const workbench = new Workbench(binary,demo.project,demo.config,archive,true);
+  try {
+    await workbench.switch(null);
+    const id = workbench.runtime.session;
+    const before = await workbench.settings(id);
+    await workbench.runtime.close();
+    await runtime.switch(null); // Another real CLI now holds this temporary project's runtime lease.
+    await assert.rejects(workbench.switch(id),/runtime lease|already.*active|already.*running/i);
+    assert.equal(workbench.runtime.active,false);
+    assert.equal(workbench.state().session,id);
+    const failed = await workbench.settings(id);
+    assert.equal(failed.revision,before.revision);
+    assert.equal(failed.pendingReopen,true);
+    const saved = await workbench.settings(id,{revision:failed.revision,changes:[
+      {path:['providers','primary','model'],value:'edited-while-disconnected'},
+    ]});
+    await runtime.close();
+    await workbench.switch(id,true);
+    const reopened = await workbench.settings(id);
+    assert.equal(reopened.revision,saved.revision);
+    assert.equal(reopened.pendingReopen,false);
+    assert.deepEqual(workbench.state().requests,[]);
+  } finally { await workbench.runtime.close(); }
 });
 
 test('real CLI request-limit stop and explicit resume refresh the active memory binding', options, async t => {

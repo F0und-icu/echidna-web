@@ -1,5 +1,5 @@
-export async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
-  const init: RequestInit = {method, cache:'no-store'};
+export async function request(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<Response> {
+  const init: RequestInit = {method, cache:'no-store', signal};
   if (data instanceof FormData) init.body = data;
   else if (data !== undefined) {
     init.headers = {'Content-Type':'application/json'};
@@ -11,5 +11,10 @@ export async function api<T>(path: string, method = 'GET', data?: unknown): Prom
       ? (await response.json()).error : await response.text();
     throw Object.assign(new Error(message || 'HTTP ' + response.status), {status: response.status});
   }
+  return response;
+}
+
+export async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  const response = await request(path, method, data);
   return response.json() as Promise<T>;
 }

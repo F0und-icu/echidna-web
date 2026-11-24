@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import type {Locator, Page} from 'playwright-core';
+import type {ComposerSettings} from '../../shared/composer.js';
+import type {SessionSettingsDoc} from '../../shared/settings.js';
+import type {RequestDetail} from '../../shared/workbench.js';
+import {ready, screenshot, state} from './support.ts';
+
+export async function composerChecks(workspace: Page, folder?: string) {
+  const original = await state(workspace);
+  assert.ok(original.demo && original.session);
+  const page = await workspace.context().newPage();
+  const activate = async (id: string | null) => {
+    const response = await page.request.post('/api/session', {data:{id}});
+    assert.ok(response.ok());
+  };
+  try {
+    await activate(null);
+    const session = (await state(page)).session;
+    assert.ok(session && session !== original.session);
+    // Add a second image-capable provider only to this disposable session, using the offline endpoint.
+    const settings: SessionSettingsDoc = await (await page.request.get('/api/settings', {params:{session}})).json();
+    const provider = ['providers','browser-lens'];
+    const customTextEffort = 'text-specific';
+    const fields = settings.groups.find(group => group.id === 'providers')!.fields
+      .filter(field => field.path[1] === 'primary' && field.value !== undefined)
+      .map(field => ({path:[...provider,...field.path.slice(2)], value:field.path[2] === 'model' ? 'fixture-vision' : field.value}));
+    const seeded = await page.request.put('/api/settings', {data:{session, revision:settings.revision, changes:[
+      {path:provider, value:{}}, ...fields, {path:[...provider,'api_key'], value:'local-offline-demo'},
+      {path:['capability_mappings','fixture','reasoning_effort'], value:customTextEffort},
+    ]}});
+    assert.ok(seeded.ok(), await seeded.text());
+    const reopened = await page.request.post('/api/session', {data:{id:session, reopen:true}});
+    assert.ok(reopened.ok(), await reopened.text());
+    await page.goto('/');
+    await ready(page);
+    const composer = page.locator('.composer'), message = composer.getByRole('textbox', {name:'Message Echidna'});
+    const modelButton = composer.getByRole('button', {name:'Text model', exact:true});
+    const visionButton = composer.getByRole('button', {name:'Vision model', exact:true});
+    const modelPicker = page.getByRole('dialog', {name:'Text model', exact:true});
+    const visionPicker = page.getByRole('dialog', {name:'Vision model', exact:true});
+    const textProvider = (doc: ComposerSettings) => doc.providers.find(item => item.id === doc.provider)!;
+    const lensProvider = (doc: ComposerSettings) => doc.vision.providers.find(item => item.id === 'browser-lens')!;
+    const defaultModel = modelPicker.getByRole('button', {name:'fixture-text', pressed:true, exact:true});
+    let writes = 0;
+    page.on('request', r => { if (r.method() === 'PUT' && new URL(r.url()).pathname === '/api/composer') writes++; });
+    async function commit(picker: Locator, action: () => Promise<void>) {
+      const before = writes;
+      const [response] = await Promise.all([
+        page.waitForResponse(r => new URL(r.url()).pathname === '/api/composer' && r.request().method() === 'PUT'),
+        action(),
+      ]);
+      assert.ok(response.ok(), await response.text());
+      const saved: ComposerSettings = await response.json();
+      assert.equal(saved.session, session);
+      await picker.waitFor({state:'hidden'});
+      await ready(page);
+      assert.equal(writes, before + 1);
+      return saved;
+    }
+    const draft = 'Summarize the field notes using the selected model.';
+    const modelId = 'fixture-alternate';
+    await message.fill(draft);
+    const png = await page.screenshot({clip:{x:0,y:0,width:1,height:1}});
+    await composer.locator('input[type=file]').setInputFiles({name:'field-note.png', mimeType:'image/png', buffer:png});
+    await modelButton.press('Enter');
+    await defaultModel.waitFor();
+    assert.equal(await modelPicker.locator('legend').count(), 0);
+    assert.equal(await modelPicker.getByRole('button', {name:'Custom model ID…', exact:true}).count(), 1);
+    await modelPicker.getByRole('heading', {name:'Reasoning effort',exact:true}).waitFor();
+    assert.equal(await modelPicker.getByRole('button', {name:/^(Apply|Cancel)$/}).count(), 0);
+    const preset = modelPicker.getByRole('button', {name:'fixture-vision', exact:true});
+    const selected = await commit(modelPicker, () => preset.click());
+    assert.equal(selected.provider, 'browser-lens');
+    await modelButton.click();
+    const textPreset = modelPicker.getByRole('button', {name:'fixture-text', exact:true});
+    assert.equal((await commit(modelPicker, () => textPreset.press('Enter'))).provider, 'primary');
+    await visionButton.click();
+    const lens = visionPicker.getByRole('button', {name:'fixture-vision', exact:true});
+    await lens.waitFor();
+    assert.equal(await visionPicker.getByRole('button', {name:/^(Apply|Cancel)$/}).count(), 0);
+    await screenshot(page, folder, 'composer-vision.png');
+    const dedicated = await commit(visionPicker, () => lens.click());
+    assert.equal(dedicated.vision.mode, 'secondary_tool');
+    assert.equal(dedicated.vision.provider, 'browser-lens');
+    assert.equal(dedicated.provider, 'primary');
+    await visionButton.click();
+    await visionPicker.getByText('Dedicated vision model · fixture-vision',{exact:true}).waitFor();
+    const lensEffort = await commit(visionPicker, () => visionPicker.getByRole('button',{name:'Low',exact:true}).click());
+    assert.equal(lensProvider(lensEffort).effort, 'low');
+    assert.equal(textProvider(lensEffort).effort, customTextEffort);
+
+    await modelButton.click();
+    const custom = modelPicker.getByRole('button', {name:'Custom model ID…', exact:true});
+    const customId = modelPicker.getByRole('textbox', {name:'Model ID', exact:true});
+    const beforeDraft = writes;
+    await custom.click();
+    await customId.fill('discard-this-model');
+    await message.click();
+    await modelPicker.waitFor({state:'hidden'});
+    assert.equal(writes, beforeDraft);
+    await modelButton.click();
+    await defaultModel.waitFor();
+    await custom.click();
+    await customId.fill(modelId);
+    if (folder) {
+      await modelPicker.evaluate(async el => { await Promise.allSettled(el.getAnimations({subtree:true}).map(animation => animation.finished)); });
+      await screenshot(page, folder, 'composer-model.png');
+    }
+    const changedModel = await commit(modelPicker, () => customId.press('Enter'));
+    assert.equal(textProvider(changedModel).model, modelId);
+    assert.equal(textProvider(changedModel).effort, customTextEffort);
+    assert.equal(changedModel.vision.provider, 'browser-lens');
+    await modelButton.click();
+    await modelPicker.getByRole('button', {name:'Text-specific',pressed:true}).waitFor();
+    const high = modelPicker.getByRole('button', {name:'High',exact:true});
+    if (folder) {
+      await modelPicker.evaluate(async el => { await Promise.allSettled(el.getAnimations({subtree:true}).map(animation => animation.finished)); });
+      await screenshot(page, folder, 'composer-effort.png');
+    }
+    await page.route('**/api/composer', route => route.fulfill({status:400, json:{error:'Fixture rejected this change.'}}), {times:1});
+    await high.click();
+    await modelPicker.getByRole('status').filter({hasText:'Fixture rejected this change.'}).waitFor();
+    await modelPicker.getByRole('button', {name:'Text-specific',pressed:true}).waitFor();
+    const changedEffort = await commit(modelPicker, () => high.press('Space'));
+    assert.equal(textProvider(changedEffort).model, modelId, 'an effort edit retains the selected text model');
+    assert.equal(textProvider(changedEffort).effort, 'high');
+    assert.equal(lensProvider(changedEffort).effort, 'low');
+    assert.equal(await message.inputValue(), draft);
+    const idle = await state(page);
+    await page.route('**/api/state', route => route.fulfill({json:{...idle,ready:false,revision:idle.revision + 1}}));
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.locator('#connection-label').filter({hasText:'Processing'}).waitFor();
+    assert.ok(await modelButton.isEnabled());
+    assert.ok(await visionButton.isEnabled());
+    await modelButton.click();
+    await modelPicker.getByRole('heading', {name:'Reasoning effort',exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await page.unroute('**/api/state');
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await ready(page);
+    const imageDraft = composer.locator('.image-draft');
+    assert.ok(await imageDraft.isVisible());
+    assert.equal(await imageDraft.locator('span').innerText(), 'field-note.png');
+    assert.deepEqual(await imageDraft.locator('img').evaluate(async (thumbnail: HTMLImageElement) => {
+      const image = new Image();
+      image.src = thumbnail.src;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }), [1, 1]);
+    await imageDraft.getByRole('button', {name:'Remove image'}).click();
+
+    await composer.getByRole('button', {name:'Send message'}).click();
+    await page.locator('.chat-entry.assistant').filter({hasText:'The next review is on Friday.'}).waitFor();
+    await ready(page);
+    const after = await state(page);
+    assert.equal(after.session, session);
+    let mainRequests = 0;
+    for (const {id} of after.requests) {
+      const response = await page.request.get('/api/request', {params:{id}});
+      assert.ok(response.ok());
+      const detail: RequestDetail = await response.json();
+      const wire: {model:string; reasoning?:{effort:string}; tools?:unknown[]} = JSON.parse(detail.body!);
+      if (!wire.tools?.length) continue;
+      mainRequests++;
+      assert.equal(wire.model, modelId);
+      assert.equal(wire.reasoning?.effort, 'high');
+    }
+    assert.ok(mainRequests > 0, 'captured primary model input from the reopened CLI session');
+
+    await visionButton.click();
+    const direct = await commit(visionPicker, () => visionPicker.getByRole('button', {name:'Use text model'}).click());
+    assert.equal(direct.vision.route, 'primary_direct');
+    await visionButton.click();
+    await visionPicker.getByText('Shared with the text model · ' + modelId, {exact:true}).waitFor();
+    await visionPicker.getByRole('button', {name:'High',pressed:true,exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+
+    await activate(original.session);
+    await page.waitForFunction(id => document.querySelector('#session-label')!.textContent === id, original.session);
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button', {name:'Expand Conversation', exact:true}).tap();
+    await visionButton.tap();
+    await visionPicker.getByRole('button', {name:'Use text model',pressed:true}).waitFor();
+    const bounds = await visionPicker.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+    await modelButton.tap();
+    await defaultModel.waitFor();
+    assert.equal(await visionButton.getAttribute('aria-expanded'), 'false');
+    assert.equal(await modelButton.getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Escape');
+    await modelPicker.waitFor({state:'hidden'});
+    await page.locator('[data-panel=conversation]').getByRole('button', {name:'Restore overview'}).waitFor();
+  } finally {
+    await page.close();
+    if ((await state(workspace)).session !== original.session) {
+      const response = await workspace.request.post('/api/session', {data:{id:original.session}});
+      assert.ok(response.ok());
+    }
+  }
+}

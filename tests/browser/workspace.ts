@@ -1,13 +1,28 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MemoryDoc, RequestDetail} from '../../shared/workbench.js';
+import {promptMessages} from '../../src/requests/prompt.ts';
 import {openDetails, ready, state, submit, waitText} from './support.ts';
 
 export async function requestChecks(page: Page) {
   const answer = page.locator('.chat-entry.assistant'), previous = await answer.count();
-  await submit(page, 'Summarize the field notes.');
+  const pinned = page.locator('.request-item').last();
+  await pinned.press('Enter');
+  const pinnedId = await pinned.getAttribute('data-id');
+  await waitText(page.locator('.prompt-message .markdown-body li'), 'source_ranges');
+  const detailScroll = await page.locator('.request-data').evaluate(el => { el.scrollTop = 30; return el.scrollTop; });
+  assert.ok(detailScroll > 0, 'demo prompt overflows its panel');
+  const session = (await state(page)).session;
+  const task = [
+    'Summarize the field notes.', '', '## Review checklist', '', '- Keep the **date** and `owner`.',
+    '', '```json', '{', '  "review": "Friday"', '}', '```', '', 'First note', 'Second note'
+  ].join('\n');
+  const sent = await page.request.post('/api/message', {data:{session, text:task}});
+  assert.ok(sent.ok(), 'submit an offline turn while the inspector has keyboard focus');
   await answer.nth(previous).waitFor();
   await ready(page);
+  assert.equal(await page.locator('.request-item:focus[aria-pressed=true]').getAttribute('data-id'), pinnedId);
+  assert.equal(await page.locator('.request-data').evaluate(el => el.scrollTop), detailScroll);
   const next = await state(page);
   assert.ok(next.messages.some(m => m.role === 'tool' && m.name === 'read_file'));
   const transcript = await page.locator('.conversation-log').innerText();
@@ -25,7 +40,7 @@ export async function requestChecks(page: Page) {
   await openDetails(activity, false);
 
   const detailView = page.locator('.request-detail');
-  let selectorId: string | undefined, primaryId: string | undefined;
+  let selectorId: string | undefined, primary: RequestDetail | undefined;
   for (const {id} of next.requests) {
     const response = await page.request.get('/api/request', {params:{id}});
     const detail: RequestDetail = await response.json();
@@ -33,29 +48,43 @@ export async function requestChecks(page: Page) {
     if (wire.instructions.startsWith('Select the task relationship')) selectorId = id;
     if (wire.input.some(item => item.type === 'function_call_output')) {
       assert.ok(wire.instructions.includes('You are a concise field notes editor.'));
-      primaryId = id;
+      primary = detail;
     }
   }
-  assert.ok(selectorId && primaryId, 'captured selector and followup requests');
+  assert.ok(selectorId && primary, 'captured selector and followup requests');
   await page.locator('.request-item[data-id=' + JSON.stringify(selectorId) + ']').click();
   await waitText(detailView, 'Select the task relationship');
   assert.doesNotMatch(await detailView.innerText(), /TASK_CONTEXT_CANDIDATES_V1\n\{/);
-  await page.locator('.request-item[data-id=' + JSON.stringify(primaryId) + ']').click();
+  await page.locator('.request-item[data-id=' + JSON.stringify(primary.id) + ']').click();
   await waitText(detailView, 'You are a concise field notes editor.');
   const blocks = await detailView.locator('.prompt-message').evaluateAll(items => items.map(el => ({
-    role:el.querySelector('h4')!.textContent!, text:el.querySelector('pre')!.textContent!
+    role:el.querySelector(':scope > h4')!.textContent!, text:el.querySelector<HTMLElement>('.markdown-body')!.innerText
   })));
   assert.ok(blocks.every(b => ['System','Developer','User','Assistant'].includes(b.role)));
   assert.ok(blocks.some(b => ['System','Developer'].includes(b.role) && b.text.includes('You are a concise field notes editor.')));
   assert.ok(blocks.some(b => b.text.includes('Read the field notes and summarize the draft and review date.')));
   assert.ok(blocks.some(b => b.role === 'User' && b.text.includes('Summarize the field notes.')));
-  const shown = blocks.map(b => b.role + '\n' + b.text).join('\n\n');
-  assert.doesNotMatch(shown, /"project_snapshot_full"|"function_call_output"|"tool_choice"|"additionalProperties":|TASK_CONTEXT_CANDIDATES_V1\n\{|Input chat:project-|Keep summaries concise\./);
+  const userBody = detailView.locator('.markdown-body').filter({has:page.getByRole('heading', {name:'Review checklist', level:2})});
+  assert.equal(await userBody.locator('li strong').innerText(), 'date');
+  assert.equal(await userBody.locator('li code').innerText(), 'owner');
+  assert.equal(await userBody.locator('pre > code').textContent(), '{\n  "review": "Friday"\n}\n');
+  assert.match(await userBody.innerText(), /First note\nSecond note/);
+  const source = promptMessages(primary.body, next.messages).map(m => m.role[0].toUpperCase() + m.role.slice(1) + '\n' + m.text).join('\n\n');
+  assert.ok(source.includes('User\n' + task));
+  for (const content of [source, await detailView.innerText()]) {
+    assert.doesNotMatch(content, /"project_snapshot_full"|"function_call_output"|"tool_choice"|"additionalProperties":|TASK_CONTEXT_CANDIDATES_V1\n\{|Input chat:project-|Keep summaries concise\./);
+  }
   assert.equal(await page.locator('.request-code,.request-headers,[data-tab=headers]').count(), 0);
   assert.equal(await detailView.getByRole('button',{name:/^(Raw body|Headers)$/}).count(), 0);
-  await detailView.getByRole('button',{name:'Copy'}).click();
-  await detailView.getByRole('button',{name:'Copied'}).waitFor();
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), shown);
+  const copy = detailView.getByRole('button',{name:'Copy',exact:true});
+  const copyWidth = (await copy.boundingBox())!.width;
+  await copy.press('Enter');
+  const copied = detailView.getByRole('button',{name:'Copied',exact:true});
+  await copied.waitFor();
+  assert.equal((await copied.boundingBox())!.width, copyWidth);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source);
+  await copy.waitFor();
+  assert.ok(await copy.evaluate(el => el === document.activeElement));
 
   const before = (await state(page)).requests.length;
   await submit(page, '/agent');
@@ -67,15 +96,35 @@ export async function requestChecks(page: Page) {
 
 export async function memoryChecks(page: Page) {
   const doc = async (): Promise<MemoryDoc> => (await page.request.get('/api/memory?scope=project')).json();
-  const file = await doc(), draft = file.text + '\nBrowser edit';
+  const file = await doc(), draft = file.text + '\n## Browser edit\n\nKeep **Friday** on the calendar.';
   const editor = page.locator('.memory-page textarea'), status = page.locator('.memory-status');
+  const preview = page.locator('.memory-preview'), mode = page.locator('.memory-mode');
+  await preview.getByRole('heading', {name:'Field notes'}).waitFor();
+  assert.equal(await preview.getByRole('listitem').count(), 2);
+  assert.ok(await editor.isHidden());
+  assert.equal(await mode.innerText(), 'Edit');
+  await mode.click();
   await editor.fill(draft);
+  await mode.click();
+  await preview.getByRole('heading', {name:'Browser edit'}).waitFor();
+  assert.equal(await preview.locator('strong').textContent(), 'Friday');
+  assert.equal((await doc()).text, file.text, 'preview leaves the file untouched');
+  const originalHeading = await preview.getByRole('heading', {name:'Browser edit'}).elementHandle();
+  const refresh = page.waitForResponse(response => new URL(response.url()).pathname === '/api/memory');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await (await refresh).finished();
+  assert.ok(await originalHeading!.evaluate(el => el.isConnected), 'refresh retains the selected preview DOM');
+  await mode.click();
+  const selected = () => editor.evaluate(el => [(el as HTMLTextAreaElement).selectionStart, (el as HTMLTextAreaElement).selectionEnd]);
+  await editor.evaluate(el => (el as HTMLTextAreaElement).setSelectionRange(3, 8));
   await page.locator('[data-scope=agent]').click();
   await status.filter({hasText:/Unavailable|Read only/}).waitFor();
+  assert.ok(await mode.isHidden());
   assert.equal(await editor.isEditable(), false);
   await page.locator('[data-scope=project]').click();
   await waitText(status, 'Unsaved changes');
   assert.equal(await editor.inputValue(), draft);
+  assert.deepEqual(await selected(), [3,8]);
   const session = (await state(page)).session!;
   const rival = await page.request.put('/api/memory', {data:{scope:'project',session,revision:file.revision,text:file.text+'\nExternal edit'}});
   assert.ok(rival.ok(), 'second editor write');
@@ -86,18 +135,26 @@ export async function memoryChecks(page: Page) {
   await page.locator('[data-resolve=draft]').click();
   await page.locator('.memory-save').click();
   await waitText(status, 'Saved locally');
+  await preview.getByRole('heading', {name:'Browser edit'}).waitFor();
+  assert.ok(await editor.isHidden());
   assert.equal((await doc()).text, draft);
-  await editor.fill(draft + ' unsaved');
+  const unsaved = draft + ' unsaved';
+  const waitForRetainedDraft = (destination: 'new' | 'original') =>
+    page.waitForFunction(({destination, session, unsaved}) => {
+      const active = document.querySelector('#session-label')!.textContent;
+      const atDestination = destination === 'original' ? active === session : !!active && active !== session;
+      return atDestination && document.querySelector('.memory-status')!.textContent === 'Unsaved changes'
+        && document.querySelector<HTMLTextAreaElement>('.memory-page textarea')!.value === unsaved;
+    }, {destination, session, unsaved});
+  await mode.click();
+  await editor.fill(unsaved);
   await page.locator('#new-session').click();
-  await page.waitForFunction(id => document.querySelector('#session-label')!.textContent !== id, session);
-  await waitText(status, 'Unsaved changes');
-  assert.equal(await editor.inputValue(), draft + ' unsaved');
+  await waitForRetainedDraft('new');
   await page.locator('.recent-session[data-id=' + JSON.stringify(session) + ']').click();
-  await page.waitForFunction(id => document.querySelector('#session-label')!.textContent === id, session);
-  await waitText(status, 'Unsaved changes');
-  assert.equal(await editor.inputValue(), draft + ' unsaved');
+  await waitForRetainedDraft('original');
   await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
   assert.equal(await page.locator('.subcommand').count(), 2);
   await editor.fill(draft);
+  await mode.click();
 }

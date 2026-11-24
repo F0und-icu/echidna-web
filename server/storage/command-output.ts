@@ -1,9 +1,9 @@
 import {createHash} from 'node:crypto';
-import {constants as fs, read} from 'node:fs';
-import {promisify} from 'node:util';
+import {constants as fs} from 'node:fs';
 import type {ChildListReply, OutputReply, OutputStream} from '../../shared/conversation.js';
 import {BadRequest} from '../errors.js';
 import {directoryFlags, ProjectFiles, readBytes} from './project-files.js';
+import {SessionEventCursor, sessionEventFile} from './session-events.js';
 
 const checkpoint = 'tool.subcommand_checkpointed';
 const outcome = 'tool.execution_outcome_recorded';
@@ -11,7 +11,6 @@ const reused = 'tool.execution_result_reused';
 const receipt = 'tool.execution_receipt_recorded';
 const cacheHit = 'tool.result_cache_hit';
 const eventNames = [checkpoint, outcome, reused, receipt, cacheHit].map(type => Buffer.from(JSON.stringify(type)));
-const readChunk = promisify(read);
 
 interface Capture {
   stream: 'stdout' | 'stderr' | 'pty';
@@ -54,7 +53,7 @@ interface RecordEntry {
 
 export class CommandOutput {
   private session: string | null = null;
-  private offset = 0;
+  private cursor = new SessionEventCursor();
   private records = new Map<string, Map<number | null, RecordEntry>>();
   private pending: Promise<void> = Promise.resolve();
 
@@ -107,30 +106,6 @@ export class CommandOutput {
     }
   }
 
-  private async index(fd: number): Promise<void> {
-    // The CLI can be midway through appending a frame. Advance the durable cursor
-    // only across newlines, and leave the incomplete suffix for the next click.
-    let position = this.offset;
-    let pending: Buffer[] = [];
-    for (;;) {
-      const bytes = Buffer.allocUnsafe(64 * 1024);
-      const {bytesRead} = await readChunk(fd, bytes, 0, bytes.length, position);
-      if (!bytesRead) return;
-      position += bytesRead;
-      const chunk = bytes.subarray(0, bytesRead);
-      let start = 0;
-      for (let end = chunk.indexOf(10); end >= 0; end = chunk.indexOf(10, start)) {
-        const last = chunk.subarray(start, end);
-        const line = pending.length ? Buffer.concat([...pending, last]) : last;
-        if (eventNames.some(name => line.includes(name))) this.record(JSON.parse(line.toString('utf8')) as CommandEvent);
-        this.offset += line.length + 1;
-        pending = [];
-        start = end + 1;
-      }
-      if (start < bytesRead) pending.push(chunk.subarray(start));
-    }
-  }
-
   read(session: string, call: string, child: number | null, listChildren = false): Promise<OutputReply | ChildListReply | null> {
     // Concurrent requests share the append cursor. One failed read still rejects
     // its caller while letting the next inspector use the last completed offset.
@@ -143,15 +118,13 @@ export class CommandOutput {
     const files = new ProjectFiles();
     try {
       const control = files.control(this.project);
-      const sessions = files.entry(control, 'sessions', directoryFlags);
-      const current = files.entry(sessions, session, directoryFlags);
-      const events = files.entry(current, 'events.jsonl', fs.O_RDONLY);
+      const events = sessionEventFile(files, control, session);
       if (session !== this.session) {
         this.session = session;
-        this.offset = 0;
+        this.cursor = new SessionEventCursor();
         this.records.clear();
       }
-      await this.index(events);
+      await this.cursor.scan(events, eventNames, line => this.record(JSON.parse(line.toString('utf8')) as CommandEvent));
       const batch = this.records.get(call);
       if (listChildren) {
         const children: ChildListReply['children'] = [];

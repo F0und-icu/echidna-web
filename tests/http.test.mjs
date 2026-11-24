@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {readFile, writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {cp, mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
+import {dirname, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 import {Archive} from '../dist/server/storage/archive.js';
-import {CHECK_TASK, CORE, IMAGE_ANSWER, startDemo} from '../dist/server/demo/project.js';
+import {CHECK_TASK, CORE, demoEvents, IMAGE_ANSWER, startDemo} from '../dist/server/demo/project.js';
 import {application} from '../dist/server/http/routes.js';
 import {Workbench} from '../dist/server/workbench.js';
 
@@ -12,19 +12,23 @@ const binary = process.env.ECHIDNA_BIN;
 const options = {skip:!binary && 'Set ECHIDNA_BIN to exercise the real CLI', timeout:60_000};
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64');
 
-async function fixture(t) {
-  const demo = await startDemo(binary);
-  const archive = new Archive(join(demo.root, 'cache', 'display.sqlite3'));
-  const workbench = new Workbench(binary, demo.project, demo.config, archive, true);
-  const app = application(workbench);
-  t.after(async () => {
+async function fixture(t, demoOptions) {
+  const demo = await startDemo(binary, demoOptions);
+  let archive, workbench, app, base;
+  async function start(config) {
+    archive = new Archive(join(demo.root, 'cache', 'display.sqlite3'));
+    workbench = new Workbench(binary, demo.project, config, archive, true);
+    app = application(workbench);
+    await workbench.runtime.discover();
+    base = await app.listen({host:'127.0.0.1',port:0});
+  }
+  async function stop() {
     await app.close();
     await workbench.runtime.close();
     archive.close();
-    await demo.close();
-  });
-  await workbench.runtime.discover();
-  const base = await app.listen({host:'127.0.0.1',port:0});
+  }
+  await start(demo.config);
+  t.after(async () => { try { await stop(); } finally { await demo.close(); } });
   const get = (path, init) => fetch(base + path, init);
   const send = (path, body, method = 'POST', headers = {}) => get(path, {
     method, headers:{'content-type':'application/json', ...headers}, body:JSON.stringify(body)
@@ -50,12 +54,231 @@ async function fixture(t) {
     form.append('image',new Blob([image], {type:'image/png'}),'现场笔记.png');
     return get('/api/message',{method:'POST',headers:origin ? {Origin:base} : {}, body:form});
   };
-  return {base,get,send,state,wait,open,upload,demo};
+  const restart = async config => { await stop(); await start(config); };
+  return {base,get,send,state,wait,open,upload,demo,restart};
 }
+
+test('task bills follow native adoption, continue and return across turns and reopening', options, async t => {
+  let selecting = 0, original;
+  const {get,send,open,wait,state} = await fixture(t, {events(wire, number) {
+    const events = demoEvents(wire, number);
+    if (wire.tools?.length) return events;
+    // Ask the fixture selector to continue, start a second task, then return to the first one.
+    const candidate = wire.input.flatMap(item => item.content ?? []).find(part => part.text?.startsWith('TASK_CONTEXT_CANDIDATES_V1\n'));
+    const catalog = JSON.parse(candidate.text.slice(candidate.text.indexOf('\n') + 1));
+    const decision = JSON.parse(events[0].delta);
+    if (++selecting === 2) original = decision.focus.task_ref;
+    if (selecting === 3) Object.assign(decision, {relation:'new',focus:{kind:'new_from_input',input_ref:catalog.input.ref},
+      related_task_refs:[], required_context_refs:[]});
+    if (selecting === 4) Object.assign(decision, {relation:'return',focus:{kind:'existing',task_ref:original},
+      related_task_refs:[], required_context_refs:[]});
+    events[0].delta = JSON.stringify(decision);
+    return events;
+  }});
+  const session = await open();
+  const bills = async () => {
+    const res = await get('/api/usage/tasks?session=' + encodeURIComponent(session));
+    assert.equal(res.status,200);
+    return (await res.json()).tasks;
+  };
+  const first = 'Summarize the field notes.', second = 'Prepare the release calendar.';
+  const audits = async text => {
+    const before = (await state()).usage.length;
+    assert.equal((await send('/api/message',{session,text})).status,200);
+    const rows = (await wait()).usage.slice(before);
+    assert.equal(rows.length,3);
+    return rows.map(r => r.audit_id);
+  };
+  const a = [...await audits(first), ...await audits('Continue the field notes.')];
+  const b = await audits(second);
+  assert.deepEqual((await bills()).map(t => [t.title,t.audit_ids]), [[first,a], [second,b]]);
+  a.push(...await audits('Return to the field notes.'));
+  const result = await bills();
+  assert.deepEqual(result.map(t => [t.title,t.audit_ids]), [[second,b], [first,a]]);
+  assert.equal(result[1].id,original);
+  await open();
+  assert.equal((await get('/api/usage/tasks?session=' + session)).status,409);
+  await open(session);
+  assert.deepEqual(await bills(),result);
+});
+
+test('composer applies an isolated primary selection to the same real CLI session and rejects pending settings', options, async t => {
+  const {get,send,state,open,wait,demo} = await fixture(t);
+  const source = await readFile(demo.config,'utf8');
+  const second = source.slice(source.indexOf('[providers.primary]'),source.indexOf('[capability_mappings.fixture]'))
+    .replace('providers.primary','providers.alternate').replace('fixture-text','fixture-alt');
+  const startup = source + '\n' + second;
+  await writeFile(demo.config,startup);
+  const session = await open();
+  const read = async () => (await get('/api/composer?session=' + session)).json();
+  const initial = await read();
+  assert.deepEqual(initial.providers, [{id:'primary',model:'fixture-text',effort:null},{id:'alternate',model:'fixture-alt',effort:null}]);
+  assert.equal(initial.pendingReopen,false);
+  assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
+  const firstRequests = new Set((await wait()).requests.map(row => row.id));
+  const edit = {session,revision:initial.revision,provider:'alternate',model:'edited-model',effort:'high'};
+  assert.equal((await send('/api/composer',{...edit,session:'stale'},'PUT')).status,409);
+  assert.equal((await send('/api/composer',{...edit,effort:'bad value'},'PUT')).status,400);
+  const saved = await send('/api/composer',edit,'PUT');
+  const selection = await saved.json();
+  assert.equal(saved.status,200,JSON.stringify(selection));
+  assert.equal(selection.session,session);
+  assert.equal(selection.provider,'alternate');
+  assert.equal(selection.pendingReopen,false);
+  assert.deepEqual(selection.providers,[initial.providers[0],{id:'alternate',model:'edited-model',effort:'high'}]);
+  assert.deepEqual((await state()).composer,{model:'edited-model',effort:'high'});
+  assert.equal((await send('/api/composer',edit,'PUT')).status,409);
+  const unchanged = await send('/api/composer',{...edit,revision:selection.revision},'PUT');
+  assert.equal((await unchanged.json()).revision,selection.revision);
+  assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
+  const after = await wait();
+  const bodies = await Promise.all(after.requests.filter(row => !firstRequests.has(row.id)).map(async row => {
+    const detail = await (await get('/api/request?id=' + row.id)).json();
+    return JSON.parse(detail.body);
+  }));
+  assert.ok(bodies.length && bodies.every(wire => wire.model === 'edited-model'));
+  assert.ok(bodies.some(wire => wire.reasoning?.effort === 'high'));
+  const daily = await (await get('/api/usage/daily')).json();
+  const observed = Object.fromEntries(daily.models.map(row => [row.model, row.days.reduce((n,d) => n + d.requests,0)]));
+  assert.deepEqual(observed, {'fixture-text':firstRequests.size, 'edited-model':bodies.length});
+  const reset = await send('/api/composer',{...edit,revision:selection.revision,effort:null},'PUT');
+  assert.equal(reset.status,200);
+  assert.deepEqual((await state()).composer,{model:'edited-model',effort:null});
+  const restored = await reset.json();
+  const other = await send('/api/settings',{session,revision:restored.revision,
+    changes:[{path:['runtime','auto_compact'],value:true}]},'PUT');
+  assert.equal(other.status,200);
+  const pending = await read();
+  assert.equal(pending.pendingReopen,true);
+  assert.equal((await send('/api/composer',{...edit,revision:pending.revision},'PUT')).status,409);
+  assert.equal(await readFile(demo.config,'utf8'),startup);
+});
+
+test('dedicated vision uses a separate physical model and keeps text selection independent on reopen', options, async t => {
+  const {demo,get,send,open,state,upload,wait} = await fixture(t);
+  const source = await readFile(demo.config,'utf8');
+  const secondary = source.slice(source.indexOf('[providers.primary]'),source.indexOf('[capability_mappings.fixture]'))
+    .replace('providers.primary','providers.photo').replace('fixture-text','fixture-photo');
+  await writeFile(demo.config, source + '\n' + secondary);
+  const session = await open();
+  const settings = async () => (await get('/api/composer?session=' + session)).json();
+  const initial = await settings();
+  assert.deepEqual(initial.vision, {mode:'primary_direct',route:'primary_direct',model:'fixture-text',
+    primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null}]});
+  const vision = {session,role:'vision',revision:initial.revision,mode:'secondary_tool',provider:'photo',model:'photo-revised',effort:'high'};
+  for (const patch of [{provider:null},{provider:'primary'},{mode:'guessed-route'},{role:'typo'},{effort:'bad value'},{effort:3}]) {
+    assert.equal((await send('/api/composer',{...vision,...patch},'PUT')).status,400);
+  }
+  assert.equal((await settings()).revision,initial.revision);
+  const response = await send('/api/composer',vision,'PUT');
+  assert.equal(response.status,200,await response.text());
+  const selected = await settings();
+  assert.deepEqual(selected.providers,[{id:'primary',model:'fixture-text',effort:null}]);
+  assert.deepEqual((await state()).vision,{mode:'secondary_tool',route:'secondary_tool',model:'photo-revised'});
+  const primary = await send('/api/composer',{session,role:'text',revision:selected.revision,
+    provider:'primary',model:'text-revised',effort:'medium'},'PUT');
+  assert.equal(primary.status,200,await primary.text());
+  const sent = await upload(session,'Read these field notes and the attached image.');
+  assert.equal(sent.status,200, await sent.text());
+  const done = await wait();
+  assert.equal(done.session,session);
+  assert.deepEqual(done.composer,{model:'text-revised',effort:'medium'});
+  assert.deepEqual(done.vision,{mode:'secondary_tool',route:'secondary_tool',model:'photo-revised'});
+  const imageRequests = [], textRequests = [];
+  for (const row of done.requests) {
+    const detail = await (await get('/api/request?id=' + row.id)).json(), wire = JSON.parse(detail.body);
+    const images = wire.input.flatMap(item => item.content ?? []).filter(part => part.type === 'input_image');
+    if (row.role === 'vision') {
+      imageRequests.push(wire.model);
+      assert.equal(wire.reasoning?.effort, 'high');
+      assert.deepEqual(images.map(img => img.image_url), ['data:image/png;base64,' + png.toString('base64')]);
+    } else {
+      textRequests.push(wire);
+      assert.equal(images.length,0);
+    }
+  }
+  assert.deepEqual(imageRequests,['photo-revised']);
+  assert.ok(textRequests.length && textRequests.every(wire => wire.model === 'text-revised'));
+  assert.ok(textRequests.some(wire => wire.tools?.length && wire.reasoning?.effort === 'medium'));
+  assert.ok(textRequests.some(wire => JSON.stringify(wire.input).includes(IMAGE_ANSWER)), 'text model received the vision observation');
+  assert.ok(done.messages.some(row => row.role === 'assistant' && row.text.includes('The next review is on Friday.')));
+  const auto = await send('/api/composer',{session,revision:(await settings()).revision,
+    role:'vision',mode:'auto',provider:'photo'},'PUT');
+  assert.equal(auto.status,200,await auto.text());
+  assert.deepEqual((await state()).vision,{mode:'auto',route:'primary_direct',model:'text-revised'});
+  const saved = await settings();
+  assert.equal(saved.vision.provider,'photo');
+  assert.equal(saved.vision.providers[0].effort,'high');
+  const reset = await send('/api/composer',{session,revision:saved.revision,
+    role:'vision',mode:'auto',provider:'photo',effort:null},'PUT');
+  assert.equal(reset.status,200,await reset.text());
+  assert.deepEqual((await settings()).vision.providers,[{id:'photo',model:'photo-revised',effort:null}]);
+  assert.deepEqual((await state()).composer,{model:'text-revised',effort:'medium'});
+});
+
+test('model and effort changes during a task wait for the next message and never replay the running task', options, async t => {
+  let enter, release;
+  const started = new Promise(resolve => { enter = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  const {get,send,state,open,wait,upload,demo} = await fixture(t, {async events(wire, number) {
+    if (number === 1) { enter(); await blocked; }
+    return demoEvents(wire, number);
+  }});
+  const source = await readFile(demo.config,'utf8');
+  const secondary = source.slice(source.indexOf('[providers.primary]'),source.indexOf('[capability_mappings.fixture]'))
+    .replace('providers.primary','providers.photo').replace('fixture-text','fixture-photo');
+  await writeFile(demo.config, source + '\n' + secondary);
+  const session = await open(), read = async () => (await get('/api/composer?session=' + session)).json();
+  const initial = await read();
+  assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
+  await started;
+  assert.equal((await state()).ready,false);
+  const update = async edit => {
+    const response = await send('/api/composer',{session,revision:(await read()).revision,...edit},'PUT');
+    assert.equal(response.status,200,await response.text());
+    const doc = await read();
+    assert.equal(doc.queued,true);
+    assert.equal(doc.pendingReopen,false);
+    return doc;
+  };
+  await update({provider:'primary',model:'next-text',effort:'high'});
+  const queued = await update({role:'vision',mode:'secondary_tool',provider:'photo',model:'next-vision',effort:'low'});
+  assert.equal(queued.providers[0].effort,'high');
+  assert.deepEqual((await state()).composer,{model:'fixture-text',effort:null});
+  assert.equal((await state()).queuedComposer.revision,queued.revision);
+  assert.equal((await send('/api/message',{session,text:'Do not send while busy.'})).status,409);
+  release();
+  const first = await wait();
+  assert.equal(first.requests.length,3, 'the original selector, tool call and reply each ran once');
+  for (const row of first.requests) {
+    const detail = await (await get('/api/request?id=' + row.id)).json();
+    assert.equal(JSON.parse(detail.body).model,'fixture-text');
+  }
+  assert.equal((await upload(session,'Read these field notes and the attached image.')).status,200);
+  const second = await wait();
+  assert.equal(second.session,session);
+  assert.equal(second.queuedComposer,null);
+  assert.deepEqual(second.composer,{model:'next-text',effort:'high'});
+  const requests = second.requests.filter(row => !first.requests.some(old => old.id === row.id));
+  for (const row of requests) {
+    const detail = await (await get('/api/request?id=' + row.id)).json(), wire = JSON.parse(detail.body);
+    assert.equal(wire.model,row.role === 'vision' ? 'next-vision' : 'next-text');
+    if (row.role === 'vision' || wire.tools?.length) assert.equal(wire.reasoning.effort,row.role === 'vision' ? 'low' : 'high');
+  }
+  assert.ok(requests.some(row => row.role === 'vision'));
+  assert.notEqual((await read()).revision,initial.revision);
+});
 
 test('loopback HTTP boundary, static modules, session validation and revision events', options, async t => {
   const {base,get,send,state,open} = await fixture(t);
   assert.equal((await state()).session,null);
+  const daily = await (await get('/api/usage/daily')).json();
+  assert.equal(daily.time_zone, 'UTC');
+  assert.equal(daily.dates.length, 7);
+  assert.deepEqual(daily.models, []);
+  assert.equal((await get('/api/usage/daily?days=0')).status, 400);
+  assert.equal((await get('/api/usage/daily?time_zone=invalid')).status, 400);
   assert.match(await (await get('/')).text(), /assets\/client\.js/);
   assert.match((await get('/assets/client.js')).headers.get('content-type'), /javascript/);
   assert.equal((await get('/server/main.ts')).status,404);
@@ -140,6 +363,16 @@ test('memory revision survives a session switch and the CLI includes the edit in
   const latest = await wait();
   assert.equal(latest.usage.length,3);
   assert.equal(latest.requests.length,3);
+  const daily = await (await get('/api/usage/daily?days=30&time_zone=Asia%2FShanghai')).json();
+  assert.equal(daily.time_zone,'Asia/Shanghai');
+  assert.equal(daily.dates.length,30);
+  assert.deepEqual(daily.models.map(m => m.model), ['fixture-text']);
+  const days = daily.models[0].days;
+  assert.equal(days.reduce((n, d) => n + d.requests, 0),latest.requests.length);
+  assert.equal(days.reduce((n, d) => n + d.reports, 0),latest.usage.length);
+  for (const field of ['input_tokens','output_tokens']) {
+    assert.equal(days.reduce((n, d) => n + d[field], 0),latest.usage.reduce((n, r) => n + r[field], 0));
+  }
   const details = await Promise.all(latest.requests.map(async row => {
     assert.equal(row.body,undefined);
     const detail = await (await get('/api/request?id='+row.id)).json();
@@ -154,6 +387,128 @@ test('memory revision survives a session switch and the CLI includes the edit in
   await open(session);
   assert.deepEqual((await state()).usage,latest.usage);
   for (const detail of details) assert.deepEqual(await (await get('/api/request?id='+detail.id)).json(),detail);
+});
+
+test('session settings survive switches and workbench restarts and isolate physical CLI requests', options, async t => {
+  const {get,send,state,open,wait,demo,restart} = await fixture(t);
+  const startup = await readFile(demo.config);
+  await cp(join(demo.root,'writer'), join(demo.root,'alternate'), {recursive:true});
+  const json = async res => {
+    const body = await res.json();
+    assert.equal(res.status, 200, body.error);
+    return body;
+  };
+  const settings = async id => json(await get('/api/settings?session=' + id));
+  const save = async (doc, changes) => json(await send('/api/settings',
+    {session:doc.session,revision:doc.revision,changes}, 'PUT'));
+  const changeModel = value => ({path:['providers','primary','model'],value});
+  const work = async id => {
+    const catalog = await json(await get('/api/guidance?session=' + id));
+    const path = '/api/guidance/' + catalog.documents.find(doc => doc.group === 'work').id;
+    return json(await get(path + '?session=' + id));
+  };
+  async function verifyModel(session, expectedModel) {
+    const before = (await state()).requests.length;
+    const sent = await send('/api/message', {session, text:'Review the notes.'});
+    assert.equal(sent.status, 200, await sent.text());
+    const settled = await wait();
+    assert.equal(settled.session, session);
+    const requests = await Promise.all(settled.requests.slice(before).map(async row => {
+      const detail = await json(await get('/api/request?id=' + row.id));
+      return JSON.parse(detail.body);
+    }));
+    const task = requests.filter(request => request.tools?.length);
+    assert.ok(task.length, 'Expected a physical task request.');
+    for (const request of requests) assert.equal(request.model, expectedModel);
+    return task.map(request => request.instructions);
+  }
+  assert.equal((await get('/api/settings')).status,409);
+  const a = await open(), initial = await settings(a);
+  assert.equal(initial.session, a);
+  assert.equal(initial.pendingReopen, false);
+  assert.equal((await stat(initial.path)).mode & 0o777, 0o600);
+  assert.equal((await stat(dirname(initial.path))).mode & 0o777, 0o700);
+  assert.notEqual(initial.path, demo.config);
+  const sharedWork = await work(a);
+  const aSaved = await save(initial, [changeModel('model-a'), {path:['agent_definition'],value:'./alternate'}]);
+  assert.equal(aSaved.pendingReopen, true);
+  const docA = await work(a), marker = 'Include the editorial review marker RAVEN-814.';
+  const edit = {session:a, revision:docA.revision, text:marker};
+  await json(await send('/api/guidance/' + docA.id, edit, 'PUT'));
+  assert.equal(await readFile(join(demo.root,'alternate','work.md'),'utf8'), marker);
+  await verifyModel(a, 'fixture-text');
+
+  const b = await open(), second = await settings(b);
+  assert.notEqual(second.path, initial.path);
+  assert.deepEqual(await readFile(second.path), startup);
+  const bWork = await work(b);
+  assert.equal(bWork.id,sharedWork.id);
+  assert.notEqual(bWork.revision,sharedWork.revision);
+  assert.notEqual(bWork.text, marker);
+  assert.equal((await get('/api/settings?session=' + a)).status,409);
+  assert.equal((await get('/api/settings')).status,409);
+  assert.equal((await send('/api/settings',{session:a,revision:aSaved.revision,changes:[changeModel('wrong')]},'PUT')).status,409);
+  assert.equal((await send('/api/settings',{session:b,revision:aSaved.revision,changes:[changeModel('wrong')]},'PUT')).status,409);
+  assert.equal((await send('/api/guidance/' + docA.id, edit, 'PUT')).status,409);
+  assert.equal((await send('/api/guidance/' + bWork.id,
+    {session:b,revision:sharedWork.revision,text:'Wrong editor.'}, 'PUT')).status,409);
+  assert.equal((await send('/api/session',{id:a,reopen:true})).status,409);
+  await verifyModel(b, 'fixture-text');
+  await save(second,[changeModel('model-b')]);
+  await json(await send('/api/session',{id:b,reopen:true}));
+  assert.equal((await settings(b)).pendingReopen,false);
+  await verifyModel(b,'model-b');
+  assert.deepEqual(await readFile(demo.config),startup);
+
+  await open(a);
+  assert.equal((await settings(a)).revision,aSaved.revision);
+  assert.equal((await settings(a)).pendingReopen,false);
+  assert.ok((await verifyModel(a,'model-a')).every(instructions => !instructions.includes(marker)));
+  // A different startup file on restart must not change an existing session's path base.
+  const newDir = join(demo.root,'new-default'), newConfig = join(newDir,'provider.toml');
+  await mkdir(newDir);
+  await writeFile(newConfig, startup.toString().replace('./writer','../alternate').replace('fixture-text','new-default-model'));
+  await restart(newConfig);
+  await open(a);
+  assert.equal((await work(a)).text,marker);
+  assert.equal((await settings(a)).revision,aSaved.revision);
+  await verifyModel(a,'model-a');
+  await open(b);
+  await verifyModel(b,'model-b');
+  assert.ok((await verifyModel(await open(),'new-default-model')).every(instructions => instructions.includes(marker)));
+});
+
+test('subscription status reads only the selected session account through the native offline CLI', options, async t => {
+  const {get,send,open,demo} = await fixture(t);
+  const root = await realpath(demo.root);
+  const source = await readFile(demo.config,'utf8');
+  const providers = [['siwc','chatgpt_subscription','https://api.openai.com/v1'],
+    ['catalog','codex_subscription','https://chatgpt.com/backend-api/codex']].map(([id,type,url]) =>
+    `[providers.${id}]
+binding = "http_sse"
+wire_api = "responses"
+base_url = "${url}"
+model = "fixture"
+generation = 1
+capability_mapping = "fixture"
+[providers.${id}.${type}]
+account = "offline-${id}"
+auth_store = ${JSON.stringify(join(root,id))}
+`);
+  await writeFile(demo.config,[source,...providers].join('\n'));
+  const session = await open();
+  for (const id of ['siwc','catalog']) {
+    const res = await get('/api/subscription?' + new URLSearchParams({session, provider:id}));
+    assert.equal(res.status,200, await res.clone().text());
+    assert.deepEqual(await res.json(), {account:'offline-' + id, state:'disconnected'});
+  }
+  const doc = await (await get('/api/settings?session=' + session)).json();
+  const login = (data, headers) => send('/api/subscription/login',{session,provider:'catalog',revision:doc.revision,...data},'POST',headers);
+  assert.equal((await login({revision:'stale'})).status,409);
+  assert.equal((await login({provider:'primary'})).status,400);
+  assert.equal((await login({}, {origin:'https://unrelated.test'})).status,403);
+  await open();
+  assert.equal((await login({})).status,409);
 });
 
 test('retained child output is scoped to the active session and the actual command', options, async t => {

@@ -52,7 +52,10 @@ export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
   const events: DemoEvent[] = [];
   let counts: [number, number, number] = [1240, 820, 18];
   if (!wire.tools?.length) {
-    events.push({type:'response.output_text.delta', delta:selection(wire.input)});
+    const image = wire.input.some(item => item.content?.some(part => part.type === 'input_image'));
+    const delta = image ? JSON.stringify({schema_version:2, summary:IMAGE_ANSWER, extracted_text:null,
+      regions:[], task_observations:[], uncertainty:['The offline demo does not analyze image content.']}) : selection(wire.input);
+    events.push({type:'response.output_text.delta', delta});
     counts = [560, 320, 48];
   } else {
     const latest = wire.input.findLast(item => item.type === 'function_call_output' || item.role === 'user');

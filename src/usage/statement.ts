@@ -1,7 +1,8 @@
 import type {Usage, WorkspaceState} from '../../shared/workbench.js';
 import {at, node, readable} from '../dom.js';
 
-type StatementState = Pick<WorkspaceState, 'session' | 'project' | 'requests' | 'usage'>;
+export type StatementState = Pick<WorkspaceState, 'session' | 'project' | 'requests' | 'usage'>;
+export type ReceiptTask = {id: string | null; title: string; auditIds: ReadonlySet<string>};
 const format = new Intl.NumberFormat('en-US');
 const day = new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', year:'numeric'});
 const stamp = new Intl.DateTimeFormat('en-US', {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false});
@@ -59,18 +60,18 @@ function line(report: Usage, ordinal: number, requestNumber: number | undefined,
 }
 
 export function setupStatement(root: HTMLElement) {
-  root.classList.add('billing-stage');
   root.innerHTML = `
-    <div class="receipt-workspace">
+    <div class="receipt-workspace" hidden>
       <fieldset class="statement-ranges" aria-label="Statement range"><legend class="sr-only">Statement range</legend></fieldset>
       <div class="receipt-roll"><article class="billing-paper" aria-labelledby="statement-title">
       <header class="receipt-heading">
         <div class="receipt-brand"><img src="/mark.svg#mono" alt=""><strong>Echidna</strong></div>
-        <h2 id="statement-title">Usage receipt</h2>
+        <h2 id="statement-title">Session receipt</h2>
       </header>
       <dl class="receipt-meta">
         <div><dt>Project</dt><dd class="statement-project"></dd></div>
         <div><dt>Session</dt><dd class="receipt-session"></dd></div>
+        <div class="receipt-task" hidden><dt>Task</dt><dd></dd></div>
         <div><dt>Date</dt><dd class="statement-period">—</dd></div>
       </dl>
       <section class="statement-ledger" aria-labelledby="statement-lines">
@@ -98,12 +99,13 @@ export function setupStatement(root: HTMLElement) {
       </nav>
     </div>`;
   const find = <T extends HTMLElement = HTMLElement>(selector: string) => at<T>(selector, root);
+  const workspace = find('.receipt-workspace');
   const range = find<HTMLFieldSetElement>('fieldset');
   const tbody = find('tbody'), empty = find('.statement-empty');
   const pagination = find('.statement-pagination');
   const previous = find<HTMLButtonElement>('[data-page=previous]'), next = find<HTMLButtonElement>('[data-page=next]');
-  let state: StatementState | undefined, limit = 0, page = 0;
-  let rows: Usage[] = [], requestNumbers = new Map<string, number>();
+  let state: StatementState | undefined, task: ReceiptTask | undefined, limit = 0, page = 0;
+  let rows: Usage[] = [], requestNumbers = new Map<string, number>(), ordinals = new Map<string, number>();
   for (const [size, text] of ranges) {
     const label = node('label');
     const radio = node('input');
@@ -119,14 +121,15 @@ export function setupStatement(root: HTMLElement) {
   function renderRows() {
     const start = Math.max(0, rows.length - page * pageSize);
     const end = Math.max(0, start - pageSize);
-    const base = (state?.usage.length ?? 0) - rows.length;
+    const focusedReport = tbody.querySelector('summary:focus')?.closest('tr')?.dataset.auditId;
     const expanded = new Set([...tbody.querySelectorAll<HTMLElement>('details[open]')].map(d => d.closest('tr')!.dataset.auditId));
     const fragment = document.createDocumentFragment();
     for (let i = start - 1; i >= end; i--) {
       const item = rows[i];
-      fragment.append(line(item, base + i + 1, item.request_id ? requestNumbers.get(item.request_id) : undefined, expanded.has(item.audit_id)));
+      fragment.append(line(item, ordinals.get(item.audit_id)!, item.request_id ? requestNumbers.get(item.request_id) : undefined, expanded.has(item.audit_id)));
     }
     tbody.replaceChildren(fragment);
+    if (focusedReport) tbody.querySelector<HTMLElement>(`tr[data-audit-id="${CSS.escape(focusedReport)}"] summary`)?.focus({preventScroll:true});
     pagination.hidden = rows.length <= pageSize;
     previous.disabled = page === 0;
     next.disabled = end === 0;
@@ -137,8 +140,12 @@ export function setupStatement(root: HTMLElement) {
 
   function render() {
     if (!state) return;
-    rows = limit ? state.usage.slice(-limit) : state.usage;
+    rows = task ? state.usage.filter(row => task!.auditIds.has(row.audit_id)) : limit ? state.usage.slice(-limit) : state.usage;
+    range.hidden = !!task;
     range.disabled = !state.session || !state.usage.length;
+    find('#statement-title').textContent = task?.id === null ? 'Unassigned usage' : task ? 'Task receipt' : 'Session receipt';
+    find('.receipt-task').hidden = !task;
+    find('.receipt-task dd').textContent = task?.id === null ? 'No confirmed task' : task?.title ?? '';
     find('.statement-project').textContent = state.project;
     const session = find('.receipt-session');
     session.textContent = state.session && state.session.length > 22 ? '…' + state.session.slice(-20) : state.session ?? '—';
@@ -165,20 +172,24 @@ export function setupStatement(root: HTMLElement) {
     find('#receipt-cached').textContent = subset(cached, cachedReports, rows.length);
     find('#receipt-reasoning').textContent = subset(reasoning, reasoningReports, rows.length);
     empty.hidden = hasRows;
-    if (!hasRows) empty.textContent = state.session ? 'No usage reports yet.' : 'Open a session to view its statement.';
+    if (!hasRows) empty.textContent = task ? 'No usage reports attributed to this task yet.'
+      : state.session ? 'No usage reports yet.' : 'Open a session to view its statement.';
     find('table').hidden = !hasRows;
     find('.statement-note').hidden = !hasRows;
     page = Math.min(page, Math.max(0, Math.ceil(rows.length / pageSize) - 1));
     renderRows();
   }
 
-  return (nextState: StatementState) => {
-    if (state?.session !== nextState.session) {
+  return (nextState: StatementState, nextTask?: ReceiptTask) => {
+    if (state?.session !== nextState.session || task?.id !== nextTask?.id) {
       page = 0;
       tbody.replaceChildren();
     }
     state = nextState;
+    task = nextTask;
     requestNumbers = new Map(state.requests.map((request, i) => [request.id, i + 1]));
+    ordinals = new Map(state.usage.map((report, i) => [report.audit_id, i + 1]));
     render();
+    workspace.hidden = false;
   };
 }

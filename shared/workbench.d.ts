@@ -1,4 +1,5 @@
 import type {Message} from './conversation.js';
+import type {ComposerSelection, ComposerSettings, VisionSelection} from './composer.js';
 
 export interface SessionSummary { id: string; title: string; updated: string | null }
 export interface RequestSummary { id: string; role: string; state: string; time: string; detail_revision: number }
@@ -17,6 +18,9 @@ export interface MemoryDoc {
 export interface MemoryWrite { scope: MemoryScope; session: string | null; revision: string; text: string }
 export interface WorkspaceState {
   project: string; session: string | null; connected: boolean; ready: boolean;
+  composer: ComposerSelection | null;
+  vision: VisionSelection | null;
+  queuedComposer: ComposerSettings | null;
   sessions: SessionSummary[]; messages: Message[]; requests: RequestSummary[]; usage: Usage[];
   revision: number; demo: boolean; memory_identity: [string | null, string | null];
 }
