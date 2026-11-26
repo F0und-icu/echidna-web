@@ -94,7 +94,7 @@ function controls() {
   for (const btn of recent.querySelectorAll('button')) btn.disabled = switching || (!!state?.connected && btn.dataset.id === state.session);
   conversation.availability(online, acting);
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
-    !state ? ['connecting', 'Connecting'] : !state.connected ? ['offline', 'Disconnected'] :
+    !state ? ['connecting', 'Connecting'] : !missionPage.hidden ? ['connected', 'Workspace connected'] : !state.connected ? ['offline', 'Disconnected'] :
     state.ready ? ['connected', 'Connected'] : ['busy', conversation.selecting ? 'Selecting context' : 'Processing'];
   at('#connection-status').dataset.state = kind;
   const connection = at('#connection-label'), text = state?.demo ? 'Offline demo · ' + label : label;

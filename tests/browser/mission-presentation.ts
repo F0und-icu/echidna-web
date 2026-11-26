@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MissionSnapshot} from '../../shared/mission.js';
-import {screenshot} from './support.ts';
+import {screenshot,state as workspaceState} from './support.ts';
 
 export async function missionPresentationChecks(workspace:Page,screenshots?:string) {
   const snapshot:MissionSnapshot=await(await workspace.request.get('/api/missions')).json();
@@ -17,6 +17,9 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
   const page=await workspace.context().newPage();let mutations=0;
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   try {
+    const overview=await workspaceState(workspace);let stateFailure=false;
+    await page.route('**/api/state',route=>route.fulfill(stateFailure?{status:503,json:{error:'State unavailable in connection fixture.'}}:
+      {json:{...overview,connected:false,ready:false,revision:overview.revision+1}}));
     await page.route('**/api/missions',route=>route.fulfill({json:fixture}));
     await page.route('**/api/missions/command',route=>{mutations++;return route.fulfill({status:400,json:{error:'Presentation checks must not send commands.'}});});
     await page.route('**/api/missions/inspect?**',route=>route.fulfill({json:{worker:parent.id,session:parent.session,messages:[]}}));
@@ -24,6 +27,13 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     const commander=fixture.workers.find(worker=>worker.commander)!,settings=commander.settings!;
     commander.settings=null;
     await page.goto('/missions/conversation?'+new URLSearchParams({mission:current.id,worker:parent.id}));
+    const connection=page.locator('#connection-label');
+    await connection.filter({hasText:/Workspace connected$/}).waitFor();
+    assert.equal(await page.locator('#connection-status').getAttribute('data-state'),'connected','Command pages describe the workbench connection independently of the standalone Session');
+    stateFailure=true;await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await connection.filter({hasText:/Reconnecting$/}).waitFor();
+    stateFailure=false;await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await connection.filter({hasText:/Workspace connected$/}).waitFor();
     const modelControls=page.locator('.mission-model-controls');await modelControls.waitFor({state:'attached'});
     assert.ok(!await modelControls.isVisible(),'opening a Session does not expose unavailable model settings');
     await page.locator('.mission-transcript .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
@@ -33,6 +43,11 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     await modelControls.waitFor({state:'visible'});
     const provider=settings.providers.find(provider=>provider.id===settings.provider)!;
     assert.ok((await modelControls.locator('[data-role=text]').textContent())!.includes(provider.model),'the loaded Session model replaces the pending state');
+    await page.locator('#overview-link').click();
+    await connection.filter({hasText:/Disconnected$/}).waitFor();
+    assert.equal(await page.locator('#connection-status').getAttribute('data-state'),'offline','Overview still describes its standalone Session');
+    await page.unroute('**/api/state');
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.goto('/missions?'+new URLSearchParams({mission:current.id,worker:parent.id}));
     const choices=page.getByRole('navigation',{name:'Missions',exact:true});
     const selectedChoice=choices.locator('[aria-pressed=true]');await selectedChoice.waitFor();

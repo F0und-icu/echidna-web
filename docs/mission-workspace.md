@@ -618,3 +618,30 @@ Lean review: this repair adds no dependency, retry or new configuration authorit
 The existing archived Session selector is shared by editing and restoration;
 path rebasing is necessary when copying a saved configuration to defaults with a
 different directory origin. Existing validation and visible failures are retained.
+
+After deployment and a graceful restart, one further subscription mission reused
+the same child Session. The commander read its disconnected medium settings,
+chose low for a single integer operation, saved and re-read the configuration
+before dispatch. Independent observers recorded the disconnected low choice and
+its revision; the subsequent attempt captured that exact revision, model, low
+effort and original Session. Native idle composer agreed. The commander's model
+remained `gpt-6.1-sol/xhigh` throughout.
+
+The child executed Node's `31 * 37` once, exclusively created a separate result
+artifact containing 1147 and runtime v22.22.1, and reported actual exit 0. Its
+report passed submission on the first try. The commander independently checked
+the artifact and execution, verified applied configuration against the saved
+choice, accepted the report and completed the mission. The previous result
+artifact remained byte-identical. Requests visibly streamed this new response;
+no new Session, identity, duplicate task or arithmetic replay was used.
+This establishes the bounded disconnected-configuration regression and requested
+main/child exchange, not general model quality or performance guarantees.
+
+Completion screenshots exposed a separate header ambiguity after restart: the
+standalone Session was disconnected while mission workers were connected.
+Command Map now labels the live workspace connection as `Workspace connected`;
+individual Session state remains in its own view. Transport/read failures still
+show `Reconnecting`, and Overview retains its standalone Session status.
+Independent review, focused presentation checks, type checks and a final complete
+desktop/mobile browser run passed. This last change affects only the compiled
+client entrypoint and needs no server restart or additional model task.
