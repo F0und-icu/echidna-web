@@ -102,11 +102,8 @@ export class MissionControl {
     if(!ledger){ledger=new TaskLedger(project,session);this.ledgers.set(key,ledger);}
     return {statement,tasks:await ledger.read(statement.usage.map(row=>row.audit_id))};
   }
-  async requests(id:string,session:string):Promise<MissionRequests> {
-    const {requests,captured}=this.readArchive(id,session,archive=>({requests:archive.requests(session),captured:archive.hasCapturedPrompt(session)}));
-    // Subscription samples have no captured prompt to match against a transcript.
-    const messages=captured?(await this.inspect(id,session)).messages:[];
-    return {worker:id,session,requests,messages};
+  requests(id:string,session:string):MissionRequests {
+    return this.readArchive(id,session,archive=>({worker:id,session,requests:archive.requests(session)}));
   }
   request(id:string,session:string,request:string) {
     return this.readArchive(id,session,archive=>archive.request(session,request));

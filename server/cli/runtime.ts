@@ -1,13 +1,12 @@
 import type {ChildProcessWithoutNullStreams} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {realpathSync} from 'node:fs';
 import {basename} from 'node:path';
 import type {Archive} from '../storage/archive.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
-import {SessionConfigurations, withAgentSource, type ConfigSnapshot} from '../storage/session-configurations.js';
-import {Capture} from '../provider/capture.js';
-import type {Wire} from '../provider/observation.js';
+import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
-import {numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
+import {modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {historyFromExport} from './session-history.js';
 import {TurnDisplay} from './turn-display.js';
@@ -37,11 +36,12 @@ export class Runtime {
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   private known = new Set<string>();
   private display = new TurnDisplay();
-  private samples = new Map<string, string>();
+  private samples = new Map<number, {id:string;session:string;role:string;summary?:{text:string}}>();
+  private runId = '';
   private binding: 'needed' | 'waiting' | 'known' | 'unavailable' = 'needed';
   private child?: ChildProcessWithoutNullStreams;
   private reader?: Promise<void>;
-  private relay?: Capture;
+  private running?: RunningConfiguration;
   private started = deferred<void>();
   private paste?: ReturnType<typeof deferred<boolean>>;
   private image?: ReturnType<typeof deferred<string | null>>;
@@ -82,7 +82,7 @@ export class Runtime {
     const cached = new Map(this.archive.recents().map(row => [row.id, row]));
     const sessions = [...this.known].map(id => cached.get(id) ?? {id, title:id, updated:null});
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
-    const applied = this.active && !this.broken && this.appliedRevision ? this.relay : undefined;
+    const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       sessions, messages:this.display.messages, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session)};
@@ -113,24 +113,17 @@ export class Runtime {
       if (expectedRevision !== undefined && this.configuration.revision(snapshot.bytes) !== expectedRevision) {
         throw new Conflict('The saved settings changed before the session could reopen.');
       }
-      // Keep callbacks scoped to the relay instance that observed the request.
-      const relay: Capture = await Capture.open(snapshot, wire => {
-        if (this.relay === relay && this.session !== null) this.captured(this.session, wire);
-      }, (key, text) => {
-        if (this.relay !== relay || this.session === null) return;
-        this.display.summary(key, text);
-        this.changed();
-      });
+      const running=this.configurations.prepare(snapshot);
       let display = new TurnDisplay();
       try {
         if (id !== null) {
-          const data = await jsonCommand(this.binary, this.project, relay.config, ['session', 'export', '--format', 'json', id]);
+          const data = await jsonCommand(this.binary, this.project, running.config, ['session', 'export', '--format', 'json', id]);
           if (data.session_id !== id) throw new BadRequest('Session export returned a different session.');
           display = new TurnDisplay(historyFromExport(data));
         }
         await this.close();
       } catch (error) {
-        await relay.close();
+        running.close();
         throw error;
       }
       this.display = display;
@@ -142,12 +135,13 @@ export class Runtime {
       this.binding = 'needed';
       this.samples.clear();
       this.started = deferred<void>();
-      this.relay = relay;
+      this.running = running;
+      this.runId=randomUUID();
       try {
-        // Shutdown can begin during export, previous-session cleanup or relay setup.
+        // Shutdown can begin during export, previous-session cleanup or configuration setup.
         if (this.closing) throw new WorkspaceClosing();
-        this.child = startChat(this.binary, this.project, relay.config, id);
-        this.reader = this.observe(this.child, id, relay, snapshot);
+        this.child = startChat(this.binary, this.project, running.config, id);
+        this.reader = this.observe(this.child, id, running, snapshot);
         await this.started.promise;
       } catch (error) {
         await this.close();
@@ -164,15 +158,17 @@ export class Runtime {
     });
   }
 
-  private captured(session: string, wire: Wire) {
-    try {
-      // A physical HTTP POST has no CLI audit ID; retries remain separate observations.
-      const id = this.archive.addRequest(session, wire.roles.join(' / '), 'captured', now());
-      this.archive.capture(session, id, wire);
-    } catch (error) {
-      this.display.system('Cannot save the observed provider request: ' + errorMessage(error), 'error');
+  private observedSample(row:Record<string,unknown>) {
+    const requestId=numberField(row,'request_id'),sample=this.samples.get(requestId);
+    if(!sample||sample.role!==stringField(row,'role'))throw new Error('Native observation has no matching active sample.');
+    return {sample,requestId};
+  }
+
+  private finishUnknownSamples() {
+    for(const [requestId,sample] of this.samples){
+      this.archive.sample(sample.session,sample.id,'unknown');
+      this.samples.delete(requestId);
     }
-    this.changed();
   }
 
   private write(data: string) {
@@ -230,7 +226,7 @@ export class Runtime {
     this.inheritAgent = undefined;
   }
 
-  private async record(row: Record<string, unknown>, expected: string | null, relay: Capture, snapshot: ConfigSnapshot) {
+  private async record(row: Record<string, unknown>, expected: string | null, running: RunningConfiguration, snapshot: ConfigSnapshot) {
     if (row.v !== 1) throw new Error('Unsupported Echidna display version ' + row.v + '.');
     switch (row.type) {
       case 'session': {
@@ -257,27 +253,44 @@ export class Runtime {
       case 'input': await this.input(stringField(row, 'mode')); break;
       case 'message': this.message(stringField(row, 'text')); break;
       case 'sample': {
-        const role = stringField(row, 'role'), state = stringField(row, 'state');
-        const key = this.display.sample(role, numberField(row, 'request_id'), state);
-        if (relay.unavailable.has(role === 'vision' ? 'vision' : 'primary')) {
-          if (state === 'started') this.samples.set(key, this.archive.addRequest(this.session!, role, state, now()));
-          else if (this.samples.has(key)) {
-            this.archive.sample(this.session!, this.samples.get(key)!, state);
-            this.samples.delete(key);
-          }
+        const role=stringField(row,'role'),state=stringField(row,'state'),requestId=numberField(row,'request_id');
+        this.display.sample(role,requestId,state);
+        if(state==='started'){
+          if(this.samples.has(requestId))throw new Error('Native request ID is already active.');
+          this.samples.set(requestId,{id:this.archive.addRequest(this.session!,role,state,now()),session:this.session!,role});
+        }else{
+          const {sample}=this.observedSample(row);
+          this.archive.sample(sample.session,sample.id,state);this.samples.delete(requestId);
+        }
+        break;
+      }
+      case 'model_request': {
+        const {sample,requestId}=this.observedSample(row);
+        this.archive.observeRequest(sample.session,sample.id,modelRequest(row),this.runId,requestId);
+        break;
+      }
+      case 'model_response': {
+        const {sample}=this.observedSample(row),event=modelResponse(row);
+        this.archive.observeResponse(sample.session,sample.id,event);
+        if(event.kind==='reasoning_summary'){
+          if(event.starts_part)sample.summary={text:''};
+          if(!sample.summary)throw new Error('Native summary continuation has no initial part.');
+          sample.summary.text+=event.text;this.display.summary(sample.summary,sample.summary.text);
         }
         break;
       }
       case 'usage': {
         const role = stringField(row, 'role');
-        this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), relay.selections.get(role)?.model);
+        this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), running.selections.get(role)?.model);
         break;
       }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
       case 'turn': {
         const state=stringField(row,'state');
+        if(state==='completed'||state==='cancelled'||state==='stopped'){
+          this.finishUnknownSamples();this.lastTurn=state;
+        }
         this.display.turn(state);
-        if(state==='completed'||state==='cancelled'||state==='stopped') this.lastTurn=state;
         break;
       }
       case 'tool': this.display.tool(stringField(row, 'name'), stringField(row, 'call_id'), stringField(row, 'stage'),
@@ -292,7 +305,7 @@ export class Runtime {
     this.changed();
   }
 
-  private async observe(child: ChildProcessWithoutNullStreams, expected: string | null, relay: Capture, snapshot: ConfigSnapshot) {
+  private async observe(child: ChildProcessWithoutNullStreams, expected: string | null, running: RunningConfiguration, snapshot: ConfigSnapshot) {
     // Node emits 'error' as well as invoking individual stdin write callbacks for a broken pipe.
     child.stdin.on('error', () => {});
     const exited = childExit(child).then(({code, signal}) => signal ?? code, error => errorMessage(error));
@@ -304,7 +317,7 @@ export class Runtime {
     })();
     let detail: string | undefined;
     try {
-      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected, relay, snapshot);
+      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected, running, snapshot);
     } catch (error) {
       detail = 'Cannot read Echidna display: ' + errorMessage(error);
       this.broken = true;
@@ -316,6 +329,11 @@ export class Runtime {
     }
     const status = await exited;
     await diagnostics;
+    try {this.finishUnknownSamples();}
+    catch(error){
+      detail='Cannot save terminal request observations: '+errorMessage(error);
+      this.broken=true;this.display.system(detail,'error');
+    }
     const diagnosis = this.display.messages.findLast(m => m.state === 'diagnostic' || m.state === 'error')?.text;
     if (status !== 0) this.display.system('Echidna exited with status ' + status + '.', 'error');
     this.display.disconnect();
@@ -324,9 +342,9 @@ export class Runtime {
     this.paste?.resolve(false);
     this.image?.resolve(null);
     try {
-      await relay.close();
+      running.close();
     } finally {
-      this.relay = undefined;
+      this.running = undefined;
       this.started.reject(this.closing && status === 0 && !detail ? new WorkspaceClosing() :
         new Error(detail ?? diagnosis ?? 'Echidna exited before startup (status ' + status + ').'));
       this.changed();
@@ -398,7 +416,7 @@ export class Runtime {
   beginShutdown() {
     this.closing = true;
     // An HTTP request may be waiting for this child's next prompt. EOF releases
-    // it and lets an already executing turn finish with the relay and archive open.
+    // it and lets an already executing turn finish with the configuration and archive open.
     this.child?.stdin.end();
   }
 
@@ -412,9 +430,9 @@ export class Runtime {
     this.child?.stdin.end();
     await this.reader;
     this.child = this.reader = undefined;
-    if (this.relay) {
-      await this.relay.close();
-      this.relay = undefined;
+    if (this.running) {
+      this.running.close();
+      this.running = undefined;
     }
   }
 }

@@ -6,7 +6,7 @@ Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请
 
 ## 启动
 
-需要 macOS 或 Linux、Node.js 22.16+ 和支持 `chat --output-format jsonl` 的 Echidna CLI。使用 nvm 时，可先在仓库根目录运行 `nvm use` 切换到 Node 22。
+需要 macOS 或 Linux、Node.js 22.16+ 和支持 `chat --debug --output-format jsonl`、`model_request` / `model_response` 展示事件的 Echidna CLI。使用 nvm 时，可先在仓库根目录运行 `nvm use` 切换到 Node 22。
 
 ```sh
 npm ci
@@ -37,7 +37,6 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 | [shared/](shared/) | 前后端共用的会话消息、用量、请求和记忆文档类型。 |
 | [server/http/](server/http/) | 同源路由、SSE 状态通知、图片上传和静态资源。 |
 | [server/cli/](server/cli/) | CLI 进程、JSONL 事件、活动会话及历史恢复。 |
-| [server/provider/](server/provider/) | 模型请求转发、请求头过滤和公开摘要提取。 |
 | [server/storage/](server/storage/) | SQLite 展示归档、Core Memory 读写和子命令输出。 |
 | [server/demo/](server/demo/) | 临时项目与确定性的本地 Responses 服务，供演示和回归使用。 |
 
@@ -48,7 +47,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 | View | What you can do |
 | --- | --- |
 | Conversation | Send text or an image and read streamed replies and code. The **Text model** and **Vision model** icons below the message open settings for that session. Expand **Activity** for model progress and tool output. |
-| Request inspector | Read the sent prompt by role, with Markdown headings, lists, tables and code. **Copy** preserves the role labels and original text. |
+| Request inspector | Switch between **Sent** and **Response** to read the actual captured input, output, reasoning and tool calls. Markdown, expandable sections and **Copy** preserve readable content and role labels. |
 | Memory editor | Read project and agent memory as Markdown. Use **Edit** and **Preview** on writable files. If another editor changes the file, compare the disk version and keep your draft. |
 | Billing | **Task bill** opens at `/billing`. Select a task card to see its token receipt and itemized reports. **Unassigned reports** holds usage with no confirmed task. **Daily bill** at `/billing?view=daily` shows the project total for the selected calendar day and 7- or 30-day charts by model. **Session receipt** at `/billing?view=session` shows the active session, with optional filters for its last 10 or 30 reports. |
 | Configuration | At `/configuration`, use the category icons to edit this session’s providers, authentication, runtime, context budget, prompt paths and MCP servers. Named profiles remain in the TOML configuration; choose the text and vision models in the conversation. The API key field indicates whether a key is configured. **Reopen to apply** loads saved settings when the session is idle. |
@@ -84,10 +83,22 @@ rows. Its empty composer uses one line and expands while typing. Main Session
 management opens separately so it does not displace the conversation. Maximize
 also increases the panel height and brings it into the visible workspace.
 
-**Requests** shows the selected Session's request list and sent prompts, using
-the same Markdown renderer and copy action as Overview.
-For subscription samples, the native CLI does not export the sent body, so the
-page explicitly shows that limitation. Usage remains in **Billing**.
+**Requests** shows the selected Session's request list, captured inputs and
+decoded responses, using the same inspector as Overview. Both API-key and
+subscription connections use native CLI observations. **Sent** includes the
+instructions, messages, tool results and request context actually prepared for
+that attempt; incremental requests show only their prepared incremental portion.
+**Response** updates as text, reasoning, public summaries and tool calls arrive.
+It also shows actual HTTP status, returned error content and explicit omission
+reasons. Failed or interrupted attempts retain their observed partial content. Capturing
+a prepared request does not prove that the service received it. Omitted image
+payloads and opaque request/SSE continuation fields are labeled. Historical records
+without captured content remain explicitly unavailable. Usage stays in **Billing**.
+
+Switch missions with the visible icon buttons beside **New mission**; the strip
+scrolls horizontally and keeps the selected mission visible after resizing.
+Result files show their relative paths to distinguish repeated names, and
+JavaScript `.mjs` / `.cjs` results support text previews.
 
 The map uses a hexagonal commander, circular Session nodes, diamond tasks,
 document-shaped reports and layered memory nodes. Worker territories and typed
@@ -222,13 +233,12 @@ Write your task, then use **Text model** and **Vision model** below the message 
 
 ## 数据与接口
 
-- 后端启动 `echidna chat --output-format jsonl` 并消费 v1 展示事件。会话发现和历史对话分别来自 CLI 的 `session list` 与 `session export`。浏览器通过同源 HTTP 和 SSE 获取数据。
+- 后端启动 `echidna chat --debug --output-format jsonl` 并消费 v1 展示事件。会话发现和历史对话分别来自 CLI 的 `session list` 与 `session export`。浏览器通过同源 HTTP 和 SSE 获取数据。
 - Overview 连接一个 CLI 会话；Command map 为主控和每个执行者分配独立 Project 与 CLI 进程，以任务和尝试 ID 关联实际 Session 进度。客户端提交任务、读写配置或指引时携带目标会话 ID，工作台检查该 ID 是否仍是活动会话。SSE 的 `change` 通知客户端重新读取状态。
-- 对使用 API key 的 Responses 连接，工作台为本次 CLI 进程创建私有配置副本。检查器从回环转发器收到的每次 POST 中提取提示词。展示的角色文本来自该次请求，增量请求只显示本次发送的部分。转发器在尝试连接上游之前归档原文，因此连接失败也会留下记录。原始配置留在原处，Authorization 仅用于所选上游。订阅认证固定使用官方地址，检查器只显示 CLI 报告的采样及状态。
-- 如果 Provider 连接依赖 HTTP 或 HTTPS 代理，转发器沿用环境中的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和 `NO_PROXY`。本机回环端点始终直连。
-- 原文可能含有对话和项目内容。工作台将请求原文、观察到的用量和会话标题存入 `${XDG_STATE_HOME:-~/.local/state}/echidna-web/<项目路径摘要>/display.sqlite3`，项目归档目录权限为 0700，数据库为 0600。只在 CLI 中运行过的旧会话可恢复对话，原文从工作台开始观察时留存。
-- JSONL v1 的用量携带持久化审计 ID，实际 POST 没有对应的共同 ID。检查器逐次显示 POST，账单按模型上报的用量记录统计。总量为输入加输出，缓存已包含在输入中，推理已包含在输出中。重试和未上报用量的请求可使请求和账单条数不同。
-- 每日图按浏览器时区的自然日汇总该项目的所有会话。请求数取自工作台捕获的 POST，订阅直连只有用量报告。模型标签取请求或该次运行所选的模型 ID。无法归属的历史报告列在 **Unattributed model**。图表只覆盖本地归档中观察到的活动。
+- API key 与订阅连接都由原生 CLI 编码、发送并解码，Web 不再转发模型 HTTP 请求。每次采样和重试通过 CLI 进程标识、原生 request ID 与角色关联请求和响应；不按时间或对话文本猜配。运行配置仍由每个 Session 的私有快照提供，保留原有端点和本机代理。
+- 采集内容可能含有对话和项目文本。工作台将请求投影、已解码响应、观察到的用量和会话标题存入 `${XDG_STATE_HOME:-~/.local/state}/echidna-web/<项目路径摘要>/display.sqlite3`，项目归档目录权限为 0700，数据库为 0600。认证头不进入展示事件；请求投影中的图片载荷和不透明续接数据，以及可解析 SSE 拒绝事件中的不透明续接字段会明确省略。HTTP 错误正文与不可解析的 Standard SSE 保留原生既有诊断。旧会话可以恢复对话，但缺失的请求或响应不会从历史重新拼造。
+- 请求展示事件标记 `prepared_for_send`：CLI 已准备发出，不代表服务端收到或执行成功。用量携带持久化审计 ID，账单仍按模型上报记录统计。总量为输入加输出，缓存已包含在输入中，推理已包含在输出中。重试和未上报用量的请求可使请求和账单条数不同。
+- 每日图按浏览器时区的自然日汇总该项目的所有会话。请求数统计准备发送的请求尝试（包括旧版捕获的 POST），API key 与订阅连接采用同一口径。模型标签取请求或该次运行所选的模型 ID。无法归属的历史报告列在 **Unattributed model**。图表只覆盖本地归档中观察到的活动。
 - 保存记忆时使用 CLI 的项目写锁和文档版本，防止覆盖另一个编辑者的改动。保存成功后，Echidna 可在后续任务中读取更新后的文件。
 
 ## 本地验证

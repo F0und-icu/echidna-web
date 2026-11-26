@@ -16,7 +16,7 @@ const preamble = [
   'emit("input", {mode:"task"});',
 ].join('\n');
 
-function fake(t, onLine, program) {
+function fake(t, onLine, program, source=config) {
   const dir = mkdtempSync(join(tmpdir(), 'echidna-runtime-'));
   const binary = join(dir, 'fixture-cli'), file = join(dir, 'config.toml');
   const archive = new Archive(join(dir, 'view.sqlite'));
@@ -26,7 +26,7 @@ function fake(t, onLine, program) {
     'if (line === "/agent") emit("message", {text:JSON.stringify({session_id:"fixture",agent_id:"writer",memory:"project"})});',
     'else {' + onLine + '}', 'emit("input", {mode:"task"});', '});'].join('\n');
   writeFileSync(binary, '#!' + process.execPath + '\n' + script, {mode:0o700});
-  writeFileSync(file, config);
+  writeFileSync(file, source);
   const runtime = new Runtime(binary, dir, file, archive, () => notice.emit('change'));
   t.after(async () => {
     await runtime.close();
@@ -71,6 +71,94 @@ test('paste refusal never submits its body, and unavailable capture records only
   const unknown = messages.find(m => m.request_id === 619);
   assert.equal(unknown.state, 'unknown');
   assert.equal(unknown.finished_at, undefined);
+  assert.equal(archive.request('fixture',requests[2].id).state,'unknown');
+});
+
+test('child exit marks active request outcomes unknown while preserving observed response prefixes',async t=>{
+  const {runtime,archive,wait}=fake(t,[
+    'emit("sample",{role:"primary",request_id:12,state:"started"});',
+    'emit("model_request",{role:"primary",request_id:12,phase:"prepared_for_send",model:"fixture-model",delivery:"full",truncated:false,omitted:[],content:{instructions:"Fixture",input:[],text:null,previous_response_id:null}});',
+    'emit("model_response",{role:"primary",request_id:12,kind:"text_delta",text:"Observed prefix."});',
+    'process.exitCode=7;read.close();process.stdin.destroy();return;',
+  ].join('\n'));
+  await runtime.switch(null);await runtime.send('fixture');
+  await wait(()=>!runtime.active&&runtime.state().requests[0]?.state==='unknown');
+  const state=runtime.state(),detail=archive.request('fixture',state.requests[0].id);
+  assert.equal(detail.state,'unknown');assert.equal(detail.capture.request_id,12);
+  assert.deepEqual(detail.responses,[{kind:'text_delta',text:'Observed prefix.'}]);assert.equal(detail.detail_revision,2);
+  assert.ok(state.messages.some(row=>row.text==='Echidna exited with status 7.'));
+  assert.equal(state.messages.find(row=>row.request_id===12).state,'unknown');
+});
+
+test('API and subscription observations retain native request identity, partial responses and public summary parts', async t => {
+  for(const provider of ['chatgpt_subscription={}','api_key="fake-fixture-key"']){
+    const observation={phase:'prepared_for_send',model:'fixture-model',delivery:'full',truncated:false,omitted:['tool_definitions'],
+      content:{instructions:'Instructions and Core Memory.',input:[{role:'user',content:[{type:'input_text',text:'Actual encoded input.'}]}],text:null,previous_response_id:null}};
+    const {runtime,archive,wait}=fake(t,[
+      'for(const [role,id,state] of [["primary",1,"completed"],["vision",2,"rejected"],["compaction",3,"interrupted"],["task selection",4,"completed"]]){',
+      'emit("sample",{role,request_id:id,state:"started"});',
+      'emit("model_request",{role,request_id:id,...'+JSON.stringify(observation)+'});',
+      'emit("model_response",{role,request_id:id,kind:"text_delta",text:"Partial "+role});',
+      'if(role==="primary"){',
+      'emit("model_response",{role,request_id:id,kind:"reasoning_delta",text:"Private reasoning"});',
+      'emit("model_response",{role,request_id:id,kind:"reasoning_item",text:"Private reasoning",matches_deltas:true});',
+      'emit("model_response",{role,request_id:id,kind:"reasoning_summary",text:"Public ",starts_part:true});',
+      'emit("model_response",{role,request_id:id,kind:"reasoning_summary",text:"summary.",starts_part:false});',
+      'emit("model_response",{role,request_id:id,kind:"reasoning_summary",text:"Second part.",starts_part:true});',
+      'emit("model_response",{role,request_id:id,kind:"tool_call",call:{call_id:"call-1",name:"read_file",arguments:{path:"notes"}}});',
+      'emit("assistant_delta",{text:"Visible answer."});}',
+      'emit("sample",{role,request_id:id,state});}',
+    ].join('\n'),undefined,config.replace('chatgpt_subscription={}',provider));
+    await runtime.switch(null);await runtime.send('fixture');await wait();
+    const first=runtime.state().requests.map(row=>archive.request('fixture',row.id));
+    assert.deepEqual(first.map(row=>[row.role,row.state,row.capture.request_id]),
+      [['primary','completed',1],['vision','rejected',2],['compaction','interrupted',3],['task selection','completed',4]]);
+    assert.equal(new Set(first.map(row=>row.capture.run_id)).size,1);
+    assert.ok(first.every(row=>row.body.includes('Actual encoded input.')&&row.method===null));
+    assert.deepEqual(first[0].responses.map(event=>event.kind),['text_delta','reasoning_delta','reasoning_item','reasoning_summary','reasoning_summary','reasoning_summary','tool_call']);
+    assert.equal(first[0].detail_revision,8);
+    assert.deepEqual(runtime.state().messages.filter(row=>row.role==='summary').map(row=>row.text),['Public summary.','Second part.']);
+    assert.deepEqual(runtime.state().messages.filter(row=>row.role==='assistant').map(row=>row.text),['Visible answer.']);
+    assert.ok(!JSON.stringify(runtime.state().messages).includes('Private reasoning'));
+    await runtime.switch(null);await runtime.send('fixture');await wait();
+    const later=runtime.state().requests.slice(4).map(row=>archive.request('fixture',row.id));
+    assert.equal(later.length,4);assert.notEqual(later[0].capture.run_id,first[0].capture.run_id);
+    assert.notEqual(later[0].id,first[0].id);assert.equal(later[0].capture.request_id,first[0].capture.request_id);
+  }
+});
+
+test('unknown, cross-role and terminal native observations fail instead of attaching to another sample',async t=>{
+  const {runtime,archive}=fake(t,'');await runtime.switch(null);
+  const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
+  await record({type:'sample',role:'primary',request_id:9,state:'started'});
+  for(const [role,request_id] of [['vision',9],['primary',10]])await assert.rejects(record({type:'model_response',role,request_id,kind:'text_delta',text:'Wrong request.'}),/matching active sample/);
+  await record({type:'sample',role:'primary',request_id:9,state:'completed'});
+  await assert.rejects(record({type:'model_response',role:'primary',request_id:9,kind:'text_delta',text:'Too late.'}),/matching active sample/);
+  const row=archive.request('fixture',runtime.state().requests[0].id);
+  assert.deepEqual(row.responses,[]);assert.equal(row.detail_revision,0);
+});
+
+test('HTTP 401 and partial rejected samples retain typed status, error bodies and original outcomes',async t=>{
+  const body='{"error":{"message":"Unauthorized","code":"token_expired"}}';
+  const cases=[{id:1,status:401,state:'interrupted',category:'http_error',text:body},
+    {id:2,status:200,state:'rejected',category:'protocol_rejected',text:'Conflicting completed item'}];
+  const {runtime,archive,wait}=fake(t,[
+    'for(const item of '+JSON.stringify(cases)+'){',
+    'const role="primary",request_id=item.id;',
+    'emit("sample",{role,request_id,state:"started"});',
+    'emit("model_request",{role,request_id,phase:"prepared_for_send",model:"fixture-model",delivery:"full",truncated:false,omitted:[],content:{instructions:"Fixture",input:[],text:null,previous_response_id:null}});',
+    'emit("model_response",{role,request_id,kind:"response_status",status:item.status});',
+    'if(item.id===2)emit("model_response",{role,request_id,kind:"text_delta",text:"Observed prefix."});',
+    'emit("model_response",{role,request_id,kind:"response_error",category:item.category,text:item.text});',
+    'emit("sample",{role,request_id,state:item.state});}',
+  ].join('\n'));
+  await runtime.switch(null);await runtime.send('fixture');await wait();
+  const details=runtime.state().requests.map(row=>archive.request('fixture',row.id));
+  assert.deepEqual(details.map(row=>row.state),['interrupted','rejected']);
+  assert.deepEqual(details[0].responses,[{kind:'response_status',status:401},{kind:'response_error',category:'http_error',text:body}]);
+  assert.deepEqual(details[1].responses,[{kind:'response_status',status:200},{kind:'text_delta',text:'Observed prefix.'},
+    {kind:'response_error',category:'protocol_rejected',text:'Conflicting completed item'}]);
+  assert.deepEqual(details.map(row=>row.detail_revision),[3,4]);
 });
 
 test('uncertain image acknowledgement and refused image paste discard the pending image before another turn', async t => {

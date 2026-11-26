@@ -22,13 +22,19 @@ export function renderSessionResults(target:HTMLElement,state:MissionSnapshot,wo
     card.append(head,time,summary,checks);
     if(report.review){const review=node('div','mission-result-review');review.append(node('strong','','Review'));renderMarkdown(review.appendChild(node('div','mission-prose markdown-body')),report.review);card.append(review);}
     if(report.limitations.length){card.append(node('h4','','Limitations'));const limits=node('ul');for(const text of report.limitations)limits.append(node('li','',text));card.append(limits);}
+    const directory=report.artifacts[0]?.path.split('/').slice(0,-1)??[];
+    for(const artifact of report.artifacts){const parts=artifact.path.split('/');
+      while(directory.some((part,index)=>part!==parts[index]))directory.pop();
+    }
     for(const [index,artifact] of report.artifacts.entries()){
       const url='/api/missions/artifact?'+new URLSearchParams({report:report.id,index:String(index)}),name=artifact.path.split('/').at(-1)!;
       const file=node('section','mission-result-file'),bar=node('div','mission-result-filebar'),download=node('a','mission-button','Download');download.href=url;
       const title=node('strong','',name);title.title=artifact.path;
       bar.append(title,node('span','',new Intl.NumberFormat().format(artifact.bytes)+' bytes'),download);file.append(bar);
+      const relative=artifact.path.split('/').slice(directory.length).join('/');
+      if(relative!==name)file.append(node('p','mission-result-filepath',relative));
       const extension=name.split('.').at(-1)!.toLowerCase();
-      if(['md','markdown','txt','log','json','csv','yaml','yml','toml','xml','html','css','js','ts','py','rs','sh'].includes(extension)&&artifact.bytes<=262144){
+      if(['md','markdown','txt','log','json','csv','yaml','yml','toml','xml','html','css','js','mjs','cjs','ts','py','rs','sh'].includes(extension)&&artifact.bytes<=262144){
         const preview=node('details','mission-artifact-preview'),body=node('div','mission-artifact-content markdown-body');preview.append(node('summary','','Preview result'),body);
         let loaded=false;
         async function load(){

@@ -13,7 +13,8 @@ const options = {skip:!binary && 'Set ECHIDNA_BIN to exercise the real CLI', tim
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64');
 
 async function fixture(t, demoOptions) {
-  const demo = await startDemo(binary, demoOptions);
+  const wireRequests=[];
+  const demo = await startDemo(binary,{events(wire,number){wireRequests.push(wire);return (demoOptions?.events??demoEvents)(wire,number);}});
   let archive, workbench, app, base;
   async function start(config) {
     archive = new Archive(join(demo.root, 'cache', 'display.sqlite3'));
@@ -55,7 +56,7 @@ async function fixture(t, demoOptions) {
     return get('/api/message',{method:'POST',headers:origin ? {Origin:base} : {}, body:form});
   };
   const restart = async config => { await stop(); await start(config); };
-  return {base,get,send,state,wait,open,upload,demo,restart};
+  return {base,get,send,state,wait,open,upload,demo,restart,wireRequests};
 }
 
 test('task bills follow native adoption, continue and return across turns and reopening', options, async t => {
@@ -103,7 +104,7 @@ test('task bills follow native adoption, continue and return across turns and re
 });
 
 test('composer applies an isolated primary selection to the same real CLI session and rejects pending settings', options, async t => {
-  const {get,send,state,open,wait,demo} = await fixture(t);
+  const {get,send,state,open,wait,demo,wireRequests} = await fixture(t);
   const source = await readFile(demo.config,'utf8');
   const second = source.slice(source.indexOf('[providers.primary]'),source.indexOf('[capability_mappings.fixture]'))
     .replace('providers.primary','providers.alternate').replace('fixture-text','fixture-alt');
@@ -137,7 +138,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
     return JSON.parse(detail.body);
   }));
   assert.ok(bodies.length && bodies.every(wire => wire.model === 'edited-model'));
-  assert.ok(bodies.some(wire => wire.reasoning?.effort === 'high'));
+  assert.ok(wireRequests.some(wire => wire.model==='edited-model'&&wire.reasoning?.effort === 'high'));
   const daily = await (await get('/api/usage/daily')).json();
   const observed = Object.fromEntries(daily.models.map(row => [row.model, row.days.reduce((n,d) => n + d.requests,0)]));
   assert.deepEqual(observed, {'fixture-text':firstRequests.size, 'edited-model':bodies.length});
@@ -155,7 +156,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
 });
 
 test('dedicated vision uses a separate physical model and keeps text selection independent on reopen', options, async t => {
-  const {demo,get,send,open,state,upload,wait} = await fixture(t);
+  const {demo,get,send,open,state,upload,wait,wireRequests} = await fixture(t);
   const source = await readFile(demo.config,'utf8');
   const secondary = source.slice(source.indexOf('[providers.primary]'),source.indexOf('[capability_mappings.fixture]'))
     .replace('providers.primary','providers.photo').replace('fixture-text','fixture-photo');
@@ -190,8 +191,8 @@ test('dedicated vision uses a separate physical model and keeps text selection i
     const images = wire.input.flatMap(item => item.content ?? []).filter(part => part.type === 'input_image');
     if (row.role === 'vision') {
       imageRequests.push(wire.model);
-      assert.equal(wire.reasoning?.effort, 'high');
-      assert.deepEqual(images.map(img => img.image_url), ['data:image/png;base64,' + png.toString('base64')]);
+      assert.ok(detail.capture.omitted.includes('image_payload'));
+      assert.ok(!detail.body.includes(png.toString('base64')));
     } else {
       textRequests.push(wire);
       assert.equal(images.length,0);
@@ -199,7 +200,11 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   }
   assert.deepEqual(imageRequests,['photo-revised']);
   assert.ok(textRequests.length && textRequests.every(wire => wire.model === 'text-revised'));
-  assert.ok(textRequests.some(wire => wire.tools?.length && wire.reasoning?.effort === 'medium'));
+  assert.ok(wireRequests.some(wire => wire.model==='text-revised'&&wire.tools?.length&&wire.reasoning?.effort==='medium'));
+  const visionWires=wireRequests.filter(wire=>wire.model==='photo-revised');
+  assert.equal(visionWires.length,1);assert.equal(visionWires[0].reasoning?.effort,'high');
+  assert.deepEqual(visionWires[0].input.flatMap(item=>item.content??[]).filter(part=>part.type==='input_image').map(part=>part.image_url),
+    ['data:image/png;base64,'+png.toString('base64')]);
   assert.ok(textRequests.some(wire => JSON.stringify(wire.input).includes(IMAGE_ANSWER)), 'text model received the vision observation');
   assert.ok(done.messages.some(row => row.role === 'assistant' && row.text.includes('The next review is on Friday.')));
   const auto = await send('/api/composer',{session,revision:(await settings()).revision,
@@ -221,7 +226,7 @@ test('model and effort changes during a task wait for the next message and never
   const started = new Promise(resolve => { enter = resolve; });
   const blocked = new Promise(resolve => { release = resolve; });
   t.after(() => release());
-  const {get,send,state,open,wait,upload,demo} = await fixture(t, {async events(wire, number) {
+  const {get,send,state,open,wait,upload,demo,wireRequests} = await fixture(t, {async events(wire, number) {
     if (number === 1) { enter(); await blocked; }
     return demoEvents(wire, number);
   }});
@@ -264,8 +269,9 @@ test('model and effort changes during a task wait for the next message and never
   for (const row of requests) {
     const detail = await (await get('/api/request?id=' + row.id)).json(), wire = JSON.parse(detail.body);
     assert.equal(wire.model,row.role === 'vision' ? 'next-vision' : 'next-text');
-    if (row.role === 'vision' || wire.tools?.length) assert.equal(wire.reasoning.effort,row.role === 'vision' ? 'low' : 'high');
   }
+  const changedWires=wireRequests.filter(wire=>wire.model==='next-vision'||(wire.model==='next-text'&&wire.tools?.length));
+  assert.ok(changedWires.length);for(const wire of changedWires)assert.equal(wire.reasoning.effort,wire.model==='next-vision'?'low':'high');
   assert.ok(requests.some(row => row.role === 'vision'));
   assert.notEqual((await read()).revision,initial.revision);
 });
@@ -313,7 +319,7 @@ test('loopback HTTP boundary, static modules, session validation and revision ev
 });
 
 test('uploaded image is confirmed by the CLI and arrives byte-for-byte alongside the multiline prompt', options, async t => {
-  const {get,state,wait,open,upload} = await fixture(t);
+  const {get,state,wait,open,upload,wireRequests} = await fixture(t);
   const id = await open(), text = 'Inspect the picture.\nThen read the field notes.';
   assert.equal((await upload(id,text,png,false)).status,403);
   assert.equal((await upload('stale',text)).status,409);
@@ -328,13 +334,14 @@ test('uploaded image is confirmed by the CLI and arrives byte-for-byte alongside
   const user = settled.messages.find(m => m.role === 'user');
   assert.deepEqual([user.text, user.image_name], [text, '现场笔记.png']);
   assert.ok(settled.messages.some(m => m.role === 'assistant' && m.text === IMAGE_ANSWER));
-  const urls = [];
+  let imageObserved=false;
   for (const request of settled.requests) {
     const detail = await (await get('/api/request?id='+request.id)).json();
-    for (const item of JSON.parse(detail.body).input) for (const p of item.content ?? []) {
-      if (p.type === 'input_image') urls.push(p.image_url);
-    }
+    imageObserved ||= detail.capture.omitted.includes('image_payload');
+    assert.ok(!detail.body.includes(png.toString('base64')),'observation omits image payload');
   }
+  assert.ok(imageObserved);
+  const urls=wireRequests.flatMap(wire=>wire.input.flatMap(item=>(item.content??[]).filter(part=>part.type==='input_image').map(part=>part.image_url)));
   assert.ok(urls.includes('data:image/png;base64,' + png.toString('base64')));
 });
 
@@ -382,10 +389,12 @@ test('memory revision survives a session switch and the CLI includes the edit in
     assert.equal(row.body,undefined);
     const detail = await (await get('/api/request?id='+row.id)).json();
     assert.equal(detail.headers.authorization,undefined);
-    assert.equal(detail.path,'/v1/responses');
+    assert.equal(detail.path,null);
+    assert.equal(detail.capture.phase,'prepared_for_send');
     return detail;
   }));
   assert.ok(details.some(d => d.body.includes(note)));
+  assert.ok(details.some(d=>d.responses.some(event=>event.kind==='text_delta'&&event.text.includes('Friday'))));
   assert.ok(latest.messages.some(m => m.role === 'assistant' && m.text.includes('Friday')));
   await open();
   assert.equal((await get('/api/request?id='+details[0].id)).status,404);
@@ -420,10 +429,10 @@ test('session settings survive switches and workbench restarts and isolate physi
     assert.equal(settled.session, session);
     const requests = await Promise.all(settled.requests.slice(before).map(async row => {
       const detail = await json(await get('/api/request?id=' + row.id));
-      return JSON.parse(detail.body);
+      return {role:detail.role,...JSON.parse(detail.body)};
     }));
-    const task = requests.filter(request => request.tools?.length);
-    assert.ok(task.length, 'Expected a physical task request.');
+    const task = requests.filter(request => request.role==='primary');
+    assert.ok(task.length, 'Expected a prepared primary request.');
     for (const request of requests) assert.equal(request.model, expectedModel);
     return task.map(request => request.instructions);
   }

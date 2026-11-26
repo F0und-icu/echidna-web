@@ -16,7 +16,8 @@ async function fixture(t) {
   });
   return ctx;
 }
-const wire = {method:'POST', path:'/api/v1/responses', headers:{}, body:'{}'};
+const request = {phase:'prepared_for_send',model:'one',delivery:'full',truncated:false,omitted:['tool_definitions'],
+  content:{instructions:'Keep the original prompt.',input:[{role:'user',content:[{type:'input_text',text:'Read 蛇.'}]}],text:null,previous_response_id:null}};
 const counts = {input_tokens:23, output_tokens:4};
 
 test('recents sort by last use and keep the first title, truncated by Unicode characters', async t => {
@@ -34,7 +35,7 @@ test('recents sort by last use and keep the first title, truncated by Unicode ch
   assert.deepEqual(db.recents().map(r => r.title), ['second', title]);
 });
 
-test('raw physical request bytes, safe visible headers and detail revisions survive reopening', async t => {
+test('native prepared requests and ordered response observations survive reopening', async t => {
   const ctx = await fixture(t);
   let db = ctx.db;
   db.session('alpha');
@@ -43,22 +44,22 @@ test('raw physical request bytes, safe visible headers and detail revisions surv
   assert.notEqual(first, second);
   assert.deepEqual(db.request('alpha', first).headers, {});
   assert.equal(db.request('alpha', first).body, null);
-  const body = '{   "input" : "蛇\\n' + 'é'.repeat(600000) + '", "s": "\\u0000" }\r\n';
-  db.capture('alpha', second, {...wire, body, headers:{'Content-Type':'application/json', Authorization:'Bearer NEVER_CACHE'}});
+  db.observeRequest('alpha', second, request, 'run-1', 3);
+  const responses=[{kind:'text_delta',text:'Observed '},{kind:'text_delta',text:'the input.'},
+    {kind:'tool_call',call:{call_id:'call-1',name:'read',arguments:{path:'notes.md'}}}];
+  for(const response of responses)db.observeResponse('alpha',second,response);
+  assert.throws(()=>db.observeRequest('alpha',second,request,'run-1',3),/already captured/);
   db.sample('alpha', second, 'completed');
   db.close();
   db = ctx.db = new Archive(ctx.path);
   assert.equal((await stat(dirname(ctx.path))).mode & 0o777, 0o700);
   assert.equal((await stat(ctx.path)).mode & 0o777, 0o600);
   const rows = db.requests('alpha');
-  assert.deepEqual(rows.map(r => [r.id,r.detail_revision]), [[first,0],[second,1]]);
+  assert.deepEqual(rows.map(r => [r.id,r.detail_revision]), [[first,0],[second,4]]);
   assert.ok(rows.every(row => !('body' in row) && !('headers' in row)));
   assert.deepEqual(db.request('alpha', second), {id:second, role:'primary', state:'completed', time:'time-2',
-    detail_revision:1, method:'POST', path:wire.path, headers:{'content-type':'application/json'}, body});
-  assert.equal((await readFile(ctx.path)).includes('NEVER_CACHE'), false);
-  db.capture('alpha', second, {...wire,body:''});
-  assert.equal(db.request('alpha', second).body, '');
-  assert.equal(db.request('alpha', second).detail_revision, 2);
+    detail_revision:4,method:null,path:null,headers:{},body:JSON.stringify({model:request.model,...request.content}),
+    capture:{phase:request.phase,model:request.model,delivery:request.delivery,truncated:false,omitted:request.omitted,run_id:'run-1',request_id:3},responses});
 });
 
 test('requests, updates and usage foreign keys are isolated by session', async t => {
@@ -67,13 +68,18 @@ test('requests, updates and usage foreign keys are isolated by session', async t
   db.session('beta');
   const id = db.addRequest('alpha', 'primary', 'started', 't');
   assert.equal(db.request('beta', id), null);
-  assert.throws(() => db.capture('beta', id, wire), /Unknown request/);
+  assert.throws(() => db.observeRequest('beta', id, request,'run',1), /Unknown/);
+  assert.throws(() => db.observeResponse('beta',id,{kind:'text_delta',text:'foreign'}), /FOREIGN KEY/);
   assert.throws(() => db.sample('beta', id, 'rejected'), /Unknown request/);
   assert.throws(() => db.usage('beta', 'a', id, 't', 'primary', counts), /FOREIGN KEY/);
   assert.deepEqual(db.usages('beta'), []);
   const original = db.request('alpha', id);
   assert.equal(original.body, null);
   assert.equal(original.state, 'started');
+  assert.deepEqual(original.responses,[]);
+  db.observeRequest('alpha',id,request,'run',1);
+  db.observeResponse('alpha',id,{kind:'text_delta',text:'correct session'});
+  assert.equal(db.request('alpha',id).responses.length,1,'failed transaction was rolled back');
 });
 
 test('usage upserts preserve audit identity, role, missing attribution and optional zero counters', async t => {
@@ -92,18 +98,22 @@ test('usage upserts preserve audit identity, role, missing attribution and optio
 });
 
 test('daily usage separates physical requests and audit reports across models, sessions and DST', async t => {
-  const {db} = await fixture(t);
+  const {db,path} = await fixture(t);
   db.session('alpha');
   db.session('beta');
   function post(session, time, body) {
     const id = db.addRequest(session, 'primary', 'captured', time);
-    db.capture(session, id, {...wire,body});
+    // A previous release's stored physical request remains part of historical billing.
+    const legacy=new DatabaseSync(path);
+    try {legacy.prepare("UPDATE requests SET method='POST',body=?,model=? WHERE session=? AND id=?").run(body,
+      body.startsWith('{')?JSON.parse(body).model:null,session,id);}finally{legacy.close();}
     return id;
   }
   const first = '2026-03-07T05:00:00Z', sunday = '2026-03-08T01:45:00-05:00', monday = '2026-03-09T04:00:00Z';
   post('alpha', '2026-03-07T04:59:59Z', '{"model":"outside"}');
   const id = post('alpha', first, '{"model":"one"}');
-  post('beta', sunday, '{"model":"one"}');
+  const prepared=db.addRequest('beta','primary','started',sunday);
+  db.observeRequest('beta',prepared,request,'run',9);
   post('beta', '2026-03-09T03:59:59.999999Z', '{"model":"two"}');
   post('alpha', monday, 'incomplete {');
   post('beta', '2026-03-10T03:56:00Z', '{"model":"future"}');
@@ -169,10 +179,18 @@ test('opens a database populated with the previous Python release schema and kee
       INSERT INTO usages VALUES ('legacy','audit-1','old-request','2026-10-23T07:04:00Z','primary','{"input_tokens":12,"output_tokens":0}');
       INSERT INTO usages VALUES ('legacy','audit-2',NULL,'2026-10-23T07:05:00Z','primary','{"input_tokens":5,"output_tokens":2}');`);
   } finally { old.close(); }
+  const historical=new Archive(path,true);
+  try {
+    const row=historical.request('legacy','old-request');
+    assert.equal(row.body,'{ "model": "old" }');assert.equal(row.path,'/v1/responses');
+    assert.deepEqual(row.headers,{accept:'application/json'});assert.equal(row.capture,null);assert.deepEqual(row.responses,[]);
+  } finally {historical.close();}
   const db = new Archive(path);
   try {
     assert.equal(db.recents()[0].title, 'Existing title');
     assert.equal(db.request('legacy','old-request').body, '{ "model": "old" }');
+    assert.equal(db.request('legacy','old-request').capture,null);
+    assert.deepEqual(db.request('legacy','old-request').responses,[]);
     assert.equal(db.usages('legacy').length,2);
     const oldDays = db.dailyUsage(1,'UTC',new Date('2026-10-23T08:00:00Z')).models;
     assert.deepEqual(oldDays.map(row => [row.model,row.days[0].requests,row.days[0].reports,row.days[0].input_tokens]),

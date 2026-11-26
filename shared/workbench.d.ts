@@ -1,10 +1,13 @@
 import type {Message} from './conversation.js';
 import type {ComposerSelection, ComposerSettings, VisionSelection} from './composer.js';
+import type {ModelResponse,RequestCapture} from './model-observation.js';
 
 export interface SessionSummary { id: string; title: string; updated: string | null }
 export interface RequestSummary { id: string; role: string; state: string; time: string; detail_revision: number }
 export interface RequestDetail extends RequestSummary {
   body: string | null; method: string | null; path: string | null; headers: Record<string, string>;
+  capture:RequestCapture|null;
+  responses:ModelResponse[];
 }
 export interface TokenCounts {
   input_tokens: number; output_tokens: number; cached_input_tokens?: number | null; reasoning_output_tokens?: number | null;

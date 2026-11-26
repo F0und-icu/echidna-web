@@ -2,10 +2,13 @@ import {createHash} from 'node:crypto';
 import {lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {stringify} from 'smol-toml';
-import {parseConfig} from '../config.js';
+import {configTable,parseConfig,rebasePaths} from '../config.js';
+import {configuredVision,providerSelection} from '../settings/composer.js';
+import type {ComposerSelection,VisionSelection} from '../../shared/composer.js';
 import {ConfigurationFile} from './configuration.js';
 
 export interface ConfigSnapshot {bytes:Buffer; origin:string; archived:boolean}
+export interface RunningConfiguration {config:string;selections:ReadonlyMap<string,ComposerSelection>;vision:VisionSelection|null;close():void}
 
 export function withAgentSource(snapshot: ConfigSnapshot, manifest: string | null): ConfigSnapshot {
   const config = parseConfig(snapshot.bytes);
@@ -40,6 +43,23 @@ export class SessionConfigurations {
       }
     }
     return {bytes:readFileSync(this.startup), origin:dirname(this.startup), archived:false};
+  }
+
+  prepare(snapshot:ConfigSnapshot):RunningConfiguration {
+    const config=parseConfig(snapshot.bytes),active=config.active_agent_profile;
+    if(typeof active!=='string')throw new Error('Session configuration requires an active model profile.');
+    const profile=configTable(configTable(config.agent_profiles)[active]),providers=configTable(config.providers);
+    const selections=new Map<string,ComposerSelection>();
+    for(const role of profile.vision===undefined?['primary']:['primary','vision']){
+      const name=profile[role];if(typeof name!=='string')throw new Error('Session configuration requires a provider for '+role+'.');
+      const selected=providerSelection(config,configTable(providers[name]));if(selected)selections.set(role,selected);
+    }
+    const vision=profile.vision_mode===undefined?null:configuredVision(config,profile).selection;
+    rebasePaths(config,snapshot.origin);
+    const directory=mkdtempSync(join(this.root,'.running-')),path=join(directory,'settings.toml');
+    try {writeFileSync(path,stringify(config),{mode:0o600});}
+    catch(error){rmSync(directory,{recursive:true,force:true});throw error;}
+    return {config:path,selections,vision,close:()=>rmSync(directory,{recursive:true,force:true})};
   }
 
   // New session IDs are assigned by the CLI. Publish the exact bytes it started with and their

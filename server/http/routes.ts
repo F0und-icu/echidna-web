@@ -43,7 +43,7 @@ function localBrowser(app: FastifyInstance) {
 function staticFiles(app: FastifyInstance) {
   const root = fileURLToPath(new URL('../../../public/', import.meta.url));
   const types: Record<string,string> = {'.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml', '.js':'text/javascript'};
-  const assets = ['index.html', 'style.css', 'panels.css', 'conversation.css', 'billing.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg',
+  const assets = ['index.html', 'style.css', 'panels.css', 'request-observations.css', 'conversation.css', 'billing.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg',
     ...readdirSync(join(root, 'assets'), {recursive:true, encoding:'utf8'}).filter(name => name.endsWith('.js')).map(name => 'assets/' + name)];
   for (const file of assets) {
     app.get('/' + file, (request, reply) => reply.type(types[extname(file)]).send(createReadStream(join(root, file))));

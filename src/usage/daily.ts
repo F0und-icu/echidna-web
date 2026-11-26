@@ -81,7 +81,7 @@ function chart(kind: 'requests' | 'tokens', days: DailyUsageDay[], dates: string
   graph.append(axis, plot, ticks);
   figure.append(graph);
   const legend = node('div', 'daily-legend');
-  if (requests) legend.append(node('span', 'legend-requests', 'Captured requests'));
+  if (requests) legend.append(node('span', 'legend-requests', 'Observed requests'));
   else legend.append(node('span', 'legend-input', 'Input'), node('span', 'legend-output', 'Output'));
   figure.append(legend);
   let index = 0;
@@ -167,7 +167,7 @@ export function setupDailyUsage(root: HTMLElement) {
       <div class="daily-recap"><time></time><strong></strong><span></span></div>
     </section>
     <div class="daily-models"></div>
-    <p class="daily-note" hidden>API requests count provider POSTs captured for this project. Cached input and reasoning output are included in input and output. A dash means the value was not fully reported.</p>`;
+    <p class="daily-note" hidden>Requests count native prepared attempts and previously captured provider POSTs for this project. Preparation does not confirm delivery. Tokens come from usage reports; cached input and reasoning output are included in input and output. A dash means the value was not fully reported.</p>`;
   const period = at('.daily-period', root), status = at('.daily-status', root), cards = at('.daily-models', root);
   const note = at('.daily-note', root), retry = at<HTMLButtonElement>('.daily-retry', root);
   const calendarBox = at('.daily-calendar', root), dates = at('.daily-dates', root);

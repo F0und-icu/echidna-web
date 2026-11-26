@@ -159,13 +159,15 @@ export async function composerChecks(workspace: Page, folder?: string) {
       const response = await page.request.get('/api/request', {params:{id}});
       assert.ok(response.ok());
       const detail: RequestDetail = await response.json();
-      const wire: {model:string; reasoning?:{effort:string}; tools?:unknown[]} = JSON.parse(detail.body!);
-      if (!wire.tools?.length) continue;
+      const captured: {model:string;instructions:string} = JSON.parse(detail.body!);
+      if (captured.instructions.startsWith('Select the task relationship')) continue;
       mainRequests++;
-      assert.equal(wire.model, modelId);
-      assert.equal(wire.reasoning?.effort, 'high');
+      assert.equal(captured.model, modelId);
+      assert.equal(detail.capture?.model, modelId);
+      assert.equal(detail.capture?.phase,'prepared_for_send');
     }
     assert.ok(mainRequests > 0, 'captured primary model input from the reopened CLI session');
+    assert.deepEqual(after.composer,{model:modelId,effort:'high'},'the reopened Session reports the applied model and reasoning effort; the readable capture omits wire reasoning settings');
 
     await visionButton.click();
     const direct = await commit(visionPicker, () => visionPicker.getByRole('button', {name:'Use text model'}).click());

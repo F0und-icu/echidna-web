@@ -4,7 +4,7 @@ import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import type {RequestDetail, RequestSummary, SessionSummary, TokenCounts, Usage} from '../../shared/workbench.js';
 import type {DailyUsage, DailyUsageDay} from '../../shared/usage.js';
-import {displayHeaders, type Wire} from '../provider/observation.js';
+import type {ModelRequest,ModelResponse,RequestCapture} from '../../shared/model-observation.js';
 
 // Existing workspaces use this schema. Transcripts remain in the CLI's session store.
 const schema = `
@@ -17,7 +17,7 @@ const schema = `
     session TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
     role TEXT NOT NULL, state TEXT NOT NULL, time TEXT NOT NULL,
     detail_revision INTEGER NOT NULL DEFAULT 0,
-    method TEXT, path TEXT, headers TEXT NOT NULL DEFAULT '{}', body TEXT, model TEXT,
+    method TEXT, path TEXT, headers TEXT NOT NULL DEFAULT '{}', body TEXT, model TEXT, capture TEXT,
     PRIMARY KEY (session, id)
   );
   CREATE TABLE IF NOT EXISTS usages (
@@ -25,7 +25,12 @@ const schema = `
     time TEXT NOT NULL, role TEXT NOT NULL, counts TEXT NOT NULL, model TEXT,
     PRIMARY KEY (session, audit_id),
     FOREIGN KEY (session, request_id) REFERENCES requests(session, id)
-  );`;
+  );
+  CREATE TABLE IF NOT EXISTS request_responses (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, request_id TEXT NOT NULL, event TEXT NOT NULL,
+    FOREIGN KEY (session, request_id) REFERENCES requests(session, id)
+  );
+  CREATE INDEX IF NOT EXISTS response_request ON request_responses(session, request_id, sequence);`;
 
 // Captures include malformed or incomplete bodies. Only a string on the original wire names its model.
 const wireModel = `CASE WHEN json_valid(body) THEN CASE WHEN json_type(body, '$.model') = 'text'
@@ -44,6 +49,7 @@ export class Archive {
   readonly directory: string;
   private readonly db: DatabaseSync;
   private lastMicros = 0;
+  private observations = false;
 
   constructor(path: string, readOnly = false) {
     const directory = this.directory = dirname(path);
@@ -56,7 +62,10 @@ export class Archive {
       if(!readOnly)fchmodSync(fd, 0o600);
     } finally { closeSync(fd); }
     this.db = new DatabaseSync(path,{readOnly});
-    if(readOnly)return;
+    if(readOnly){
+      this.observations=!!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'capture'").get();
+      return;
+    }
     try {
       this.db.exec(schema + 'BEGIN IMMEDIATE;');
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'model'").get()) {
@@ -66,8 +75,11 @@ export class Archive {
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('usages') WHERE name = 'model'").get()) {
         this.db.exec('ALTER TABLE usages ADD COLUMN model TEXT;');
       }
-      this.db.exec(`CREATE INDEX IF NOT EXISTS post_time ON requests(unixepoch(time)) WHERE method = 'POST';
+      if(!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'capture'").get())this.db.exec('ALTER TABLE requests ADD COLUMN capture TEXT;');
+      this.db.exec(`DROP INDEX IF EXISTS post_time;
+        CREATE INDEX IF NOT EXISTS observed_request_time ON requests(unixepoch(time)) WHERE method = 'POST' OR capture IS NOT NULL;
         CREATE INDEX IF NOT EXISTS usage_time ON usages(unixepoch(time)); COMMIT;`);
+      this.observations=true;
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -101,12 +113,21 @@ export class Archive {
     return id;
   }
 
-  capture(session: string, id: string, wire: Pick<Wire, 'body'|'method'|'path'|'headers'>) {
-    const row = this.db.prepare(`WITH captured(body) AS (VALUES (?))
-      UPDATE requests SET (body,model) = (SELECT body,${wireModel} FROM captured), method = ?, path = ?, headers = ?,
-      detail_revision = detail_revision + 1 WHERE session = ? AND id = ?`)
-      .run(wire.body, wire.method, wire.path, JSON.stringify(displayHeaders(wire.headers)), session, id);
-    if (row.changes !== 1) throw new Error('Unknown request in this session.');
+  observeRequest(session:string,id:string,request:ModelRequest,run:string,requestId:number) {
+    const {content,...metadata}=request;
+    const capture:RequestCapture={...metadata,run_id:run,request_id:requestId};
+    const row=this.db.prepare(`UPDATE requests SET body=?, model=?, capture=?, detail_revision=detail_revision+1
+      WHERE session=? AND id=? AND capture IS NULL`).run(JSON.stringify({model:request.model,...content}),request.model,JSON.stringify(capture),session,id);
+    if(row.changes!==1)throw new Error('Unknown or already captured request in this Session.');
+  }
+
+  observeResponse(session:string,id:string,event:ModelResponse) {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.prepare('INSERT INTO request_responses(session,request_id,event) VALUES(?,?,?)').run(session,id,JSON.stringify(event));
+      this.db.prepare('UPDATE requests SET detail_revision=detail_revision+1 WHERE session=? AND id=?').run(session,id);
+      this.db.exec('COMMIT;');
+    } catch(error){this.db.exec('ROLLBACK;');throw error;}
   }
 
   sample(session: string, id: string, state: string) {
@@ -119,14 +140,12 @@ export class Archive {
       .all(session) as unknown as RequestSummary[];
   }
 
-  hasCapturedPrompt(session:string):boolean {
-    return this.db.prepare('SELECT 1 FROM requests WHERE session = ? AND body IS NOT NULL LIMIT 1').get(session)!==undefined;
-  }
-
   request(session: string | null, id: string): RequestDetail | null {
-    const row = this.db.prepare(`SELECT id, role, state, time, detail_revision, body, method, path, headers
-      FROM requests WHERE session = ? AND id = ?`).get(session, id) as unknown as (Omit<RequestDetail,'headers'> & {headers:string}) | undefined;
-    return row ? {...row, headers:JSON.parse(row.headers)} : null;
+    const row = this.db.prepare(`SELECT id, role, state, time, detail_revision, body, method, path, headers, ${this.observations?'capture':'NULL AS capture'}
+      FROM requests WHERE session = ? AND id = ?`).get(session, id) as unknown as (Omit<RequestDetail,'headers'|'capture'|'responses'> & {headers:string;capture:string|null}) | undefined;
+    if(!row)return null;
+    const responses=this.observations?this.db.prepare('SELECT event FROM request_responses WHERE session=? AND request_id=? ORDER BY sequence').all(session,id).map(row=>JSON.parse(row.event as string) as ModelResponse):[];
+    return {...row,headers:JSON.parse(row.headers),capture:row.capture===null?null:JSON.parse(row.capture) as RequestCapture,responses};
   }
 
   usage(session: string, auditId: string, requestId: string | null, time: string, role: string, counts: TokenCounts, model: string | null = null) {
@@ -157,10 +176,11 @@ export class Archive {
     const indexes = new Map(dates.map((date, i) => [date,i]));
     const models = new Map<string | null, DailyUsageDay[]>();
     // The indexed UTC interval covers every local offset. Then assign each observation its exact civil date.
+    const observed=this.observations?"(method = 'POST' OR capture IS NOT NULL)":"method = 'POST'";
     const observations = this.db.prepare(`SELECT time, model, NULL AS counts FROM requests
-        WHERE method = 'POST' AND unixepoch(time) BETWEEN :start AND :end
+        WHERE ${observed} AND unixepoch(time) BETWEEN :start AND :end
       UNION ALL SELECT u.time, coalesce(r.model, u.model), u.counts FROM usages u LEFT JOIN requests r
-        ON r.session = u.session AND r.id = u.request_id AND r.method = 'POST'
+        ON r.session = u.session AND r.id = u.request_id
         WHERE unixepoch(u.time) BETWEEN :start AND :end`);
     const rows = observations.iterate({start:first / 1000 - 86_400, end:Math.ceil(now.getTime() / 1000)});
     for (const row of rows) {

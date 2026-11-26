@@ -52,10 +52,14 @@ test('real CLI handles multiline input, correlated usage, independent sessions a
   assert.equal(requests.length, 3);
   for (const req of requests) {
     const detail = archive.request(id, req.id);
-    assert.equal(detail.method, 'POST');
+    assert.equal(detail.method,null);
+    assert.equal(detail.capture.phase,'prepared_for_send');
     assert.equal(JSON.parse(detail.body).model, 'fixture-text');
     assert.equal('authorization' in detail.headers, false);
   }
+  const responses=requests.flatMap(row=>archive.request(id,row.id).responses);
+  assert.ok(responses.some(event=>event.kind==='tool_call'&&event.call.name==='read_file'));
+  assert.ok(responses.some(event=>event.kind==='text_delta'&&event.text===NOTES));
   assert.deepEqual(usage.map(u => [u.request_id,u.cached_input_tokens]), [[null,320],[null,820],[null,1110]]);
   const models = archive.dailyUsage(2, 'UTC').models;
   assert.deepEqual(models.map(row => [row.model, row.days.reduce((n,d) => n + d.requests,0),
@@ -217,7 +221,7 @@ test('real CLI preserves public summaries, child status, argv and streams across
     const call = events.find(e => e.item?.type === 'function_call');
     if (call) {
       Object.assign(call.item, {call_id:'fixture-batch', name:'run_commands', arguments:JSON.stringify({mode:'serial', commands:argv.map(argv => ({argv}))})});
-      events.unshift({type:'response.reasoning_summary_text.delta', output_index:0, summary_index:0, delta:'Checking two commands.'});
+      events.unshift({type:'response.reasoning_summary_text.delta', item_id:'fixture-batch-reasoning-'+n, output_index:0, summary_index:0, delta:'Checking two commands.'});
     }
     return events;
   });

@@ -5,6 +5,8 @@ argv, current workspace endpoint, worker ID and source project. Use run_command
 with that argv. Append `status` for the compact board, `help` for this interface,
 or `command --file /absolute/command.json` for a mutation. Do not invent native
 Echidna slash commands for coordination.
+This guide is loaded as an Agent method. Use the control CLI's `help` command to
+read its current version; do not guess a capability.md path in either Project.
 
 Every mutation JSON requires a stable, unique `operation_id` and an `action`.
 Reuse that operation_id only to retrieve the outcome of the identical command.

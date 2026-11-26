@@ -17,7 +17,7 @@ export function configTable(value: TomlValue | undefined, message = 'Expected a 
 }
 
 // The native loader resolves these fields relative to its TOML file. A session copy and the
-// capture relay may live elsewhere. Preserve ".." across symlinks instead of normalizing it.
+// running snapshot may live elsewhere. Preserve ".." across symlinks instead of normalizing it.
 export function rebasePaths(config: TomlTable, parent: string) {
   function rebase(settings: TomlTable, key: string) {
     const value = settings[key];

@@ -21,6 +21,7 @@ import {configModelChecks} from './config-model.ts';
 import {missionRequestChecks} from './mission-requests.ts';
 import {missionWindowChecks} from './mission-windows.ts';
 import {missionNavigationChecks} from './mission-navigation.ts';
+import {missionPresentationChecks} from './mission-presentation.ts';
 import {missionPickerChecks} from './mission-picker.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
@@ -79,6 +80,7 @@ try {
   await guidanceChecks(page, values.binary ? resolve(values.binary) : process.env.ECHIDNA_BIN ?? 'echidna', values.screenshots);
   await missionChecks(page,values.screenshots);
   await missionNavigationChecks(page,values.screenshots);
+  await missionPresentationChecks(page,values.screenshots);
   await missionRequestChecks(page,values.screenshots);
   await missionWindowChecks(page,values.screenshots);
   await missionPickerChecks(page,values.screenshots);

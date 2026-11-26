@@ -13,7 +13,7 @@ export interface DemoRequest { input: DemoInput[]; tools?: unknown[]; instructio
 export type DemoEvent =
   | {type:'response.output_text.delta'; delta:string}
   | {type:'response.output_item.done'; item:{type:'function_call'; call_id:string; name:string; arguments:string}}
-  | {type:'response.reasoning_summary_text.done'; output_index:number; summary_index:number; text:string}
+  | {type:'response.reasoning_summary_text.done'; item_id:string; output_index:number; summary_index:number; text:string}
   | {type:'response.completed'; response:{id:string; usage:{
       input_tokens:number; input_tokens_details:{cached_tokens:number}; output_tokens:number;
     }}};
@@ -70,7 +70,7 @@ export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
     } else if (latest.content.some(part => part.type === 'input_image')) {
       events.push({type:'response.output_text.delta', delta:IMAGE_ANSWER});
     } else if (latest.content.some(part => part.text === CHECK_TASK)) {
-      events.push({type:'response.reasoning_summary_text.done', output_index:0, summary_index:0, text:CHECK_SUMMARY});
+      events.push({type:'response.reasoning_summary_text.done', item_id:'demo-checks-reasoning-'+number, output_index:0, summary_index:0, text:CHECK_SUMMARY});
       const commands = [{argv:['printf', 'Release checks passed\\n']},
         {argv:[process.execPath, '-e', "console.error('Review reminder')"]}];
       events.push({type:'response.output_item.done', item:{type:'function_call', call_id:'demo-checks-' + number,

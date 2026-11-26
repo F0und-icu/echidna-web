@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MemoryDoc, RequestDetail} from '../../shared/workbench.js';
-import {promptMessages} from '../../src/requests/prompt.ts';
+import {responseText} from '../../src/requests/prompt.ts';
 import {openDetails, ready, state, submit, waitText} from './support.ts';
 
 export async function requestChecks(page: Page) {
@@ -55,14 +55,15 @@ export async function requestChecks(page: Page) {
   assert.ok(selectorId && primary, 'captured selector and followup requests');
   await inspector.locator('.request-item[data-id=' + JSON.stringify(selectorId) + ']').click();
   await waitText(detailView, 'Select the task relationship');
-  assert.doesNotMatch(await detailView.innerText(), /TASK_CONTEXT_CANDIDATES_V1\n\{/);
+  for(const fold of await detailView.locator('details.observation-fold').all())await openDetails(fold,true);
+  assert.match(await detailView.innerText(), /TASK_CONTEXT_CANDIDATES_V1/,'selector context is captured content, not reconstructed operator dialogue');
   await inspector.locator('.request-item[data-id=' + JSON.stringify(primary.id) + ']').click();
   await waitText(detailView, 'You are a concise field notes editor.');
+  for(const fold of await detailView.locator('details.observation-fold').all())await openDetails(fold,true);
   const blocks = await detailView.locator('.prompt-message').evaluateAll(items => items.map(el => ({
-    role:el.querySelector(':scope > h4')!.textContent!, text:el.querySelector<HTMLElement>('.markdown-body')!.innerText
+    role:el.querySelector(':scope > h4,:scope > summary')!.textContent!, text:el.querySelector<HTMLElement>('.observation-body')!.innerText
   })));
-  assert.ok(blocks.every(b => ['System','Developer','User','Assistant'].includes(b.role)));
-  assert.ok(blocks.some(b => ['System','Developer'].includes(b.role) && b.text.includes('You are a concise field notes editor.')));
+  assert.ok(blocks.some(b => b.role==='System · instructions' && b.text.includes('You are a concise field notes editor.')));
   assert.ok(blocks.some(b => b.text.includes('Read the field notes and summarize the draft and review date.')));
   assert.ok(blocks.some(b => b.role === 'User' && b.text.includes('Summarize the field notes.')));
   const userBody = detailView.locator('.markdown-body').filter({has:page.getByRole('heading', {name:'Review checklist', level:2})});
@@ -70,11 +71,13 @@ export async function requestChecks(page: Page) {
   assert.equal(await userBody.locator('li code').innerText(), 'owner');
   assert.equal(await userBody.locator('pre > code').textContent(), '{\n  "review": "Friday"\n}\n');
   assert.match(await userBody.innerText(), /First note\nSecond note/);
-  const source = promptMessages(primary.body, next.messages).map(m => m.role[0].toUpperCase() + m.role.slice(1) + '\n' + m.text).join('\n\n');
-  assert.ok(source.includes('User\n' + task));
-  for (const content of [source, await detailView.innerText()]) {
-    assert.doesNotMatch(content, /"project_snapshot_full"|"function_call_output"|"tool_choice"|"additionalProperties":|TASK_CONTEXT_CANDIDATES_V1\n\{|Input chat:project-|Keep summaries concise\./);
-  }
+  const source=primary.body!;
+  assert.ok(JSON.parse(source).input.some((item:{type:string})=>item.type==='function_call_output'));
+  assert.match(await detailView.innerText(), /function_call_output/,'tool results remain inspectable');
+  assert.match(await detailView.innerText(), /Keep summaries concise\./,'Core Memory remains inspectable');
+  assert.equal(primary.capture?.phase,'prepared_for_send');
+  assert.match(await detailView.locator('.request-capture').innerText(), /preparation alone does not confirm network delivery/);
+  for(const omission of primary.capture!.omitted)assert.ok((await detailView.locator('.request-capture').innerText()).includes(omission));
   assert.equal(await page.locator('.request-code,.request-headers,[data-tab=headers]').count(), 0);
   assert.equal(await detailView.getByRole('button',{name:/^(Raw body|Headers)$/}).count(), 0);
   const copy = detailView.getByRole('button',{name:'Copy',exact:true});
@@ -86,6 +89,11 @@ export async function requestChecks(page: Page) {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source);
   await copy.waitFor();
   assert.ok(await copy.evaluate(el => el === document.activeElement));
+  await detailView.getByRole('tab',{name:'Response',exact:true}).click();
+  assert.match(await detailView.locator('.request-response-view').innerText(), /The next review is on Friday\./);
+  await copy.click();await copied.waitFor();
+  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),responseText(primary.responses),'response Copy belongs to the selected captured request');
+  await detailView.getByRole('tab',{name:'Sent',exact:true}).click();
 
   const before = (await state(page)).requests.length;
   await submit(page, '/agent');

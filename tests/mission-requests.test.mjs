@@ -29,13 +29,13 @@ test('mission requests preserve captured prompts and sent input across Session r
   const child=await command({action:'worker.open',actor:'commander',worker:'reader'});
   const query=new URLSearchParams({worker:child.id,session:child.session}),list='/api/missions/requests?'+query;
   await command({action:'worker.send',actor:'commander',worker:child.id,text:'Record the request body marker REQUEST_VIEW_FIXTURE.'});
-  const observed=await until(()=>call(list),value=>value.messages.some(row=>row.role==='assistant'&&row.text==='Observed the request fixture.'));
+  const observed=await until(()=>call(list),value=>value.requests.some(row=>row.role==='primary'&&row.state==='completed'));
   assert.equal(observed.worker,child.id);assert.equal(observed.session,child.session);
-  assert.ok(observed.requests.length>0);assert.ok(!('usage' in observed));
-  assert.ok(observed.messages.some(row=>row.role==='user'&&row.text.includes('REQUEST_VIEW_FIXTURE')));
+  assert.ok(observed.requests.length>0);assert.ok(!('usage' in observed));assert.ok(!('messages' in observed));
   const details=await Promise.all(observed.requests.map(row=>call('/api/missions/request?'+query+'&id='+row.id)));
   assert.ok(details.some(row=>row.body.includes('REQUEST_VIEW_FIXTURE')));
-  assert.ok(details.every(row=>row.method==='POST'&&!Object.keys(row.headers).includes('authorization')));
+  assert.ok(details.every(row=>row.method===null&&row.capture.phase==='prepared_for_send'&&!Object.keys(row.headers).includes('authorization')));
+  assert.ok(details.some(row=>row.responses.some(event=>event.kind==='text_delta'&&event.text==='Observed the request fixture.')));
   assert.ok(details.every(row=>!JSON.stringify(row.headers).includes('local-offline-demo')));
   await call('/api/missions/requests?worker=commander&session='+child.session,undefined,400);
   await call('/api/missions/request?worker=commander&session='+child.session+'&id='+observed.requests[0].id,undefined,400);
@@ -46,7 +46,6 @@ test('mission requests preserve captured prompts and sent input across Session r
   await call('/api/missions/request?worker='+child.id+'&session='+rotated.session+'&id='+observed.requests[0].id,undefined,404);
   const historical=await call(list);
   assert.deepEqual(historical.requests,observed.requests);
-  assert.ok(historical.messages.some(row=>row.role==='user'&&row.text.includes('REQUEST_VIEW_FIXTURE')),'historical prompts can match their actual sent input');
   await stop();await start();
   assert.deepEqual(await call(list),historical,'historical requests and sent input survive coordinator restart');
   assert.deepEqual(await call('/api/missions/request?'+query+'&id='+details[0].id),details[0]);
@@ -61,14 +60,19 @@ test('native sample observations retain their last state without inventing a sen
   await command({action:'worker.create',actor:'commander',id:'sample-reader',name:'Sample reader',purpose:'Observe samples.',persona:'Be precise.',methods:'Wait for input.'});
   const worker=await command({action:'worker.open',actor:'commander',worker:'sample-reader'});
   const target=await control.configurationWorkbench(worker.id,worker.session,false),runtime=target.runtime;
-  const relay={unavailable:new Set(['primary','vision'])};
-  const record=row=>runtime.record({v:1,...row},worker.session,relay,runtime.appliedSnapshot);
+  const record=row=>runtime.record({v:1,...row},worker.session,runtime.running,runtime.appliedSnapshot);
   await record({type:'sample',role:'primary',request_id:1,state:'started'});
   await record({type:'sample',role:'primary',request_id:1,state:'completed'});
   await record({type:'sample',role:'vision',request_id:2,state:'started'});
   control.inspect=async()=>{throw new Error('Sample-only requests must not inspect or export conversation history.');};
   const observed=await control.requests(worker.id,worker.session);
-  assert.deepEqual(observed.messages,[],'sample-only Sessions have no captured prompt to match against conversation history');
+  assert.ok(!('messages' in observed),'request reads do not depend on conversation export');
   assert.deepEqual(observed.requests.map(row=>[row.role,row.state]),[['primary','completed'],['vision','started']]);
   for(const row of observed.requests){const detail=control.request(worker.id,worker.session,row.id);assert.equal(detail.body,null);assert.equal(detail.method,null);assert.deepEqual(detail.headers,{});}
+  await record({type:'model_request',role:'vision',request_id:2,phase:'prepared_for_send',model:'fixture-vision',delivery:'full',
+    content:{instructions:'Captured directly.',input:[{role:'user',content:[{type:'input_text',text:'Read the image.'}]}],text:null,previous_response_id:null},
+    omitted:['tool_definitions','image_payload'],truncated:false});
+  await record({type:'model_response',role:'vision',request_id:2,kind:'text_delta',text:'An observed response.'});
+  const updated=control.requests(worker.id,worker.session),detail=control.request(worker.id,worker.session,updated.requests[1].id);
+  assert.equal(detail.capture.model,'fixture-vision');assert.deepEqual(detail.responses,[{kind:'text_delta',text:'An observed response.'}]);
 });

@@ -29,6 +29,9 @@ configured Echidna authentication owns credentials.
    Create a few substantial work items with explicit input/output paths, scope,
    checks, dependencies and exclusive writable resources. Read-only shared inputs
    do not require a writer lock. Keep unrelated work out of the assignment.
+   Child criteria must be independently checkable by that child. Keep later
+   commander review and mission closure in the mission criteria; copying them
+   into child criteria creates a circular reporting requirement.
 2. Design the child before choosing its model. Its persona defines expertise,
    judgment, communication style and scope boundaries. Its working methods define
    the ordered procedure, tools, checks, output format, completion report and
@@ -96,6 +99,10 @@ Accept a report only when every criterion passes and current artifact bytes stil
 match. Otherwise return it with a concrete correction; retain the old report,
 create another attempt of that task and keep dependencies blocked. Do not edit a
 submitted artifact to make its old report pass.
+Put correction instructions in the returned review, then dispatch a new attempt
+of the task. Ordinary worker.send starts a separate input when the child is idle;
+do not use it merely to attach a note before dispatch. The child reads its prior
+review through the board and preserves already submitted artifacts.
 
 Finish only when every work item is accepted or explicitly cancelled with a
 reason, and every mission criterion maps to accepted reports. Call mission.finish

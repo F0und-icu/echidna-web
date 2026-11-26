@@ -418,3 +418,100 @@ The navigation guard checks operator-selected scope rather than a rendered key
 that changes during Session rotation. Independent read-only review and actual
 workbench geometry/keyboard/draft checks passed without sending real inputs.
 No backend, native runtime, credential or dependency change was needed.
+
+## 2026-11-26 — Publication and new subscription acceptance
+
+The operator authorized remote publication followed by a new real task. Web
+commit `14855360dafaf057e2c54d166e9adb830e72e4bb` and native account-display
+commit `abc177a3bd77ffb95a3fb77c0c775bcce4cc84fc` were pushed to their respective
+main branches and verified by remote read-back before the task was created.
+The native default-concurrency limitations above remain unchanged.
+
+Mission `4a85757f-40bb-4dda-a1df-b567159a155c` ran through the signed-in workbench
+from 08:54:34 to 09:31:58 UTC. It produced a Node built-in-only Session summary
+CLI, its usage guide and actual JSON/Markdown examples. The supplied Session
+records were synthetic test data; the implementation, independent execution and
+coordination were real GPT subscription work. The existing main Session retained
+the operator's `gpt-6.1-sol / xhigh`. It designed two specialist personas/methods,
+selected Medium for implementation and High for independent verification,
+dispatched them with an acceptance dependency, and resumed through host report
+events. Both tasks were accepted, both mission criteria were mapped to accepted
+reports, a sourced child lesson was recorded, and all three Sessions returned
+to input after mission.finish.
+
+The independent verifier executed 17 CLI cases and recorded 153/154 passing
+assertions, exit 1. Its remaining literal-Markdown expectation rejected a valid
+escaped hyphen; the unchanged script was not rerun or described as all-green.
+The commander also found that its delegated criterion contained the later
+commander-review condition. It returned the report, completed its review and
+requested a report-only correction in the same child Session. The old returned
+report and 27 artifacts remain unchanged beside the new accepted report. This
+is bounded deliverable acceptance, not exhaustive correctness certification.
+An external read-back checked all 64 report artifact references against their
+captured hashes and independently checked the example totals and ordering.
+Evidence remains in the dedicated live project's
+`artifacts/acceptance-20261126-session-summary/acceptance.json` and
+`mission-completion.md`; no private configuration or account data is published.
+
+Real read-only browser checks confirmed the parent/child tree, separate attempts
+in one Session, visible tool output and failures, Markdown reports and memory,
+read-only child settings and usage. The map reader devoted 520.7 of 682 px to
+conversation (76%); the separate conversation view had 712.7 px of body. No
+browser page errors were observed. The user identified the remaining Mission
+selector alignment and missing Requests content during this run. Review also
+found missing `.mjs` previews and ambiguous repeated artifact basenames. These
+observations drive the following correction; they are not recorded as passed.
+
+## Request and response observation correction
+
+The missing subscription bodies were not a refresh failure: subscription traffic
+bypassed the Web HTTP relay, while native sample events carried no content. The
+workbench now consumes native `model_request` and `model_response` observations
+from `chat --debug --output-format jsonl` for both connection types. Each CLI run
+has a fresh UUID; its process-local request ID and role identify one archive row.
+Physical retries remain separate attempts. The request projection is captured
+immediately before send and does not itself establish service receipt. Actual
+HTTP status, decoded response text, reasoning, public summaries, tool calls and
+returned errors are separately visible. The native display protocol remains the
+only model encoding and response decoding owner.
+
+The same inspector serves Overview and Command Map. Sent content keeps actual
+runtime context and tool items rather than filtering them against a transcript.
+Response content updates in place, preserving selection, expanded sections and
+scroll position. Both tabs provide Copy and visible read errors with Retry.
+Captured partial responses survive terminal failure. If the Turn or child
+process ends without a sample terminal event, the request becomes `unknown`;
+this records the missing outcome without inventing success or failure. Old
+records without bodies or response observations remain unavailable.
+
+The projection explicitly lists omitted tool definitions, transport fields,
+image payloads and opaque continuation. Structured SSE rejection diagnostics
+also keep opaque continuation inside the Adapter. HTTP errors and unparseable
+Standard SSE retain the existing native raw-diagnostic contract. Neither request/response display nor a
+reported tool call proves committed History, tool execution, or task acceptance.
+Daily request counts mean prepared attempts, separately from reported usage.
+
+Mission selection now uses visible icon buttons with aligned heights and a
+scrollable strip. Resizing retains the selected button; invalid Mission URLs do
+not fabricate a selection. Result cards distinguish repeated filenames by
+relative path and preview `.mjs` / `.cjs` text. Commander guidance now separates
+child-checkable criteria from later commander review, and directs returned work
+through a new task attempt instead of a duplicate ordinary message. Historical
+reports and artifacts are preserved.
+
+Before the new live run, the native implementation received independent read-only
+approval, then passed formatting, strict Clippy, a single full serial Gate run
+(`RUST_TEST_THREADS=1`), locked build, inline-test scan and Lean Review. The Gate
+covered 59 targets: 1,241 unique tests passed and four existing tests remained
+ignored. One child-process test appears twice in the raw output and is counted
+once. A test-only type-complexity lint failure was fixed and independently
+reviewed before the successful Gate; its original log was retained. This serial
+result does not establish default-concurrency reliability.
+
+The fixed native candidate has SHA-256
+`7813d0c478b91bfe5efa26f6b81c6695d186a556fc4379acd7d54d525b06850a`.
+An isolated Web checkout installed its locked dependencies from scratch without
+the removed relay dependency. Build and all type checks passed; all 95 backend
+tests passed with no skips, followed by the complete desktop/mobile browser
+suite using that exact native binary and the local deterministic Provider.
+These are offline integration results, not real subscription acceptance.

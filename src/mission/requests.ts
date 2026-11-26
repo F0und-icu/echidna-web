@@ -20,19 +20,19 @@ export function createMissionRequests(root:HTMLElement,onError:(error:unknown)=>
   const query=()=>new URLSearchParams({worker:target!.worker.id,session:target!.session});
   const render=setupRequests(inspector,onError,{
     read:id=>{const params=query();params.set('id',id);return api<RequestDetail>('/api/missions/request?'+params);},
-    missingBody:'The native CLI recorded this sample, but did not expose its sent prompt. Conversation text is not used to reconstruct an unobserved request.',
+    missingBody:'The native CLI recorded this sample, but did not expose its sent content. Conversation text is not used to reconstruct an unobserved request.',
   });
   async function show(worker:Identity,session:string) {
     const switched=target?.worker.id!==worker.id||target.session!==session,wasVisible=visible;
     target={worker,session};visible=true;root.hidden=false;
     identity.textContent=(worker.commander?'Main Session':'Child Session')+' · '+worker.name+' · '+session;
     const reading=++serial;
-    if(switched){revision='';render({session,requests:[],messages:[]},true,true);}
-    status.textContent=revision?'':'Reading sent prompts…';
+    if(switched){revision='';render({session,requests:[]},true,true);}
+    status.textContent=revision?'':'Reading captured requests and responses…';
     try {
       const next=await api<MissionRequests>('/api/missions/requests?'+query());
       if(reading!==serial||!visible)return;
-      const nextRevision=JSON.stringify([next.requests,next.messages]),changed=revision!==nextRevision;
+      const nextRevision=JSON.stringify(next.requests),changed=revision!==nextRevision;
       revision=nextRevision;status.textContent='';
       render(next,switched,changed||!wasVisible);
     } catch(error) {
