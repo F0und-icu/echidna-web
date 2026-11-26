@@ -567,3 +567,54 @@ retry layer or provider router. The bounded cache addresses observed repeat
 exports; source identity checks retain the existing file validation boundary.
 Unavailable-settings checks address an actual intermediate restore state, and
 stream segmentation preserves observed order instead of guessing a later merge.
+
+## Subscription acceptance and restored child configuration
+
+The subsequent subscription run completed both independent and coordinated
+Sessions. The independent Session executed Node's `17 * 19`, observed exit 0,
+and returned 323 in Markdown. The commander reused the existing child identity
+and Session for `23 * 29`; the child exclusively created a new result artifact,
+reported 667 and exit 0, and the commander inspected the artifact, execution and
+hash before accepting the report and completing the mission. The main model
+remained the operator's `gpt-6.1-sol/xhigh`.
+
+Read-only desktop/mobile browser acceptance checked actual Sent/Response copies,
+Markdown, Thinking controls, Session hierarchy, child read-only guidance and
+memory, and report/artifact navigation. Commander and child Responses visibly
+updated during real sampling. A completed request's seven adjacent summary parts
+appeared in one Markdown region. No browser writes or page errors were observed.
+A test observer's navigation/body-read race was corrected in the local acceptance
+script before repeating the child check; this was not a product repair.
+
+The run also exposed a real configuration failure: the commander saved low effort
+for a disconnected child, but native restoration selected that Session's archived
+medium configuration. The arithmetic acceptance did not establish configuration
+acceptance, and the commander's report retained that distinction. Offline reads
+and edits now select the same archived configuration owner as Resume. Original
+path bases and revision checks remain intact; new-Session defaults follow the
+selection without changing other historical Session configurations. Configuration
+reads and edits do not start or restore a model Session.
+
+Focused and affected verification passed 20 tests with no skips, including a
+native local-fixture restart, disconnected edit, explicit resume and dispatch
+that captured the exact saved revision and low effort. Independent read-only
+review approved the change. Report guidance now states the existing evidence
+contract precisely: string arrays containing exact submitted canonical artifact
+paths or the attempt's Session reference, with explanations in the summary.
+The reviewed candidate then passed build, all type checks, all 104 backend tests
+with no skips, and the complete desktop/mobile browser suite in an isolated
+checkout using the same reviewed native binary and local deterministic Provider.
+
+Measured repeated history reads improved from a 9.80-second cold export to 6.07
+and 6.35 milliseconds with identical content. Board reads during commander
+restoration took 14–21 milliseconds. Native cold restoration itself still exceeded
+240 seconds in this run; display caching does not eliminate that replay cost.
+An earlier provider stream ended unexpectedly after HTTP 200. Its interrupted
+attempts were preserved; an explicit Resume and new continuation input completed
+the mission without replaying the arithmetic tool. The specific transport cause
+remains in native diagnostics, not a fabricated Response body.
+
+Lean review: this repair adds no dependency, retry or new configuration authority.
+The existing archived Session selector is shared by editing and restoration;
+path rebasing is necessary when copying a saved configuration to defaults with a
+different directory origin. Existing validation and visible failures are retained.

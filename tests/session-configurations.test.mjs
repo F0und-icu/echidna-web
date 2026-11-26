@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,realpath,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import test from 'node:test';
@@ -57,4 +57,61 @@ test('snapshot and startup parsing errors do not expose configuration source or 
   }
   await writeFile(source,'runtime="FAKE-API-KEY"');
   assert.throws(()=>new Workbench(process.execPath,root,source,archive),{message:'Expected a runtime configuration table.'});
+});
+
+test('reopened configuration selection edits the archived Session and preserves its original path base',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'echidna-selected-config-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const startupDirectory=join(root,'startup'),origin=join(root,'original-profile'),archiveDirectory=join(root,'display'),project=join(root,'project');
+  await Promise.all([startupDirectory,origin,project].map(path=>mkdir(path)));
+  const source=join(startupDirectory,'profile.toml'),binary=join(root,'doctor.cjs'),observed=join(root,'doctor-observation.json');
+  await writeFile(binary,'#!'+process.execPath+'\n'+[
+    "const fs=require('node:fs');",
+    "if(process.argv[2]!=='--config'||process.argv[4]!=='doctor')process.exit(2);",
+    'fs.writeFileSync('+JSON.stringify(observed)+',JSON.stringify({cwd:process.cwd(),text:fs.readFileSync(process.argv[3],"utf8")}));',
+  ].join('\n'),{mode:0o700});
+  const bytes=Buffer.from([
+    'active_agent_profile="operator"','[prompts]','project_file="guidance/project.md"',
+    '[agent_profiles.operator]','primary="primary"',
+    '[providers.primary]','model="archived-current"','base_url="https://example.invalid"','api_key="FAKE-API-KEY"','capability_mapping="text"',
+    '[capability_mappings.text]','reasoning_effort="high"',
+  ].join('\n'));
+  await writeFile(source,bytes);
+  const first=new SessionConfigurations(archiveDirectory,source,binary,project);
+  const currentFile=first.bind('current',{bytes,origin,archived:false});
+  const historyBytes=Buffer.from(bytes.toString().replace('archived-current','archived-history'));
+  const historyFile=first.bind('history',{bytes:historyBytes,origin,archived:false});
+  const changedStartup=bytes.toString().replace('archived-current','startup-changed');
+  await writeFile(source,changedStartup);
+
+  const reopened=new SessionConfigurations(archiveDirectory,source,binary,project),selected=reopened.selected('current');
+  assert.equal(selected.archived,true);
+  assert.equal(selected.file.info().path,currentFile.info().path);
+  assert.equal(selected.file.origin,origin);
+  assert.notEqual(selected.file.origin,dirname(selected.file.info().path));
+  const before=selected.file.read();
+  assert.equal(before.text,bytes.toString());
+  assert.equal(before.revision,currentFile.read().revision);
+  const edited=before.text.replace('archived-current','operator-edited').replace('reasoning_effort="high"','reasoning_effort="xhigh"');
+  const saved=await selected.file.save(edited,before.revision);
+  assert.notEqual(saved.revision,before.revision);
+  assert.equal(saved.path,currentFile.info().path);
+  assert.equal(await readFile(saved.path,'utf8'),edited);
+  await assert.rejects(selected.file.save(edited.replace('operator-edited','stale-edit'),before.revision),/Configuration changed on disk/);
+  assert.equal(await readFile(saved.path,'utf8'),edited,'a stale edit cannot replace the selected Session configuration');
+
+  const observation=JSON.parse(await readFile(observed,'utf8')),validated=parse(observation.text);
+  assert.equal(observation.cwd,project);
+  assert.equal(validated.providers.primary.model,'operator-edited');
+  assert.equal(validated.prompts.project_file,join(origin,'guidance/project.md'),'doctor resolves against the saved origin');
+  const snapshot=reopened.snapshot('current');
+  assert.equal(snapshot.archived,true);assert.equal(snapshot.origin,origin);assert.equal(snapshot.bytes.toString(),edited);
+  const running=reopened.prepare(snapshot);t.after(running.close);
+  assert.deepEqual(running.selections.get('primary'),{model:'operator-edited',effort:'xhigh'});
+  assert.equal(parse(await readFile(running.config,'utf8')).prompts.project_file,join(origin,'guidance/project.md'));
+  assert.deepEqual(await readFile(historyFile.info().path),historyBytes,'editing the current Session preserves historical configuration bytes');
+  assert.deepEqual(reopened.snapshot('history').bytes,historyBytes);
+  const startup=reopened.selected(null);
+  assert.equal(startup.archived,false);assert.equal(startup.file.info().path,source);assert.equal(startup.file.origin,startupDirectory);
+  assert.equal(startup.file.read().text,changedStartup);assert.equal(await readFile(source,'utf8'),changedStartup);
 });

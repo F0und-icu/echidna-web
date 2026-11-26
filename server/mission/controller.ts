@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {mkdir,realpath,writeFile} from 'node:fs/promises';
 import {join,dirname,basename,isAbsolute,sep} from 'node:path';
+import {stringify} from 'smol-toml';
 import type {Attempt,MissionData,MissionSnapshot,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {Runtime} from '../cli/runtime.js';
@@ -9,11 +10,12 @@ import {providerModels} from '../cli/model-catalog.js';
 import {HistoryCache} from '../cli/history-cache.js';
 import {Archive} from '../storage/archive.js';
 import {ConfigurationFile} from '../storage/configuration.js';
+import {SessionConfigurations} from '../storage/session-configurations.js';
 import {configuredMemory} from '../storage/memory.js';
 import {CommandOutput} from '../storage/command-output.js';
 import {GuidanceFiles} from '../storage/guidance.js';
 import {composerEdit,composerSettings,providerSelection} from '../settings/composer.js';
-import {configTable,parseConfig} from '../config.js';
+import {configTable,parseConfig,rebasePaths} from '../config.js';
 import {BadRequest,Conflict,errorMessage} from '../errors.js';
 import {Workbench} from '../workbench.js';
 import {TaskLedger} from '../storage/task-usage.js';
@@ -118,7 +120,9 @@ export class MissionControl {
   }
   private file(worker:Worker) {
     const runtime=this.connections.get(worker.id)?.runtime;
-    return runtime?.session?runtime.configuration:new ConfigurationFile(worker.config,this.workbench.runtime.binary,worker.project);
+    if(runtime?.session)return runtime.configuration;
+    return new SessionConfigurations(join(this.root,'workers',worker.id,'display'),worker.config,
+      this.workbench.runtime.binary,worker.project).selected(worker.session).file;
   }
   async settings(id:string) {
     return this.workerSettings(this.worker(id));
@@ -249,7 +253,9 @@ export class MissionControl {
     else await composerSettings(file,current.session,current.revision,edit,{binary:this.workbench.runtime.binary,project:worker.project});
     if(file.info().path!==worker.config) {
       const defaults=new ConfigurationFile(worker.config,this.workbench.runtime.binary,worker.project),previous=defaults.read();
-      await defaults.save(file.read().text,previous.revision);
+      let text=file.read().text;
+      if(file.origin!==defaults.origin){const config=parseConfig(Buffer.from(text));rebasePaths(config,file.origin);text=stringify(config);}
+      await defaults.save(text,previous.revision);
     }
     this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
     return this.settings(worker.id);

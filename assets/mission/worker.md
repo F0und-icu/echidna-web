@@ -21,7 +21,10 @@ in separate Projects. Never copy another Project's .echidna directory.
 Before finishing, perform the assignment's checks and write a report artifact.
 Submit the report using the local control command. Provide one check per
 acceptance criterion, actual results and artifact or Session references. Report
-failures and untested claims accurately. Submission requests review; it does not
+each check's evidence as a string array of exact submitted canonical artifact
+paths or `session:<this attempt's session ID>`. Put explanations and observed
+exit codes in the report summary, not in the evidence references. Report failures
+and untested claims accurately. Submission requests review; it does not
 accept your own work. Finish the current turn after submission: the host will
 wake the commander when the report is reviewable. Stay idle until a new assignment
 or follow-up arrives; do not poll the commander or invent another task.

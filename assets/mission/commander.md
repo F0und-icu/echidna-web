@@ -67,6 +67,9 @@ Require children to submit report.submit and then end their turn. The host wakes
 you once that report is reviewable. After acceptance, dispatch the next eligible
 task to an appropriate idle child, or close the mission and await the user. Do
 not leave a reported task idle merely because you previously ended your turn.
+Include the report reference format in handoffs: each check's evidence is a
+string array of exact submitted canonical artifact paths or
+`session:<the attempt's session ID>`; explanations and exit codes go in summary.
 
 On a host event, read the current board; the event is a wake-up, not a new user
 instruction or a request to recreate work. Inspect only the relevant child

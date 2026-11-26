@@ -58,8 +58,13 @@ Actions and fields (strings unless indicated):
   resolve an unknown or abandoned attempt after inspecting its actual effects.
 - `report.submit`: attempt, summary, artifacts (absolute file paths), limitations
   (strings), checks (array of {criterion,result,evidence}). Use the exact task
-  criterion; result is `passed`, `failed` or `not_run`; evidence contains artifact
-  paths or `session:<the attempt's session ID>`. Host captures artifact hashes.
+  criterion exactly once; result is `passed`, `failed` or `not_run`. Each
+  `evidence` is a string array containing only exact canonical absolute paths
+  from this report's artifacts or `session:<the attempt's session ID>`.
+  For example: `{"criterion":"Exact task criterion","result":"passed","evidence":["/absolute/result.json","session:actual-session-id"]}`.
+  Put explanations and observed tool exit codes in summary, not in evidence;
+  objects, prose, Blob IDs and file URIs are not accepted references.
+  Host captures artifact hashes.
 - `report.review`: report, decision (`accepted` or `returned`), review. Commander
   or operator only. Verify the criteria and artifacts before acceptance. A
   returned task can receive another attempt; retain its prior report.

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {join} from 'node:path';
 import {stringify} from 'smol-toml';
 import {configTable,parseConfig,rebasePaths} from '../config.js';
 import {configuredVision,providerSelection} from '../settings/composer.js';
@@ -31,7 +31,7 @@ export class SessionConfigurations {
     return join(this.root, createHash('sha256').update(session).digest('hex'));
   }
 
-  snapshot(session: string | null): ConfigSnapshot {
+  selected(session: string | null): {file:ConfigurationFile;archived:boolean} {
     if (session !== null) {
       const dir = this.directory(session);
       const info = lstatSync(dir, {throwIfNoEntry:false});
@@ -39,10 +39,15 @@ export class SessionConfigurations {
         if (!info.isDirectory() || info.mode & 0o077) throw new Error('The session configuration directory is not private.');
         const origin = readFileSync(join(dir, 'origin'), 'utf8');
         const file = new ConfigurationFile(join(dir, 'settings.toml'), this.binary, this.project, origin);
-        return {bytes:Buffer.from(file.read().text), origin, archived:true};
+        return {file,archived:true};
       }
     }
-    return {bytes:readFileSync(this.startup), origin:dirname(this.startup), archived:false};
+    return {file:new ConfigurationFile(this.startup,this.binary,this.project),archived:false};
+  }
+
+  snapshot(session: string | null): ConfigSnapshot {
+    const {file,archived}=this.selected(session);
+    return {bytes:archived?Buffer.from(file.read().text):readFileSync(file.info().path),origin:file.origin,archived};
   }
 
   prepare(snapshot:ConfigSnapshot):RunningConfiguration {
