@@ -5,12 +5,13 @@ import {promptMessages} from '../../src/requests/prompt.ts';
 import {openDetails, ready, state, submit, waitText} from './support.ts';
 
 export async function requestChecks(page: Page) {
+  const inspector=page.locator('[data-panel=requests]');
   const answer = page.locator('.chat-entry.assistant'), previous = await answer.count();
-  const pinned = page.locator('.request-item').last();
+  const pinned = inspector.locator('.request-item').last();
   await pinned.press('Enter');
   const pinnedId = await pinned.getAttribute('data-id');
   await waitText(page.locator('.prompt-message .markdown-body li'), 'source_ranges');
-  const detailScroll = await page.locator('.request-data').evaluate(el => { el.scrollTop = 30; return el.scrollTop; });
+  const detailScroll = await inspector.locator('.request-data').evaluate(el => { el.scrollTop = 30; return el.scrollTop; });
   assert.ok(detailScroll > 0, 'demo prompt overflows its panel');
   const session = (await state(page)).session;
   const task = [
@@ -21,8 +22,8 @@ export async function requestChecks(page: Page) {
   assert.ok(sent.ok(), 'submit an offline turn while the inspector has keyboard focus');
   await answer.nth(previous).waitFor();
   await ready(page);
-  assert.equal(await page.locator('.request-item:focus[aria-pressed=true]').getAttribute('data-id'), pinnedId);
-  assert.equal(await page.locator('.request-data').evaluate(el => el.scrollTop), detailScroll);
+  assert.equal(await inspector.locator('.request-item:focus[aria-pressed=true]').getAttribute('data-id'), pinnedId);
+  assert.equal(await inspector.locator('.request-data').evaluate(el => el.scrollTop), detailScroll);
   const next = await state(page);
   assert.ok(next.messages.some(m => m.role === 'tool' && m.name === 'read_file'));
   const transcript = await page.locator('.conversation-log').innerText();
@@ -39,7 +40,7 @@ export async function requestChecks(page: Page) {
   await openDetails(reader, false);
   await openDetails(activity, false);
 
-  const detailView = page.locator('.request-detail');
+  const detailView = inspector.locator('.request-detail');
   let selectorId: string | undefined, primary: RequestDetail | undefined;
   for (const {id} of next.requests) {
     const response = await page.request.get('/api/request', {params:{id}});
@@ -52,10 +53,10 @@ export async function requestChecks(page: Page) {
     }
   }
   assert.ok(selectorId && primary, 'captured selector and followup requests');
-  await page.locator('.request-item[data-id=' + JSON.stringify(selectorId) + ']').click();
+  await inspector.locator('.request-item[data-id=' + JSON.stringify(selectorId) + ']').click();
   await waitText(detailView, 'Select the task relationship');
   assert.doesNotMatch(await detailView.innerText(), /TASK_CONTEXT_CANDIDATES_V1\n\{/);
-  await page.locator('.request-item[data-id=' + JSON.stringify(primary.id) + ']').click();
+  await inspector.locator('.request-item[data-id=' + JSON.stringify(primary.id) + ']').click();
   await waitText(detailView, 'You are a concise field notes editor.');
   const blocks = await detailView.locator('.prompt-message').evaluateAll(items => items.map(el => ({
     role:el.querySelector(':scope > h4')!.textContent!, text:el.querySelector<HTMLElement>('.markdown-body')!.innerText

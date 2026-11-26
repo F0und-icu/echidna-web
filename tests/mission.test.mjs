@@ -1,0 +1,310 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import test from 'node:test';
+import {Archive} from '../dist/server/storage/archive.js';
+import {startDemo,demoEvents} from '../dist/server/demo/project.js';
+import {application} from '../dist/server/http/routes.js';
+import {Workbench} from '../dist/server/workbench.js';
+
+const binary=process.env.ECHIDNA_BIN;
+const options={skip:!binary&&'Set ECHIDNA_BIN to exercise native mission Sessions',timeout:120_000};
+const response=(number,text)=>[{type:'response.output_text.delta',delta:text},{type:'response.completed',response:{id:'mission-'+number,
+  usage:{input_tokens:400,output_tokens:30,input_tokens_details:{cached_tokens:100}}}}];
+
+async function fixture(t,events=(wire,n)=>wire.tools?.length?response(n,'Offline assignment observed.'):demoEvents(wire,n)) {
+  const demo=await startDemo(binary,{events});
+  let archive,workbench,app,origin;
+  const start=async()=>{
+    archive=new Archive(join(demo.root,'command-test','display.sqlite3'));
+    workbench=new Workbench(binary,demo.project,demo.config,archive,true);
+    await workbench.runtime.discover();app=application(workbench);origin=await app.listen({host:'127.0.0.1',port:0});
+  };
+  const stop=async()=>{try{await app.close();}finally{await workbench.runtime.close();archive.close();}};
+  await start();t.after(async()=>{try{await stop();}finally{await demo.close();}});
+  const get=async(path,expected=200)=>{const res=await fetch(origin+path);assert.equal(res.status,expected,await res.clone().text());return res.json();};
+  const board=()=>get('/api/missions');
+  const attachment=async(report,index=0,expected=200)=>{
+    const res=await fetch(origin+'/api/missions/artifact?report='+report+'&index='+index);
+    assert.equal(res.status,expected,await res.clone().text());
+    return res.text();
+  };
+  const send=async(body,expected=200)=>{
+    const res=await fetch(origin+'/api/missions/command',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({operation_id:randomUUID(),...body})});
+    const result=await res.json();assert.equal(res.status,expected,JSON.stringify(result));return result;
+  };
+  const request=async(path,body,method='POST')=>{
+    const res=await fetch(origin+path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    const result=await res.json();assert.equal(res.status,200,JSON.stringify(result));return result;
+  };
+  const wait=async predicate=>{
+    for(let i=0;i<900;i++){const state=await board();if(predicate(state))return state;await delay(40);}
+    throw new Error('Mission did not reach the expected boundary: '+JSON.stringify(await board()));
+  };
+  const mission=()=>send({action:'mission.create',title:'Offline release',goal:'Produce independently checked release notes.',acceptance:['Both deliverables verified'],parallelism:2});
+  const worker=id=>send({action:'worker.create',actor:'commander',id,name:id,purpose:'Write and verify an assigned artifact.',persona:'Work precisely within the assigned scope.',methods:'Read inputs, write and check the artifact, submit its report.'});
+  const item=(mission,worker,extra={})=>send({action:'task.create',mission,worker,title:'Deliver '+worker,objective:'Write the requested artifact.',
+    acceptance:['Artifact contains the requested result'],inputs:[],dependencies:[],resources:[],...extra});
+  const submit=async(task,extra={})=>{
+    const state=await wait(b=>b.items.find(i=>i.id===task.id).state==='awaiting_report');
+    const attempt=state.attempts.findLast(a=>a.item===task.id),path=join(state.workers.find(w=>w.id===task.worker).project,'result.txt');
+    await writeFile(path,'Verified offline artifact.');
+    const report=await send({action:'report.submit',attempt:attempt.id,summary:'Completed the artifact.',artifacts:[path],limitations:[],
+      checks:[{criterion:task.acceptance[0],result:'passed',evidence:[path]}],...extra});
+    return {report,attempt,path};
+  };
+  return {demo,get,attachment,board,send,request,wait,mission,worker,item,submit,restart:async()=>{await stop();await start();}};
+}
+
+test('mission inherits saved Overview configuration and keeps model selection with the operator or commander',options,async t=>{
+  const f=await fixture(t),startup=await readFile(f.demo.config,'utf8');
+  await f.request('/api/session',{id:null});
+  const {session}=await f.get('/api/state'),overview=await f.get('/api/composer?session='+session);
+  const selected=await f.request('/api/composer',{session,revision:overview.revision,provider:overview.provider,model:'operator-model',effort:'high'},'PUT');
+  assert.equal(selected.pendingReopen,false);
+  assert.equal(await readFile(f.demo.config,'utf8'),startup,'Overview changes stay in the current Session configuration');
+  const defaults=(await f.board()).defaults;
+  assert.equal(defaults.providers.find(p=>p.id===defaults.provider).model,'operator-model');
+  await f.mission();
+  const commander=await f.send({action:'worker.settings',worker:'commander'});
+  assert.deepEqual(commander.providers.find(p=>p.id===commander.provider),{id:overview.provider,model:'operator-model',effort:'high'});
+  await f.send({action:'worker.create',actor:'commander',id:'incomplete',name:'Incomplete',purpose:'Review.'},400);
+  assert.equal((await f.board()).workers.some(w=>w.id==='incomplete'),false);
+  const specialist=await f.send({action:'worker.create',actor:'commander',id:'specialist',name:'Specialist',purpose:'Review the assigned evidence.',persona:'Use concise source-linked reviews.',methods:'Read sources, run focused checks, then submit a sourced report.'});
+  const persona=await readFile(join(specialist.definition,'..','persona.md'),'utf8');
+  assert.match(persona,/You are a persistent Echidna specialist/);
+  assert.match(persona,/Submit the report using the local control command/);
+  assert.match(persona,/## Specialist role\nUse concise source-linked reviews\./);
+  let child=await f.send({action:'worker.settings',worker:specialist.id});
+  assert.deepEqual(child.providers.find(p=>p.id===child.provider),{id:overview.provider,model:'operator-model',effort:'high'});
+  const mainSelection={revision:commander.revision,provider:commander.provider,model:'forbidden-main-model',effort:'low'};
+  await f.send({action:'worker.configure',worker:specialist.id,selection:{revision:child.revision,provider:child.provider,model:'forbidden-operator-edit',effort:'low'}},409);
+  for(const action of ['worker.open','worker.stop','worker.send'])await f.send({action,worker:specialist.id,text:'Bypass the main Session'},409);
+  const childCatalog=await f.get('/api/missions/guidance?worker='+specialist.id);
+  assert.deepEqual(await f.send({action:'worker.guidance.read',worker:specialist.id}),childCatalog);
+  const childDoc=await f.get('/api/missions/guidance?worker='+specialist.id+'&document='+childCatalog.documents[0].id);
+  await f.send({action:'worker.guidance',worker:specialist.id,document:childDoc.id,text:childDoc.text+'\nUnwanted operator change.',revision:childDoc.revision},409);
+  const savedDoc=await f.send({action:'worker.guidance',actor:'commander',worker:specialist.id,document:childDoc.id,text:childDoc.text+'\nCommander refinement.',revision:childDoc.revision});
+  assert.match(savedDoc.text,/Commander refinement/);
+  const mainCatalog=await f.get('/api/missions/guidance?worker=commander');
+  const mainDoc=await f.get('/api/missions/guidance?worker=commander&document='+mainCatalog.documents[0].id);
+  await f.send({action:'worker.guidance',actor:'commander',worker:'commander',document:mainDoc.id,text:mainDoc.text+'\nSelf edit.',revision:mainDoc.revision},409);
+  const savedMain=await f.send({action:'worker.guidance',worker:'commander',document:mainDoc.id,text:mainDoc.text+'\nOperator refinement.',revision:mainDoc.revision});
+  assert.match(savedMain.text,/Operator refinement/);
+  await f.send({action:'worker.configure',worker:'commander',actor:'commander',selection:mainSelection},409);
+  await f.send({action:'worker.configure',worker:specialist.id,actor:specialist.id,selection:{revision:child.revision,provider:child.provider,model:'forbidden-child-model',effort:'low'}},409);
+  assert.equal((await f.send({action:'worker.settings',worker:'commander'})).revision,commander.revision);
+  assert.equal((await f.send({action:'worker.settings',worker:specialist.id})).revision,child.revision);
+  child=await f.send({action:'worker.configure',worker:specialist.id,actor:'commander',selection:{revision:child.revision,provider:child.provider,model:'specialist-model',effort:'medium'}});
+  assert.deepEqual(child.providers.find(p=>p.id===child.provider),{id:overview.provider,model:'specialist-model',effort:'medium'});
+  const main=await f.send({action:'worker.configure',worker:'commander',selection:{...mainSelection,model:'operator-next-model'}});
+  assert.deepEqual(main.providers.find(p=>p.id===main.provider),{id:overview.provider,model:'operator-next-model',effort:'low'});
+  const agentMessage=await f.send({action:'worker.send',worker:'commander',actor:specialist.id,text:'The bounded check passed.'});
+  const operatorMessage=await f.send({action:'worker.send',worker:'commander',text:'Read the report before accepting it.'});
+  const slashMessage=await f.send({action:'worker.send',worker:'commander',actor:specialist.id,text:'/Please prioritize this finding'});
+  const control=await f.send({action:'worker.send',worker:specialist.id,actor:'commander',text:'/context'});
+  const inbox=(await f.board()).inbox;
+  assert.equal(inbox.find(m=>m.id===agentMessage.id).kind,'agent');
+  assert.equal(inbox.find(m=>m.id===agentMessage.id).text,'[Echidna agent message from specialist; not a new operator instruction]\nThe bounded check passed.');
+  assert.equal(inbox.find(m=>m.id===operatorMessage.id).kind,'operator');
+  assert.equal(inbox.find(m=>m.id===operatorMessage.id).text,'Read the report before accepting it.');
+  assert.match(inbox.find(m=>m.id===slashMessage.id).text,/^\[Echidna agent message from specialist; not a new operator instruction\]\n\/Please/);
+  assert.equal(inbox.find(m=>m.id===control.id).kind,'agent');
+  assert.equal(inbox.find(m=>m.id===control.id).text,'/context','explicit native control remains executable');
+});
+
+test('mission dispatch, native identity reuse, report freshness, sourced memory and restart',options,async t=>{
+  const f=await fixture(t);
+  await f.send({action:'mission.create',title:'Invalid criteria',goal:'Exercise validation.',acceptance:['Repeated','Repeated']},400);
+  assert.equal((await f.board()).missions.length,0);
+  const mission=await f.mission();
+  await f.worker('writer');const first=await f.item(mission.id,'writer');
+  const command={action:'task.dispatch',item:first.id,operation_id:randomUUID()};
+  const sent=await f.send(command);assert.deepEqual(await f.send(command),sent);
+  const {report,path,attempt}=await f.submit(first);
+  await writeFile(path,'Changed after submission.');
+  await f.send({action:'report.review',report:report.id,decision:'accepted',review:'Checked the file.'},409);
+  await writeFile(path,'Verified offline artifact.');
+  await f.send({action:'report.review',report:report.id,decision:'accepted',review:'Read the artifact and verified its criterion.'});
+  await writeFile(path,'Later work replaced the source file.');
+  assert.equal(await f.attachment(report.id),'Verified offline artifact.','accepted report downloads retain their submitted bytes');
+  await writeFile(report.artifacts[0].snapshot,'Changed retained bytes.');
+  await f.attachment(report.id,0,409);
+  await writeFile(report.artifacts[0].snapshot,'Verified offline artifact.');
+  const lesson=await f.send({action:'lesson.record',worker:'writer',report:report.id,lesson:'Check the generated artifact before reporting.',
+    applies_to:'Release-note generation',counterexample:'A successful command alone does not establish content correctness.'});
+  const before=await f.board(),identity=before.workers.find(w=>w.id==='writer');
+  assert.match(await readFile(join(identity.project,'.echidna','memory','agents','writer','core.md'),'utf8'),new RegExp(lesson.id));
+  const memory=await f.get('/api/missions/memory?worker=writer');assert.equal(memory.writable,false);
+  await f.send({action:'worker.memory',worker:'writer',text:'Unwanted replacement',revision:memory.revision},400);
+  assert.equal((await f.get('/api/missions/memory?worker=writer')).text,memory.text,'the viewer has no memory-edit command');
+  const second=await f.item(mission.id,'writer',{dependencies:[first.id]});
+  await f.send({action:'task.dispatch',item:second.id});
+  const next=await f.submit(second);
+  assert.equal(next.attempt.session,attempt.session,'an identity reuses its previous Session');
+  await f.send({action:'report.review',report:next.report.id,decision:'accepted',review:'Verified the second artifact.'});
+  const comparison=await f.send({action:'evaluation.record',worker:'writer',baseline:attempt.id,candidate:next.attempt.id,
+    conclusion:'Same synthetic output and criteria; this is a fixture comparison, not a model-quality claim.'});
+  assert.ok(comparison.baselineMetrics.reports>0);assert.ok(comparison.candidateMetrics.tokens>0);
+  await f.send({action:'worker.open',actor:'commander',worker:'writer',new_session:true});
+  const rotated=(await f.board()).workers.find(w=>w.id==='writer');
+  assert.notEqual(rotated.session,identity.session);assert.equal(rotated.sessions.length,2);
+  const history=await f.get('/api/missions/inspect?worker=writer&session='+identity.session);
+  assert.ok(history.messages.some(m=>m.role==='user'&&m.text.includes(first.id)));
+  await f.send({action:'mission.finish',mission:mission.id,report:'Both outputs were independently checked.',verification:[{criterion:mission.acceptance[0],reports:[report.id,next.report.id]}]});
+  await f.restart();
+  const restored=await f.board();assert.equal(restored.missions[0].state,'completed');assert.equal(restored.lessons.length,1);
+  assert.equal(await f.attachment(report.id),'Verified offline artifact.','report downloads survive a coordinator restart');
+  assert.equal(restored.workers.find(w=>w.id==='writer').session,rotated.session);
+  assert.ok(restored.workers.every(w=>!w.connected),'restart does not automatically run or replay Sessions');
+});
+
+test('dependencies and shared resources serialize work; returned reports retain attempts',options,async t=>{
+  const f=await fixture(t),mission=await f.mission();await f.worker('alpha');await f.worker('beta');
+  const first=await f.item(mission.id,'alpha',{resources:[join(f.demo.project,'shared')]}),second=await f.item(mission.id,'beta',{
+    dependencies:[first.id],resources:[join(f.demo.project,'shared','file.txt')]});
+  await f.send({action:'task.dispatch',item:second.id});
+  assert.equal((await f.board()).attempts.length,0,'unaccepted dependencies prevent execution');
+  await f.send({action:'task.dispatch',item:first.id});const a=await f.submit(first);
+  assert.equal((await f.board()).attempts.length,1);
+  await f.send({action:'report.review',report:a.report.id,decision:'returned',review:'Add a verification detail.'});
+  await f.send({action:'task.dispatch',item:first.id});const b=await f.submit(first);
+  assert.notEqual(a.attempt.id,b.attempt.id);
+  await f.send({action:'report.review',report:b.report.id,decision:'accepted',review:'The revised evidence meets the criterion.'});
+  await f.wait(state=>state.items.find(i=>i.id===second.id).state==='awaiting_report');
+  const board=await f.board();assert.equal(board.attempts.length,3);assert.equal(board.reports[0].decision,'returned');
+});
+
+test('real commander and worker invoke the control CLI through native tools',options,async t=>{
+  const commandScript=body=>`const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+const c=JSON.parse(fs.readFileSync('command-context.json','utf8'));
+function command(b){fs.writeFileSync('command.json',JSON.stringify({operation_id:require('node:crypto').randomUUID(),...b}));
+return JSON.parse(cp.execFileSync(c.argv[0],[...c.argv.slice(1),'command','--file',path.resolve('command.json')],{encoding:'utf8'}));}
+${body}`;
+  const events=(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||(item.role==='user'&&item.content?.some(part=>
+      /Echidna (?:mission|work) assignment\n|\[Echidna host event/.test(part.text??''))));
+    if(latest?.type==='function_call_output')return response(n,'Control command completed.');
+    const source=latest?.content?.map(p=>p.text??'').join('\n')??'';
+    let script;
+    if(source.includes('Echidna mission assignment\n')) {
+      const {mission}=JSON.parse(source.slice(source.indexOf('Echidna mission assignment\n')+'Echidna mission assignment\n'.length));
+      script=commandScript(`command({action:'worker.create',id:'native-writer',name:'Native writer',purpose:'Produce a verified note.',persona:'Write precise, evidence-based notes.',methods:'Write the note, read it back, then submit its report.'});
+const task=command({action:'task.create',mission:${JSON.stringify(mission.id)},worker:'native-writer',title:'Write note',objective:'Write the note.',
+acceptance:['The note is written'],inputs:[],dependencies:[],resources:[]});command({action:'task.dispatch',item:task.id});console.log('Dispatched '+task.id);`);
+    } else if(source.includes('Echidna work assignment\n')) {
+      const {attempt,task}=JSON.parse(source.slice(source.indexOf('Echidna work assignment\n')+'Echidna work assignment\n'.length));
+      script=commandScript(`const artifact=path.resolve('note.txt');fs.writeFileSync(artifact,'A verified native result.');
+console.log(command({action:'report.submit',attempt:${JSON.stringify(attempt)},summary:'Wrote the note.',artifacts:[artifact],limitations:[],
+checks:[{criterion:${JSON.stringify(task.acceptance[0])},result:'passed',evidence:[artifact]}]}));`);
+    } else if(source.includes('[Echidna host event')) {
+      script=commandScript(`const board=JSON.parse(cp.execFileSync(c.argv[0],[...c.argv.slice(1),'status'],{encoding:'utf8'}));
+for(const report of board.reports.filter(r=>r.decision==='pending')){
+for(const artifact of report.artifacts){if(fs.readFileSync(artifact.path,'utf8')!=='A verified native result.')throw Error('Artifact mismatch');}
+command({action:'report.review',report:report.id,decision:'accepted',review:'Read and matched the actual artifact.'});}
+command({action:'mission.finish',mission:board.missions[0].id,report:'Verified the native worker artifact.',verification:board.missions[0].acceptance.map(criterion=>({criterion,reports:board.reports.map(r=>r.id)}))});`);
+    } else return response(n,'No additional command.');
+    return [{type:'response.output_item.done',item:{type:'function_call',call_id:'mission-command-'+n,name:'run_command',
+      arguments:JSON.stringify({argv:[process.execPath,'-e',script]})}},response(n,'')[1]];
+  };
+  const f=await fixture(t,events);await f.mission();
+  const board=await f.wait(state=>state.missions[0].state==='completed');
+  assert.equal(board.items[0].state,'accepted');assert.equal(board.reports.length,1);
+  const commander=await f.get('/api/missions/inspect?worker=commander');
+  assert.ok(commander.messages.some(m=>m.role==='tool'&&m.name==='run_command'));
+  assert.ok(board.workers.find(w=>w.id==='native-writer').project!==board.workers.find(w=>w.id==='commander').project);
+  const writer=await f.get('/api/missions/inspect?worker=native-writer');
+  const call=writer.messages.find(m=>m.role==='tool'&&m.name==='run_command').call_id;
+  const query=new URLSearchParams({worker:'native-writer',session:writer.session,call});
+  const output=await f.get('/api/missions/output?'+query);
+  assert.equal(output.exit_code,0);assert.match(output.streams.find(s=>s.stream==='stdout').text,/Wrote the note/);
+  await f.get('/api/missions/output?'+query+'&child=-1',400);
+  query.set('worker','commander');await f.get('/api/missions/output?'+query,400);query.set('worker','native-writer');
+  await f.send({action:'worker.open',actor:'commander',worker:'native-writer',new_session:true});
+  assert.deepEqual(await f.get('/api/missions/output?'+query),output,'retained command output stays available for historical Sessions');
+});
+
+test('independent workers run concurrently; resource ownership and queued configuration are preserved',options,async t=>{
+  let release;const blocked=new Promise(resolve=>{release=resolve;});t.after(()=>release());
+  let started=0,entered;const bothStarted=new Promise(resolve=>{entered=resolve;});
+  const f=await fixture(t,async(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const assigned=wire.input.some(item=>item.content?.some(p=>p.text?.includes('Echidna work assignment\n')));
+    if(assigned&&started<2){if(++started===2)entered();await blocked;}
+    return response(n,'Concurrent offline task completed.');
+  });
+  const mission=await f.mission();await f.worker('left');await f.worker('right');await f.worker('later');
+  const one=await f.item(mission.id,'left',{resources:[join(f.demo.project,'shared')]}),two=await f.item(mission.id,'right'),
+    three=await f.item(mission.id,'later',{resources:[join(f.demo.project,'shared','result')]});
+  await f.send({action:'task.dispatch',item:one.id});await f.send({action:'task.dispatch',item:two.id});await bothStarted;
+  await f.send({action:'task.dispatch',item:three.id});
+  let board=await f.board();assert.equal(board.attempts.length,2);assert.equal(board.items.find(i=>i.id===three.id).state,'queued');
+  assert.notEqual(board.workers.find(w=>w.id==='left').project,board.workers.find(w=>w.id==='right').project);
+  const settings=await f.send({action:'worker.settings',worker:'left'});
+  const queued=await f.send({action:'worker.configure',actor:'commander',worker:'left',selection:{revision:settings.revision,provider:settings.provider,model:'fixture-next',effort:'high'}});
+  assert.equal(queued.queued,true);assert.equal(board.attempts.find(a=>a.worker==='left').model,'fixture-text');
+  release();const a=await f.submit(one),b=await f.submit(two);
+  assert.equal((await f.board()).attempts.length,2,'the reported artifact retains its exclusive resource until review');
+  await f.send({action:'report.review',report:a.report.id,decision:'accepted',review:'Verified the left artifact.'});
+  await f.wait(state=>state.items.find(i=>i.id===three.id).state==='awaiting_report');
+  await f.send({action:'report.review',report:b.report.id,decision:'accepted',review:'Verified the right artifact.'});
+  const next=await f.item(mission.id,'left');await f.send({action:'task.dispatch',item:next.id});
+  board=await f.wait(state=>state.items.find(i=>i.id===next.id).state==='awaiting_report');
+  const actual=board.attempts.find(a=>a.item===next.id);assert.equal(actual.model,'fixture-next');assert.equal(actual.effort,'high');
+  assert.equal(board.attempts.filter(a=>a.item===one.id).length,1,'model changes never replay the original task');
+  const message=await f.send({action:'worker.send',actor:'commander',worker:'left',text:'Verify the same assignment once more before reporting.'});
+  board=await f.wait(state=>state.inbox.find(m=>m.id===message.id).state==='sent'&&state.items.find(i=>i.id===next.id).state==='awaiting_report'&&
+    state.attempts.find(a=>a.item===next.id).configurations.length===2);
+  assert.equal(board.attempts.find(a=>a.item===next.id).model,'fixture-next');
+  const result=await f.submit(next);await f.send({action:'report.review',report:result.report.id,decision:'accepted',review:'Checked the follow-up output.'});
+  await f.send({action:'worker.open',actor:'commander',worker:'left',new_session:true});
+  const inherited=await f.send({action:'worker.settings',worker:'left'});
+  assert.equal(inherited.providers.find(p=>p.id===inherited.provider).model,'fixture-next');
+});
+
+test('shutdown during execution preserves unknown state and does not redispatch on restart',options,async t=>{
+  let release,enter;const blocked=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{enter=resolve;});
+  t.after(()=>release());
+  const f=await fixture(t,async(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    if(wire.input.some(item=>item.content?.some(p=>p.text?.includes('Echidna work assignment\n')))){enter();await blocked;}
+    return response(n,'Execution reached an offline completion.');
+  });
+  const mission=await f.mission();await f.worker('recover');const item=await f.item(mission.id,'recover');
+  const dispatch={action:'task.dispatch',item:item.id,operation_id:randomUUID()};await f.send(dispatch);await started;
+  const restart=f.restart();await delay(40);release();await restart;
+  let board=await f.board();assert.equal(board.items[0].state,'unknown');assert.equal(board.attempts.length,1);
+  assert.equal(board.missions[0].state,'paused');
+  await f.send(dispatch);board=await f.board();assert.equal(board.attempts.length,1);
+  await f.send({action:'task.dispatch',item:item.id},409);
+  const session=board.attempts[0].session;const history=await f.get('/api/missions/inspect?worker=recover&session='+session);
+  assert.ok(history.messages.some(row=>row.role==='assistant'));
+  await f.send({action:'task.resolve',item:item.id,outcome:'cancelled',reason:'Read the durable Session; abandon this attempt without replaying it.'});
+  assert.equal((await f.board()).items[0].state,'cancelled');
+});
+
+test('native stop settles visibly; event waits and command errors retain their actual outcomes',options,async t=>{
+  let release,enter;const blocked=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{enter=resolve;});t.after(()=>release());
+  const f=await fixture(t,async(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    if(wire.input.some(item=>item.content?.some(p=>p.text?.includes('Echidna work assignment\n')))){enter();await blocked;}
+    return response(n,'Stopped fixture response.');
+  });
+  const mission=await f.mission();await f.worker('stopper');const item=await f.item(mission.id,'stopper');
+  const cursor=(await f.board()).revision;
+  const waiting=f.get('/api/missions/wait?after='+cursor+'&mission='+mission.id+'&timeout=10');
+  await f.send({action:'task.dispatch',item:item.id});assert.ok((await waiting).events.length);
+  await started;await f.send({action:'worker.stop',actor:'commander',worker:'stopper'});release();
+  const board=await f.wait(state=>['cancelled','failed','unknown'].includes(state.items[0].state));
+  assert.notEqual(board.items[0].state,'accepted');assert.equal(board.reports.length,0);
+  if(board.workers.find(w=>w.id==='stopper').connected){
+    const resumed=await f.send({action:'worker.send',actor:'commander',worker:'stopper',text:'/resume'});
+    await f.wait(state=>state.inbox.find(m=>m.id===resumed.id).state==='sent'&&state.workers.find(w=>w.id==='stopper').ready);
+  }
+  const bad={action:'worker.create',id:'bad identity',name:'Bad',purpose:'Bad',operation_id:randomUUID()};
+  await f.send(bad,400);await f.send(bad,409);
+  const after=(await f.board()).revision;const timeout=await f.get('/api/missions/wait?after='+after+'&timeout=0');assert.deepEqual(timeout.events,[]);
+});

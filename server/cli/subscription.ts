@@ -1,7 +1,7 @@
 import {execFile} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {promisify} from 'node:util';
-import type {SubscriptionStatus} from '../../shared/subscription.js';
+import type {SubscriptionLogoutOutcome, SubscriptionStatus} from '../../shared/subscription.js';
 import {BadRequest, Conflict} from '../errors.js';
 import {parseRecord} from './protocol.js';
 
@@ -36,9 +36,12 @@ export async function subscriptionCommand(binary: string, cwd: string, config: s
   let stdout: string;
   try {
     ({stdout} = await native);
-  } catch {
+  } catch (error) {
     if (signal.aborted) throw new Conflict('Subscription request interrupted.');
     // CLI diagnostics can contain authorization parameters and responses from the identity service.
+    // Translate only the observed service error code; never return raw OAuth stderr.
+    const diagnostic=String((error as {stderr?:string}).stderr??'');
+    if(diagnostic.includes('unsupported_country_region_territory'))throw new BadRequest('OpenAI rejected subscription access from this runtime environment (unsupported_country_region_territory). Browser sign-in did not complete authorization.');
     throw new BadRequest(launchError || (login ? 'Echidna could not complete subscription sign-in.' : 'Echidna could not read subscription status.'));
   } finally {
     stderr.close();
@@ -51,5 +54,30 @@ export async function subscriptionCommand(binary: string, cwd: string, config: s
   if (typeof account !== 'string' || (state !== 'connected' && state !== 'disconnected' && state !== 'login_required')) {
     throw new Error('Echidna returned an invalid subscription status.');
   }
-  return {account,state};
+  const status: SubscriptionStatus = {account,state};
+  for (const field of ['email','name','plan'] as const) {
+    const value = result[field];
+    // SIWC and older native binaries do not supply these display claims.
+    if (value === undefined) continue;
+    if (value !== null && typeof value !== 'string') throw new Error('Echidna returned invalid subscription account information.');
+    status[field] = value;
+  }
+  return status;
+}
+
+export async function subscriptionLogout(binary: string, cwd: string, config: string, provider: string,
+    signal: AbortSignal): Promise<SubscriptionLogoutOutcome> {
+  let stdout: string;
+  try { ({stdout} = await run(binary,['--config',config,'auth','logout','--provider',provider],{cwd,signal,maxBuffer:64 * 1024})); }
+  catch {
+    if (signal.aborted) throw new Conflict('Subscription sign-out interrupted. Read account status before trying again.');
+    throw new BadRequest('Echidna could not complete subscription sign-out. Read account status before trying again.');
+  }
+  let outcome: unknown;
+  try { outcome = JSON.parse(stdout); }
+  catch { throw new Error('Echidna returned an invalid subscription sign-out result.'); }
+  if (outcome !== 'not_connected' && outcome !== 'revoked_and_cleared' && outcome !== 'remote_unconfirmed_cleared') {
+    throw new Error('Echidna returned an invalid subscription sign-out result.');
+  }
+  return outcome;
 }

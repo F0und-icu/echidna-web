@@ -1,4 +1,5 @@
 import type {WorkspaceState} from '../../shared/workbench.js';
+import type {ComposerSettings} from '../../shared/composer.js';
 import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, updateSelectionProgress} from './timeline.js';
 import {api} from '../api.js';
@@ -39,7 +40,11 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     try {
       if (!picker) {
         const {setupModelPicker} = await import('./model-picker.js');
-        picker ??= setupModelPicker(conversation, busy, refresh, showError);
+        picker ??= setupModelPicker(conversation, busy, refresh, showError, {
+          id:'model-picker', read:session=>api<ComposerSettings>('/api/composer?'+new URLSearchParams({session})),
+          models:(session,provider)=>api('/api/models?'+new URLSearchParams({session,provider})),
+          save:(session,edit)=>api('/api/composer','PUT',{session,...edit}),
+        });
       }
       if (state?.session === session && !button.disabled) await picker.open(button, session, button === model ? 'text' : 'vision');
     } catch (error) { showError(error); }

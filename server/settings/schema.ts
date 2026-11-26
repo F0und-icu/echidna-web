@@ -81,7 +81,8 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
     spec('chatgpt_subscription.auth_store', 'ChatGPT auth store path', 'text', true),
     spec('codex_subscription.account', 'Codex account', 'text', true),
     spec('codex_subscription.auth_store', 'Codex auth store path', 'text', true),
-    spec('codex_subscription.catalog_client_version', 'Catalog client version', 'text', true),
+    spec('codex_subscription.catalog_client_version', 'Catalog client version', 'text', true,{
+      description:'Compatibility version sent when loading the Codex model catalog. Use a major.minor.patch version; blank uses the native default.'}),
     spec('codex_subscription.supports_reasoning_summary_parameter', 'Send reasoning summary parameter', 'boolean', true),
   ]);
   const profiles = collection('profiles', 'Profiles', 'agent_profiles', profileIds, [

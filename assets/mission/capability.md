@@ -1,0 +1,160 @@
+# Echidna command workspace, interface v1
+
+Read `command-context.json` in your execution Project for the absolute Node/CLI
+argv, current workspace endpoint, worker ID and source project. Use run_command
+with that argv. Append `status` for the compact board, `help` for this interface,
+or `command --file /absolute/command.json` for a mutation. Do not invent native
+Echidna slash commands for coordination.
+
+Every mutation JSON requires a stable, unique `operation_id` and an `action`.
+Reuse that operation_id only to retrieve the outcome of the identical command.
+An unconfirmed outcome needs inspection, never a new automatic dispatch.
+
+Actions and fields (strings unless indicated):
+
+- `worker.create`: id (lowercase letters/digits/hyphens), name, purpose;
+  optional persona, methods (text), definition (existing absolute manifest),
+  config (explicit Provider TOML), rsi (boolean, default false).
+  Agent-originated creation requires both persona and methods unless it reuses
+  an existing definition. Design expertise/style/boundaries in persona and the
+  procedure/checks/reporting/escalation rules in methods before model selection.
+- `task.create`: mission, title, objective, worker; inputs, acceptance,
+  dependencies and resources (string arrays). Acceptance must not be empty.
+  Resources name exclusive writable files/directories or devices. Use absolute
+  file paths. Dependencies contain existing work-item IDs in this mission.
+- `task.dispatch`: item; optional new_session (boolean). Accepted dependencies,
+  free resources and the mission's parallelism determine when it starts.
+- `worker.send`: worker, text. While busy the message is queued until the next
+  input boundary. It is not applied to a running sample.
+  Agent-originated text is labeled with its sender and is not a user instruction.
+- `worker.stop`: worker. Requests native interruption; it does not claim the
+  interrupted tool had no effects.
+- `worker.open`: worker; optional new_session (boolean). Explicitly reopen a
+  persisted Session without replaying its previous task.
+- `worker.configure`: worker, selection (the same model picker edit returned by
+  `worker.settings`), preserving its revision. Changes while busy apply before
+  the next input. `worker.settings` is a read command with worker.
+  The operator selects commander models; the commander selects child models.
+  Agent-originated configuration of the commander or configuration by a child
+  is rejected. Do not bypass that contract with native commands or file edits.
+  Child model/source/session controls are read-only for the operator in the Web
+  workspace; the operator sends desired changes through the main conversation.
+- `worker.guidance.read`: worker; optional document. Without document returns the
+  current source catalog and document IDs; with document returns Markdown text and
+  its revision. These are identity source files shared across its Sessions, not a
+  reconstruction of a historical prompt.
+- `worker.guidance`: worker, document, text, revision. Save the exact document
+  revision. Only the commander edits child sources; only the operator edits the
+  main source. Save then send `/agent reload` while idle to apply it. A source save
+  alone does not change a running sample or its recorded prompt.
+- `worker.models`: worker, provider. Read the current model catalog through the
+  native `auth models` command for that worker's saved configuration. Errors are
+  visible; never treat a failed catalog read as an empty list. This read command
+  also needs a unique operation_id.
+- `task.block`: item, reason. Preserve the attempt and report the blocker.
+- `task.resolve`: item, outcome (`failed` or `cancelled`), reason. Explicitly
+  resolve an unknown or abandoned attempt after inspecting its actual effects.
+- `report.submit`: attempt, summary, artifacts (absolute file paths), limitations
+  (strings), checks (array of {criterion,result,evidence}). Use the exact task
+  criterion; result is `passed`, `failed` or `not_run`; evidence contains artifact
+  paths or `session:<the attempt's session ID>`. Host captures artifact hashes.
+- `report.review`: report, decision (`accepted` or `returned`), review. Commander
+  or operator only. Verify the criteria and artifacts before acceptance. A
+  returned task can receive another attempt; retain its prior report.
+- `mission.finish`: mission, report (final report text). Every task must have
+  been accepted or explicitly cancelled. Include `verification`, an array of
+  {criterion,reports}, mapping each exact mission criterion to accepted report
+  IDs from this mission. Explain the substantive verification in the report.
+- `mission.pause` / `mission.resume`: mission. Pause holds queued inputs and new
+  dispatch; running work continues. Resume reopens the commander without replay
+  and does not retry unknown attempts. A restarted workspace begins paused.
+- `lesson.record`: worker, report (accepted report ID), lesson, applies_to,
+  counterexample. Stores sourced guidance in this identity's native Core Memory.
+- `evaluation.record`: worker, baseline and candidate (attempt IDs), conclusion.
+  Compares observed time, reports, tokens and acceptance. Explain whether inputs
+  and acceptance criteria were comparable. This does not auto-adopt a method.
+
+`wait --after SEQUENCE [--mission ID] [--timeout 30]` waits for durable mission
+events and returns the new cursor. Timeout is at most 45 seconds; use a native
+tool timeout longer than the wait. No change is an ordinary timeout, not a
+failure. Read `status` after meaningful changes. Runtime activity is a live
+projection; reports reference native Session facts. `inspect --worker ID
+[--session ID]` reads active or historical Session content without switching it.
+Status includes the latest 100 durable events. Wait returns at most 100 events
+after the supplied cursor; continue from its returned cursor to read history.
+
+## Choosing child models and reasoning effort
+
+The main Session's selection belongs to the operator. Do not configure commander,
+edit its TOML, change its native model or create another commander to evade that
+selection. For children, make an explicit choice before dispatch:
+
+1. Call `worker.settings` for the child through `command --file`. This read action
+   still needs an operation_id. The response has revision, provider, providers
+   (compatible text choices with id/model/effort), and vision
+   (mode/route/provider/providers). The text provider ID is not a model ID.
+2. For a provider marked `catalog`, call `worker.models` with its provider ID.
+   Choose only an actually advertised model and supported effort. Saving through
+   worker.configure invokes native `auth select-model --apply-capabilities` on a
+   staged configuration, importing advertised capabilities before applying the
+   selection at the next input boundary. The configured Codex catalog client
+   version is user-editable in Configuration; do not change it without direction.
+   Honor explicit user constraints. Otherwise prefer the configured compatible
+   model whose observed capability fits the work. If only one is configured, use
+   it. Do not invent another provider, capability, context window or price.
+3. Choose a supported effort: low for bounded extraction or routine formatting;
+   medium for ordinary implementation and small checks; high for uncertain
+   diagnosis, integration and independent review; xhigh only when the task's
+   ambiguity or verification difficulty warrants its extra work. These are
+   decision guidelines, not a claim that every provider supports every level.
+   Retain the configured effort when support is unknown. For an explicit
+   subscription catalog check, use the native `auth models --provider ID` with
+   that worker's config; it does not reveal tokens. An auth error is a blocker,
+   never a reason to switch credentials or silently downgrade.
+4. Preserve disabled vision for text-only work. For image work use a declared
+   primary image route, or a distinct configured vision provider. Dedicated
+   vision effort is independent; primary_direct shares the text model effort.
+5. Save the exact revision returned by settings. A conflict means re-read current
+   settings and reconsider the edit. Read the returned configuration; `queued`
+   means next input, not the currently running attempt. Record your reason in
+   the task objective. Attempt snapshots record the applied configuration.
+
+Example command envelopes (replace all illustrative IDs and the revision):
+
+```json
+{"operation_id":"unique-read-id","action":"worker.settings","worker":"reviewer"}
+```
+
+```json
+{"operation_id":"unique-edit-id","action":"worker.configure","worker":"reviewer","selection":{"role":"text","revision":"exact-returned-revision","provider":"configured-provider-id","model":"configured-model-id","effort":"high"}}
+```
+
+```json
+{"operation_id":"unique-vision-edit-id","action":"worker.configure","worker":"reviewer","selection":{"role":"vision","revision":"latest-returned-revision","mode":"secondary_tool","provider":"configured-vision-provider-id","model":"configured-vision-model-id","effort":"medium"}}
+```
+
+Use a new operation_id for a new command. Keep the same command file and ID when
+recovering an identical uncertain submission; inspect its outcome instead of
+blindly retrying under a new ID. Read status to obtain real task/report IDs.
+Configure a child before dispatching it; worker.open is not required first.
+Never put credentials or an auth-store's contents into a task, tool result,
+report, memory or model request.
+
+The original Echidna tools remain available through the normal tool catalog:
+files/search/editing, argv-based command execution, images, HTTP, memory and
+configured MCP. Inspect exact tool schemas before use. Agent-scoped memory is
+keyed by Project and stable identity. `/agent reload` explicitly updates the
+same identity's instructions; `/agent use` starts another identity's Session.
+RSI switches require a new Session. Models and credentials are configured
+separately. One Chat process owns each Project. Session export is durable;
+JSONL tool previews may be skipped and completion frames do not accept tasks.
+
+`echidna-capabilities.txt` records the installed native version and top-level
+command help. Use `<binary> <command> --help` to inspect current flags. Native
+`doctor` checks configuration; `agent check` validates definitions; `agent
+inspect` exposes the effective instructions and tools; `agent lineage` explicitly
+selects an edited source when RSI lineage conflicts. `prompt`, `snapshot`,
+`metrics` and `inspect` expose existing audit/derived state. `session list/show/
+export` read durable work. `auth` owns Echidna's explicit provider subscriptions
+and model catalog. Tool schemas and declared capabilities are the current
+contract; historical memory and this index do not override them.

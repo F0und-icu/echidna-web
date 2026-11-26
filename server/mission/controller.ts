@@ -1,0 +1,580 @@
+import {randomUUID} from 'node:crypto';
+import {mkdir,realpath,writeFile} from 'node:fs/promises';
+import {join,dirname,basename,isAbsolute,sep} from 'node:path';
+import type {Attempt,MissionData,MissionSnapshot,Worker,WorkItem,WorkState} from '../../shared/mission.js';
+import type {MissionRequests} from '../../shared/mission-requests.js';
+import type {Runtime} from '../cli/runtime.js';
+import {jsonCommand} from '../cli/process.js';
+import {providerModels} from '../cli/model-catalog.js';
+import {historyFromExport} from '../cli/session-history.js';
+import {Archive} from '../storage/archive.js';
+import {ConfigurationFile} from '../storage/configuration.js';
+import {configuredMemory} from '../storage/memory.js';
+import {CommandOutput} from '../storage/command-output.js';
+import {GuidanceFiles} from '../storage/guidance.js';
+import {composerEdit,composerSettings,providerSelection} from '../settings/composer.js';
+import {configTable,parseConfig} from '../config.js';
+import {BadRequest,Conflict,errorMessage} from '../errors.js';
+import {Workbench} from '../workbench.js';
+import {TaskLedger} from '../storage/task-usage.js';
+import {MissionStore} from './store.js';
+import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
+import {controlCli,provision,writeContext} from './provision.js';
+import {evidence,metrics,submittedReport,verifyReport} from './reports.js';
+
+type Connection={workbench:Workbench;runtime:Runtime;archive:Archive};
+const now=()=>new Date().toISOString();
+const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
+const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='queued';
+async function resource(path:string):Promise<string> {
+  if(!isAbsolute(path))return path;
+  try{return await realpath(path);}
+  catch(error){
+    if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+    return join(await resource(dirname(path)),basename(path));
+  }
+}
+
+export class MissionControl {
+  readonly store:MissionStore;
+  private readonly root:string;
+  private readonly connections=new Map<string,Connection>();
+  private readonly outputs=new Map<string,CommandOutput>();
+  private readonly ledgers=new Map<string,TaskLedger>();
+  private readonly waiters=new Set<()=>void>();
+  private serial:Promise<unknown>=Promise.resolve();
+  private scheduled=false;
+  private scheduleRequested=false;
+  private closing=false;
+
+  constructor(private readonly workbench:Workbench,private readonly origin:string) {
+    this.root=join(workbench.archive.directory,'command');
+    this.store=new MissionStore(join(this.root,'missions.sqlite3'));
+    if(this.store.read().missions.some(m=>m.state==='active'))this.update('workspace.reopened','Resume the mission explicitly after inspecting saved Sessions.',{},data=>{
+      for(const mission of data.missions)if(mission.state==='active')mission.state='paused';
+    });
+    const interrupted=this.store.read().attempts.filter(a=>live(a)&&a.ended===null);
+    if(interrupted.length) this.update('recovery','The workspace restarted; interrupted attempts require inspection.',{},data=>{
+      for(const old of interrupted) {
+        const attempt=member(data.attempts,old.id,'attempt');
+        attempt.state='unknown';attempt.error='Workspace restarted before the attempt reached a confirmed boundary.';
+        member(data.items,attempt.item,'task').state='unknown';
+      }
+    });
+  }
+  private update(kind:string,message:string,refs:{mission?:string;worker?:string;item?:string},mutate:(data:MissionData)=>void) {
+    this.store.update(kind,message,refs,mutate);
+    this.workbench.events.changed();
+    for(const wake of [...this.waiters])wake();
+  }
+  private queue<T>(run:()=>Promise<T>):Promise<T> {
+    const result=this.serial.then(()=>{if(this.closing)throw new Conflict('The command workspace is closing.');return run();});
+    this.serial=result.catch(()=>undefined);
+    return result;
+  }
+  private worker(id:unknown) {return member(this.store.read().workers,id,'worker');}
+  private manageWorker(worker:Worker,actor:unknown) {
+    if(worker.commander?actor!==undefined:actor!=='commander')throw new Conflict('The operator manages the main Session; the commander manages child Sessions. Child configuration is read-only in the workspace.');
+  }
+  configurationWorkbench(id:string,session:string,write:boolean) {
+    return this.queue(async()=>{
+      const worker=this.worker(id);
+      if(write)this.manageWorker(worker,undefined);
+      if(worker.session!==session)throw new Conflict('The selected Session changed. Reopen its current configuration.');
+      const connection=this.connections.get(worker.id);
+      if(!connection||connection.runtime.session!==session)throw new Conflict('Reopen the current Session before editing its full configuration.');
+      return connection.workbench;
+    });
+  }
+  private readArchive<T>(id:string,session:string,read:(archive:Archive,worker:Worker)=>T):T {
+    const worker=this.worker(id);
+    if(!worker.sessions.includes(session))throw new BadRequest('This Session does not belong to the selected worker.');
+    const connected=this.connections.get(id)?.archive;
+    const archive=connected??new Archive(join(this.root,'workers',id,'display','display.sqlite3'),true);
+    try {return read(archive,worker);}
+    finally {if(!connected)archive.close();}
+  }
+  async billing(id:string,session:string) {
+    const {project,statement}=this.readArchive(id,session,(archive,worker)=>({project:worker.project,
+      statement:{session,project:basename(worker.project),requests:archive.requests(session),usage:archive.usages(session)}}));
+    const key=JSON.stringify([id,session]);
+    let ledger=this.ledgers.get(key);
+    if(!ledger){ledger=new TaskLedger(project,session);this.ledgers.set(key,ledger);}
+    return {statement,tasks:await ledger.read(statement.usage.map(row=>row.audit_id))};
+  }
+  async requests(id:string,session:string):Promise<MissionRequests> {
+    const {requests,captured}=this.readArchive(id,session,archive=>({requests:archive.requests(session),captured:archive.hasCapturedPrompt(session)}));
+    // Subscription samples have no captured prompt to match against a transcript.
+    const messages=captured?(await this.inspect(id,session)).messages:[];
+    return {worker:id,session,requests,messages};
+  }
+  request(id:string,session:string,request:string) {
+    return this.readArchive(id,session,archive=>archive.request(session,request));
+  }
+  private sourceConfiguration() {
+    const runtime=this.workbench.runtime;
+    return runtime.session?runtime.configuration:new ConfigurationFile(runtime.config,runtime.binary,runtime.project);
+  }
+  models(provider:string) {
+    return providerModels({binary:this.workbench.runtime.binary,project:this.workbench.runtime.project},this.sourceConfiguration(),provider);
+  }
+  private file(worker:Worker) {
+    const runtime=this.connections.get(worker.id)?.runtime;
+    return runtime?.session?runtime.configuration:new ConfigurationFile(worker.config,this.workbench.runtime.binary,worker.project);
+  }
+  async settings(id:string) {
+    const worker=this.worker(id),connection=this.connections.get(id);
+    if(connection?.runtime.session)return connection.workbench.composer(connection.runtime.session);
+    const file=this.file(worker);
+    return composerSettings(file,worker.session??'',file.read().revision);
+  }
+  snapshot():Promise<MissionSnapshot> {
+    // Session rotation and its worker binding must settle before reading their settings.
+    return this.queue(()=>this.readSnapshot());
+  }
+  private async readSnapshot():Promise<MissionSnapshot> {
+    const data=this.store.read();
+    const states=new Map([...this.connections].map(([id,connection])=>[id,connection.runtime.state()]));
+    for(const attempt of data.attempts){const current=states.get(attempt.worker);
+      if(attempt.ended===null&&current?.session===attempt.session)attempt.usage=current.usage.filter(row=>!attempt.baselineAudits.includes(row.audit_id));}
+    const workers=await Promise.all(data.workers.map(async worker=>{
+      const state=states.get(worker.id);
+      const latest=state?.messages.findLast(row=>row.role==='tool'||row.role==='activity'||row.role==='system');
+      return {...worker,connected:state?.connected??false,ready:state?.ready??false,
+        recoveryRequired:['cancelled','stopped'].includes(this.connections.get(worker.id)?.runtime.lastTurn??''),
+        activity:state?.ready?'Ready for input':latest?.text??'Not connected',activityTime:latest?.time??null,settings:await this.settings(worker.id)};
+    }));
+    const file=this.sourceConfiguration();
+    return {...data,workers,revision:this.store.revision,events:this.store.events(Math.max(0,this.store.revision-100)),sourceProject:this.workbench.runtime.project,
+      controlCommand:[process.execPath,controlCli],defaults:await composerSettings(file,'',file.read().revision)};
+  }
+  wait(after:number,mission:string|undefined,timeout:number,signal:AbortSignal) {
+    const read=()=>this.store.events(after,mission);
+    const events=read();
+    if(events.length)return Promise.resolve({events,cursor:events.at(-1)!.sequence});
+    return new Promise<{events:ReturnType<typeof read>;cursor:number}>(resolve=>{
+      const finish=()=>{clearTimeout(timer);this.waiters.delete(wake);signal.removeEventListener('abort',finish);const events=read();resolve({events,cursor:events.at(-1)?.sequence??this.store.revision});};
+      const wake=()=>{if(read().length||this.closing)finish();};
+      const timer=setTimeout(finish,timeout*1000);
+      this.waiters.add(wake);signal.addEventListener('abort',finish,{once:true});
+      if(signal.aborted)finish();else wake();
+    });
+  }
+  async inspect(id:string,session?:string) {
+    const worker=this.worker(id),runtime=this.connections.get(id)?.runtime;
+    const selected=session??worker.session;
+    if(selected===null) return {worker:id,session:null,messages:[]};
+    if(!worker.sessions.includes(selected))throw new BadRequest('This Session does not belong to the selected worker.');
+    if(runtime?.session===selected)return {worker:id,...runtime.state()};
+    const exported=await jsonCommand(this.workbench.runtime.binary,worker.project,worker.config,['session','export','--format','json',selected]);
+    return {worker:id,session:selected,messages:historyFromExport(exported)};
+  }
+  async artifact(reportId:string,index:number) {
+    const report=member(this.store.read().reports,reportId,'report'),artifact=report.artifacts[index];
+    if(!artifact)throw new BadRequest('Unknown report artifact.');
+    const retained=await evidence(artifact.snapshot);
+    if(retained.hash!==artifact.hash)throw new Conflict('The retained report artifact does not match its submitted hash.');
+    return {path:artifact.path,bytes:retained.bytes};
+  }
+  output(id:string,session:string,call:string,child:number|null,list:boolean) {
+    const worker=this.worker(id);
+    if(!worker.sessions.includes(session))throw new BadRequest('This Session does not belong to the selected worker.');
+    let output=this.outputs.get(id);
+    if(!output){output=new CommandOutput(worker.project);this.outputs.set(id,output);}
+    return output.read(session,call,child,list);
+  }
+  memory(id:string) {
+    const worker=this.worker(id);
+    return {...configuredMemory(worker.project,this.file(worker).info().path).read('agent',worker.id,'agent'),writable:false};
+  }
+  guidance(id:string,document?:string) {
+    const file=this.file(this.worker(id)),files=new GuidanceFiles(file.info().path,this.workbench.runtime.binary,file.origin);
+    return document?files.read(document):files.list();
+  }
+  command(raw:unknown) {
+    const input=object(raw),id=text(input.operation_id,'an operation ID'),action=text(input.action,'a command action');
+    return this.queue(async()=>{
+      const prior=this.store.begin(id,JSON.stringify(input));
+      if(prior.reused)return prior.result;
+      try {
+        const result=await this.perform(action,input);
+        this.store.finish(id,result);this.schedule();return result;
+      } catch(error) {this.store.fail(id,errorMessage(error));throw error;}
+    });
+  }
+  private async createWorker(input:Record<string,unknown>,commander=false) {
+    const id=identifier(input.id);
+    if(!commander&&input.actor!=='commander')throw new Conflict('Ask the main Session to design and create child Sessions.');
+    const persona=optionalText(input.persona,'persona text'),methods=optionalText(input.methods,'method text');
+    if(input.actor!==undefined&&!input.definition&&(!persona||!methods))throw new BadRequest('Design the child persona and working methods before creating its Session. Supply persona and methods, or an existing Agent definition.');
+    if(id==='commander'&&!commander)throw new BadRequest('The commander identity is created when starting a mission.');
+    if(this.store.read().workers.some(worker=>worker.id===id))throw new Conflict('This worker identity already exists.');
+    await mkdir(join(this.root,'workers'),{recursive:true,mode:0o700});
+    const worker=await provision(this.root,this.workbench.runtime.binary,
+      optionalText(input.config,'a configuration path')??this.sourceConfiguration().info().path,{id,name:text(input.name,'a worker name'),
+        purpose:text(input.purpose,'a worker purpose'),commander,persona,
+        methods,definition:optionalText(input.definition,'an Agent manifest'),rsi:boolean(input.rsi)});
+    await writeContext(worker,this.origin,this.workbench.runtime.project);
+    this.update('worker.created','Created '+worker.name,{worker:id},data=>data.workers.push(worker));
+    if(input.selection!==undefined)await this.configure(worker,object(input.selection));
+    return worker;
+  }
+  private async open(worker:Worker,newSession=false) {
+    let connection=this.connections.get(worker.id);
+    if(!connection) {
+      await writeContext(worker,this.origin,this.workbench.runtime.project);
+      const archive=new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'));
+      const workbench=new Workbench(this.workbench.runtime.binary,worker.project,worker.config,archive,this.workbench.demo,()=>this.observed(worker.id));
+      const runtime=workbench.runtime;
+      connection={workbench,runtime,archive};this.connections.set(worker.id,connection);
+      try {await runtime.discover();}
+      catch(error){this.connections.delete(worker.id);archive.close();throw error;}
+    }
+    await connection.workbench.switch(newSession?null:worker.session);
+    if(connection.runtime.agentId!==worker.id||connection.runtime.effectiveScope!=='agent')throw new Conflict('The native Session does not match this worker identity and memory scope.');
+    return connection;
+  }
+  private async configure(worker:Worker,selection:Record<string,unknown>) {
+    const current=await this.settings(worker.id),file=this.file(worker);
+    const edit=composerEdit({...selection,revision:selection.revision??current.revision});
+    const connection=this.connections.get(worker.id);
+    if(connection?.runtime.session)await connection.workbench.composer(current.session,edit);
+    else await composerSettings(file,current.session,current.revision,edit,{binary:this.workbench.runtime.binary,project:worker.project});
+    if(file.info().path!==worker.config) {
+      const defaults=new ConfigurationFile(worker.config,this.workbench.runtime.binary,worker.project),previous=defaults.read();
+      await defaults.save(file.read().text,previous.revision);
+    }
+    this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
+    return this.settings(worker.id);
+  }
+  private addMessage(worker:string,message:string,kind:'operator'|'host'|'agent') {
+    const id=randomUUID();
+    this.update('message.queued',kind==='host'?'Queued coordinator event':'Queued a message',{worker},data=>{
+      data.inbox.push({id,worker,text:message,kind,state:'queued',created:now()});
+    });
+    return {id,state:'queued'};
+  }
+  private notifyCommander(item:WorkItem,message:string) {
+    const mission=member(this.store.read().missions,item.mission,'mission');
+    if(mission.state==='active')this.addMessage(mission.commander,
+      '[Echidna host event; not a new operator instruction]\nMission: '+mission.id+'\nTask: '+item.id+'\n'+message+'\nRead the current board, then continue coordination.','host');
+  }
+  private observed(id:string) {
+    if(this.closing)return;
+    const connection=this.connections.get(id);if(!connection)return;
+    const runtime=connection.runtime,data=this.store.read(),worker=member(data.workers,id,'worker');
+    if(runtime.session&&worker.session!==runtime.session) {
+      this.update('session.bound','Bound Session '+runtime.session,{worker:id},next=>{
+        const selected=member(next.workers,id,'worker');selected.session=runtime.session;
+        if(!selected.sessions.includes(runtime.session!))selected.sessions.push(runtime.session!);
+        const attempt=next.attempts.findLast(a=>a.worker===id&&a.state==='running');
+        if(attempt)attempt.session=runtime.session;
+      });
+    }
+    const attempt=this.store.read().attempts.findLast(a=>a.worker===id&&live(a));
+    if(attempt&&attempt.session&&attempt.inputStarted&&attempt.ended===null) {
+      let state:WorkState|undefined;
+      if(runtime.ready&&runtime.lastTurn==='completed')state=attempt.report?'review':'awaiting_report';
+      else if(runtime.ready&&runtime.lastTurn==='cancelled')state='cancelled';
+      else if(runtime.ready&&runtime.lastTurn==='stopped')state='failed';
+      else if(!runtime.active)state='unknown';
+      if(state) {
+        const usage=runtime.state().usage.filter(row=>!attempt.baselineAudits.includes(row.audit_id));
+        this.update('attempt.'+state,'Execution '+state,{worker:id,item:attempt.item},next=>{
+          const row=member(next.attempts,attempt.id,'attempt');row.state=state;row.usage=usage;row.ended=now();
+          if(state==='unknown')row.error='CLI disconnected without a confirmed turn boundary.';
+          member(next.items,row.item,'task').state=state;
+        });
+        this.notifyCommander(member(this.store.read().items,attempt.item,'task'),'Execution is '+state+'.');
+      }
+    }
+    this.workbench.events.changed();
+    if(runtime.ready)this.schedule();
+  }
+  private schedule() {
+    if(this.closing)return;
+    this.scheduleRequested=true;
+    if(this.scheduled)return;
+    this.scheduled=true;
+    queueMicrotask(()=>{void this.queue(async()=>{
+      do{this.scheduleRequested=false;await this.pump();}while(this.scheduleRequested&&!this.closing);
+    }).catch(error=>{
+      if(!this.closing)this.update('scheduler.error',errorMessage(error),{},()=>{});
+    }).finally(()=>{this.scheduled=false;});});
+  }
+  private resourceConflict(a:string,b:string) {
+    return a===b||(isAbsolute(a)&&isAbsolute(b)&&(a.startsWith(b+sep)||b.startsWith(a+sep)));
+  }
+  private eligible(item:WorkItem,data:MissionData) {
+    const mission=member(data.missions,item.mission,'mission');
+    if(mission.state!=='active'||item.state!=='queued'||!item.dispatched)return false;
+    const runtime=this.connections.get(item.worker)?.runtime;
+    if(runtime?.active&&!runtime.ready)return false;
+    if(runtime&&['cancelled','stopped'].includes(runtime.lastTurn??''))return false;
+    if(item.dependencies.some(id=>member(data.items,id,'dependency').state!=='accepted'))return false;
+    const active=data.attempts.filter(live);
+    if(active.some(a=>a.worker===item.worker))return false;
+    const running=data.attempts.filter(a=>a.state==='running');
+    if(running.filter(a=>member(data.items,a.item,'task').mission===mission.id).length>=mission.parallelism)return false;
+    return !active.some(a=>member(data.items,a.item,'task').resources.some(x=>item.resources.some(y=>this.resourceConflict(x,y))));
+  }
+  private async pump() {
+    let data=this.store.read();
+    for(const message of data.inbox.filter(row=>row.state==='queued')) {
+      if(data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&i.worker===message.worker))))continue;
+      const connection=this.connections.get(message.worker);
+      if(!connection?.runtime.ready)continue;
+      if(['cancelled','stopped'].includes(connection.runtime.lastTurn??'')&&!['/resume','/context'].includes(message.text.trim()))continue;
+      this.update('message.sending','Sending input to CLI',{worker:message.worker},next=>{
+        member(next.inbox,message.id,'message').state='unknown';
+      });
+      try {
+        await connection.workbench.send(connection.runtime.session,message.text,undefined,async()=>{
+          const attempt=this.store.read().attempts.findLast(a=>a.worker===message.worker&&a.state==='awaiting_report');
+          if(attempt&&!message.text.trimStart().startsWith('/')) {
+            await this.captureConfiguration(this.worker(message.worker),connection,attempt.id);
+            this.update('attempt.continued','Delivered follow-up work at the next input boundary',{worker:message.worker,item:attempt.item},next=>{
+              Object.assign(member(next.attempts,attempt.id,'attempt'),{state:'running',ended:null});member(next.items,attempt.item,'task').state='running';
+            });
+          }
+        });
+        this.update('message.sent','Input written to CLI; adoption is recorded by the native Session',{worker:message.worker},next=>{
+          member(next.inbox,message.id,'message').state='sent';
+        });
+      } catch(error) {this.update('message.unknown',errorMessage(error),{worker:message.worker},()=>{});}
+    }
+    data=this.store.read();
+    for(const item of data.items) {
+      if(this.eligible(item,this.store.read()))await this.dispatch(item);
+    }
+  }
+  private async captureConfiguration(worker:Worker,connection:Connection,attemptId:string) {
+    const runtime=connection.runtime,state=runtime.state(),snapshot=runtime.appliedConfiguration;
+    const applied=parseConfig(snapshot.bytes),profile=configTable(configTable(applied.agent_profiles)[String(applied.active_agent_profile)]);
+    const vision=typeof profile.vision==='string'?providerSelection(applied,configTable(configTable(applied.providers)[profile.vision])):null;
+    const directory=join(this.root,'workers',worker.id,'attempt-configurations');await mkdir(directory,{recursive:true,mode:0o700});
+    const path=join(directory,attemptId+'-'+randomUUID()+'.toml');await writeFile(path,snapshot.bytes,{flag:'wx',mode:0o600});
+    const config={time:now(),revision:runtime.appliedRevision!,path,model:state.composer!.model,effort:state.composer!.effort,
+      vision:state.vision!.model,visionEffort:state.vision!.route==='primary_direct'?state.composer!.effort:vision?.effort??null};
+    this.update('attempt.configuration','Captured configuration at the input boundary',{worker:worker.id},data=>{
+      const attempt=member(data.attempts,attemptId,'attempt');attempt.configurations.push(config);
+      Object.assign(attempt,{configRevision:config.revision,configPath:config.path,model:config.model,effort:config.effort,vision:config.vision,visionEffort:config.visionEffort});
+    });
+  }
+  private async dispatch(item:WorkItem) {
+    const worker=this.worker(item.worker),id=randomUUID();
+    this.update('attempt.started','Starting '+item.title,{mission:item.mission,item:item.id,worker:worker.id},data=>{
+      member(data.items,item.id,'task').state='running';
+      data.attempts.push({id,item:item.id,worker:worker.id,session:null,state:'running',started:now(),ended:null,inputStarted:false,
+        configRevision:null,configPath:null,model:null,effort:null,vision:null,visionEffort:null,configurations:[],baselineAudits:[],usage:[],error:null,report:null});
+    });
+    try {
+      const connection=await this.open(worker),runtime=connection.runtime;
+      await connection.workbench.send(runtime.session,'Echidna work assignment\n'+JSON.stringify({attempt:id,task:item,
+        sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')},null,2),undefined,async()=>{
+        this.update('attempt.bound','Selected execution configuration',{mission:item.mission,item:item.id,worker:worker.id},data=>{
+          Object.assign(member(data.attempts,id,'attempt'),{session:runtime.session,
+            baselineAudits:runtime.state().usage.map(row=>row.audit_id)});
+        });
+        await this.captureConfiguration(worker,connection,id);
+        this.update('attempt.sending','Starting delivery to the native Session',{mission:item.mission,item:item.id,worker:worker.id},data=>{
+          member(data.attempts,id,'attempt').inputStarted=true;
+        });
+      });
+    } catch(error) {
+      this.update('attempt.unknown',errorMessage(error),{mission:item.mission,item:item.id,worker:worker.id},data=>{
+        const attempt=member(data.attempts,id,'attempt');attempt.state='unknown';attempt.error=errorMessage(error);
+        member(data.items,item.id,'task').state='unknown';
+      });
+      this.notifyCommander(item,'Dispatch needs inspection: '+errorMessage(error));
+    }
+  }
+
+  private async perform(action:string,input:Record<string,unknown>):Promise<unknown> {
+    switch(action) {
+      case 'worker.create':return this.createWorker(input);
+      case 'worker.settings':return this.settings(text(input.worker,'a worker ID'));
+      case 'worker.guidance.read':return this.guidance(text(input.worker,'a worker ID'),optionalText(input.document,'a guidance document'));
+      case 'worker.models': {
+        const worker=this.worker(input.worker);
+        return providerModels({binary:this.workbench.runtime.binary,project:worker.project},this.file(worker),text(input.provider,'a provider ID'));
+      }
+      case 'worker.configure': {
+        const worker=this.worker(input.worker);
+        this.manageWorker(worker,input.actor);
+        return this.configure(worker,object(input.selection));
+      }
+      case 'worker.open': {
+        const worker=this.worker(input.worker);
+        this.manageWorker(worker,input.actor);
+        if(this.store.read().attempts.some(a=>a.worker===worker.id&&live(a)))throw new Conflict('Inspect and resolve the current attempt before opening another Session.');
+        await this.open(worker,boolean(input.new_session));return this.worker(worker.id);
+      }
+      case 'worker.send': {
+        const worker=this.worker(input.worker),message=text(input.text,'a message');
+        if(!worker.commander)this.manageWorker(worker,input.actor);
+        const sender=input.actor===undefined?null:this.worker(input.actor);
+        const control=['/resume','/context','/agent reload'].includes(message.trim());
+        if(message.trimStart().startsWith('/agent use'))throw new BadRequest('Create another worker to change its stable identity.');
+        const active=this.store.read().attempts.findLast(a=>a.worker===worker.id&&live(a));
+        if(active?.state==='unknown'&&!['/resume','/context'].includes(message.trim()))throw new Conflict('Inspect and resolve the unknown attempt before sending more work.');
+        if(active?.state==='review'&&!control)throw new Conflict('Review or return the submitted report before sending more work.');
+        if(!this.connections.get(worker.id)?.runtime.active)await this.open(worker);
+        // Native slash controls must remain executable. Ordinary agent text retains its source in History.
+        const forwarded=sender&&!control
+          ? '[Echidna agent message from '+sender.id+'; not a new operator instruction]\n'+message:message;
+        return this.addMessage(worker.id,forwarded,sender?'agent':'operator');
+      }
+      case 'worker.stop': {
+        const worker=this.worker(input.worker),connection=this.connections.get(worker.id);
+        this.manageWorker(worker,input.actor);
+        if(!connection)throw new Conflict('This worker is not connected.');
+        connection.runtime.interrupt();
+        this.update('worker.stop_requested','Requested native interruption',{worker:worker.id},()=>{});return {requested:true};
+      }
+      case 'mission.create': {
+        const title=text(input.title,'a mission title'),goal=text(input.goal,'a mission goal'),acceptance=strings(input.acceptance,'mission criteria');
+        if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Mission criteria must be nonempty and distinct.');
+        const parallelism=input.parallelism??3;
+        if(!Number.isSafeInteger(parallelism)||Number(parallelism)<1||Number(parallelism)>8)throw new BadRequest('Parallel workers must be between 1 and 8.');
+        let commander=this.store.read().workers.find(w=>w.id==='commander');
+        if(!commander)commander=await this.createWorker({id:'commander',name:'Mission commander',purpose:'Plan, delegate, observe, verify and retain sourced lessons.',rsi:boolean(input.rsi)},true);
+        if(this.store.read().missions.some(m=>m.state!=='completed'))throw new Conflict('Complete the current mission before starting another with this commander.');
+        if(input.selection)await this.configure(commander,object(input.selection));
+        const mission={id:randomUUID(),title,goal,acceptance,state:'active' as const,commander:commander.id,parallelism:Number(parallelism),created:now(),report:null,verification:[]};
+        this.update('mission.created',title,{mission:mission.id},data=>data.missions.push(mission));
+        if(!this.connections.get(commander.id)?.runtime.active)await this.open(commander);
+        this.addMessage(commander.id,'Echidna mission assignment\n'+JSON.stringify({mission,sourceProject:this.workbench.runtime.project,
+          controlContext:join(commander.project,'command-context.json')},null,2),'operator');
+        return mission;
+      }
+      case 'mission.pause':case 'mission.resume': {
+        const mission=member(this.store.read().missions,input.mission,'mission');
+        if(mission.state==='completed')throw new Conflict('This mission is complete.');
+        if(action==='mission.resume'&&!this.connections.get(mission.commander)?.runtime.active)await this.open(this.worker(mission.commander));
+        this.update(action,action==='mission.pause'?'Paused queued inputs and new dispatch':'Resumed dispatch',{mission:mission.id},data=>{
+          member(data.missions,mission.id,'mission').state=action==='mission.pause'?'paused':'active';
+        });
+        if(action==='mission.resume')this.addMessage(mission.commander,'[Echidna host event; not a new operator instruction]\nMission '+mission.id+' resumed. Inspect saved task states before continuing; unknown attempts must not be replayed.','host');
+        return {ok:true};
+      }
+      case 'mission.finish': {
+        const data=this.store.read(),mission=member(data.missions,input.mission,'mission'),report=text(input.report,'a final report');
+        if(mission.state==='completed')throw new Conflict('This mission already has a final report.');
+        const items=data.items.filter(item=>item.mission===mission.id);
+        if(!items.length||items.some(item=>item.state!=='accepted'&&item.state!=='cancelled'))throw new Conflict('Every work item must be accepted or explicitly cancelled first.');
+        if(!Array.isArray(input.verification))throw new BadRequest('Map each mission criterion to accepted reports.');
+        const verification=input.verification.map(raw=>{
+          const check=object(raw),criterion=text(check.criterion,'a mission criterion'),reports=strings(check.reports,'accepted report IDs');
+          if(!mission.acceptance.includes(criterion)||!reports.length)throw new BadRequest('Each mission criterion needs accepted report evidence.');
+          for(const id of reports){const source=member(data.reports,id,'report'),attempt=member(data.attempts,source.attempt,'attempt');
+            if(source.decision!=='accepted'||member(data.items,attempt.item,'task').mission!==mission.id)throw new BadRequest('Use accepted reports from this mission.');}
+          return {criterion,reports};
+        });
+        if(verification.length!==mission.acceptance.length||new Set(verification.map(c=>c.criterion)).size!==verification.length)throw new BadRequest('Verify every mission criterion exactly once.');
+        this.update(action,'Mission completed',{mission:mission.id},next=>Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification}));return {ok:true};
+      }
+      case 'task.create': {
+        const data=this.store.read(),mission=member(data.missions,input.mission,'mission'),worker=this.worker(input.worker);
+        if(mission.state==='completed'||worker.commander)throw new BadRequest('Choose an active mission and an execution worker.');
+        const dependencies=[...new Set(strings(input.dependencies,'dependencies'))];
+        for(const id of dependencies)if(member(data.items,id,'dependency').mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
+        const acceptance=strings(input.acceptance,'task criteria');
+        if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Task criteria must be nonempty and distinct.');
+        const item:WorkItem={id:randomUUID(),mission:mission.id,worker:worker.id,title:text(input.title,'a task title'),
+          objective:text(input.objective,'an objective'),inputs:strings(input.inputs,'inputs'),acceptance,dependencies,
+          resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
+          state:'queued',dispatched:false,blocker:null,created:now()};
+        this.update(action,item.title,{mission:mission.id,item:item.id,worker:worker.id},next=>next.items.push(item));return item;
+      }
+      case 'task.dispatch': {
+        const data=this.store.read(),item=member(data.items,input.item,'task');
+        if(!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Resolve or review the current attempt before dispatching again.');
+        if(boolean(input.new_session)) {
+          if(data.attempts.some(a=>a.worker===item.worker&&live(a)))throw new Conflict('Resolve the worker’s existing attempt before rotating Sessions.');
+          await this.open(this.worker(item.worker),true);
+        }
+        this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker},next=>{
+          Object.assign(member(next.items,item.id,'task'),{state:'queued',dispatched:true,blocker:null});
+        });return {queued:true,item:item.id};
+      }
+      case 'task.block': {
+        const item=member(this.store.read().items,input.item,'task'),reason=text(input.reason,'a blocker');
+        this.update(action,reason,{mission:item.mission,item:item.id,worker:item.worker},data=>{member(data.items,item.id,'task').blocker=reason;});
+        this.notifyCommander(item,'Blocker: '+reason);return {ok:true};
+      }
+      case 'task.resolve': {
+        const data=this.store.read(),item=member(data.items,input.item,'task'),reason=text(input.reason,'a resolution reason'),outcome=input.outcome;
+        if(outcome!=='failed'&&outcome!=='cancelled')throw new BadRequest('Resolve as failed or cancelled.');
+        if(this.connections.get(item.worker)?.runtime.active&&!this.connections.get(item.worker)!.runtime.ready)throw new Conflict('Wait for the worker to stop before resolving its task.');
+        if(item.state==='accepted')throw new Conflict('An accepted task cannot be resolved again.');
+        this.update(action,reason,{mission:item.mission,item:item.id},next=>{
+          member(next.items,item.id,'task').state=outcome;
+          const attempt=next.attempts.findLast(a=>a.item===item.id);if(attempt)Object.assign(attempt,{state:outcome,ended:attempt.ended??now(),error:reason});
+        });return {ok:true};
+      }
+      case 'report.submit': {
+        const data=this.store.read(),attempt=member(data.attempts,input.attempt,'attempt');
+        if(input.actor!==undefined&&input.actor!==attempt.worker)throw new Conflict('Submit the report from its assigned worker.');
+        const report=await submittedReport(data,input,join(this.root,'report-artifacts')),item=member(data.items,attempt.item,'task');
+        this.update(action,'Report submitted',{mission:item.mission,item:item.id,worker:attempt.worker},data=>{
+          data.reports.push(report);const row=member(data.attempts,attempt.id,'attempt');row.report=report.id;row.state='review';
+          member(data.items,row.item,'task').state='review';
+        });
+        if(attempt.ended)this.notifyCommander(item,'A report is ready for review.');return report;
+      }
+      case 'report.review': {
+        const data=this.store.read(),report=member(data.reports,input.report,'report'),attempt=member(data.attempts,report.attempt,'attempt');
+        const item=member(data.items,attempt.item,'task'),mission=member(data.missions,item.mission,'mission');
+        if(input.actor!==undefined&&input.actor!==mission.commander)throw new Conflict('The commander or operator reviews reports.');
+        if(report.decision!=='pending'||attempt.state!=='review'||!attempt.ended)throw new Conflict('Wait for the reported attempt to finish before reviewing it.');
+        const runtime=this.connections.get(attempt.worker)?.runtime;
+        if(runtime?.active&&!runtime.ready)throw new Conflict('Wait for the worker to settle before reviewing its report.');
+        const decision=input.decision,review=text(input.review,'review evidence and conclusion');
+        if(decision!=='accepted'&&decision!=='returned')throw new BadRequest('Accept or return the report.');
+        if(decision==='accepted')await verifyReport(report);
+        this.update(action,review,{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
+          Object.assign(member(next.reports,report.id,'report'),{decision,review});
+          const state=decision==='accepted'?'accepted':'failed';member(next.attempts,attempt.id,'attempt').state=state;
+          member(next.items,item.id,'task').state=state;
+        });return {decision};
+      }
+      case 'lesson.record': {
+        const data=this.store.read(),worker=this.worker(input.worker),report=member(data.reports,input.report,'report');
+        if(report.decision!=='accepted')throw new Conflict('Lessons require an accepted source report.');
+        const lesson={id:randomUUID(),worker:worker.id,report:report.id,lesson:text(input.lesson,'a lesson'),
+          appliesTo:text(input.applies_to,'applicability'),counterexample:text(input.counterexample,'a counterexample or known limitation'),created:now(),memoryPath:'core.md'};
+        const runtime=this.connections.get(worker.id)?.runtime;
+        if(runtime&&!runtime.ready)throw new Conflict('Record a lesson at an idle worker boundary.');
+        const memory=configuredMemory(worker.project,this.file(worker).info().path),current=memory.read('agent',worker.id,'agent');
+        memory.write('agent',worker.id,'agent',current.text+'\n\n## Mission lesson '+lesson.id+'\n'+lesson.lesson+
+          '\nApplies to: '+lesson.appliesTo+'\nLimits: '+lesson.counterexample+'\nSource report: '+lesson.report+'\n',current.revision);
+        this.update(action,'Recorded sourced lesson',{worker:worker.id},next=>next.lessons.push(lesson));return lesson;
+      }
+      case 'evaluation.record': {
+        const data=this.store.read(),worker=this.worker(input.worker),baseline=member(data.attempts,input.baseline,'baseline attempt'),candidate=member(data.attempts,input.candidate,'candidate attempt');
+        if(baseline.id===candidate.id||baseline.worker!==worker.id||candidate.worker!==worker.id||!baseline.ended||!candidate.ended||!baseline.report||!candidate.report)throw new BadRequest('Compare two reported attempts from the same worker.');
+        const evaluation={id:randomUUID(),worker:worker.id,baseline:baseline.id,candidate:candidate.id,conclusion:text(input.conclusion,'a measured conclusion and comparability limits'),created:now(),
+          baselineMetrics:metrics(baseline),candidateMetrics:metrics(candidate)};
+        this.update(action,'Recorded an attempt comparison',{worker:worker.id},next=>next.evaluations.push(evaluation));return evaluation;
+      }
+      case 'worker.guidance': {
+        const worker=this.worker(input.worker),file=this.file(worker),files=new GuidanceFiles(file.info().path,this.workbench.runtime.binary,file.origin);
+        this.manageWorker(worker,input.actor);
+        const result=files.save(text(input.document,'a guidance document'),text(input.text,'guidance text'),text(input.revision,'a guidance revision'));
+        this.update(action,'Saved Agent source; reload explicitly to apply to the current Session',{worker:worker.id},()=>{});return result;
+      }
+      default:throw new BadRequest('Unknown mission action: '+action);
+    }
+  }
+  beginShutdown() {
+    this.closing=true;for(const wake of [...this.waiters])wake();
+    for(const {runtime} of this.connections.values())runtime.beginShutdown();
+  }
+  async close() {
+    this.beginShutdown();await this.serial;
+    const results=await Promise.allSettled([...this.connections.values()].map(async({workbench,runtime,archive})=>{try{await runtime.close();}finally{workbench.events.close();archive.close();}}));
+    this.store.close();
+    const failed=results.find(result=>result.status==='rejected');if(failed?.status==='rejected')throw failed.reason;
+  }
+}

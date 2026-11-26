@@ -45,17 +45,18 @@ export class Archive {
   private readonly db: DatabaseSync;
   private lastMicros = 0;
 
-  constructor(path: string) {
+  constructor(path: string, readOnly = false) {
     const directory = this.directory = dirname(path);
-    mkdirSync(directory, {mode:0o700, recursive:true});
+    if(!readOnly)mkdirSync(directory, {mode:0o700, recursive:true});
     const info = lstatSync(directory);
     if (!info.isDirectory() || info.mode & 0o077) throw new Error('The display cache requires a private directory (mode 0700).');
-    const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+    const fd = openSync(path, (readOnly?constants.O_RDONLY:constants.O_RDWR | constants.O_CREAT) | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     try {
       if (!fstatSync(fd).isFile()) throw new Error('The display database must be a regular file.');
-      fchmodSync(fd, 0o600);
+      if(!readOnly)fchmodSync(fd, 0o600);
     } finally { closeSync(fd); }
-    this.db = new DatabaseSync(path);
+    this.db = new DatabaseSync(path,{readOnly});
+    if(readOnly)return;
     try {
       this.db.exec(schema + 'BEGIN IMMEDIATE;');
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'model'").get()) {
@@ -116,6 +117,10 @@ export class Archive {
   requests(session: string | null): RequestSummary[] {
     return this.db.prepare('SELECT id, role, state, time, detail_revision FROM requests WHERE session = ? ORDER BY rowid')
       .all(session) as unknown as RequestSummary[];
+  }
+
+  hasCapturedPrompt(session:string):boolean {
+    return this.db.prepare('SELECT 1 FROM requests WHERE session = ? AND body IS NOT NULL LIMIT 1').get(session)!==undefined;
   }
 
   request(session: string | null, id: string): RequestDetail | null {

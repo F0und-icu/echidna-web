@@ -1,14 +1,15 @@
 import type {ComposerEdit, ComposerSettings} from '../../shared/composer.js';
-import {api} from '../api.js';
 import {node} from '../dom.js';
-import {modelOptions, type ModelRole} from './model-options.js';
+import {modelOptions,readModelCatalogs,type ModelRole} from './model-options.js';
+import type {CatalogModel} from '../../shared/model-catalog.js';
 
-export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => void, refresh: () => Promise<void>, showError: (error:unknown) => void) {
+export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => void, refresh: () => Promise<void>, showError: (error:unknown) => void,
+    source: {id:string; read:(target:string)=>Promise<ComposerSettings>; models:(target:string,provider:string)=>Promise<CatalogModel[]>; save:(target:string,edit:ComposerEdit)=>Promise<unknown>; configure?:(target:string)=>void}) {
   const panel = node('div', 'composer-picker'), title = node('h3'), fields = node('div', 'picker-fields'), status = node('p');
   panel.popover = 'auto';
-  panel.id = 'model-picker';
+  panel.id = source.id;
   panel.tabIndex = -1;
-  title.id = 'model-picker-title';
+  title.id = source.id+'-title';
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', title.id);
   status.setAttribute('role', 'status');
@@ -40,7 +41,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     if (Object.hasOwn(keys, event.key)) { event.preventDefault(); buttons[keys[event.key]].focus(); }
   };
   const close = () => panel.hidePopover();
-  return {close, async open(button: HTMLButtonElement, session: string, role: ModelRole) {
+  return {close, async open(button: HTMLButtonElement, target: string, role: ModelRole) {
     if (panel.matches(':popover-open')) {
       close();
       if (anchor === button) return;
@@ -55,7 +56,10 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     panel.focus({preventScroll:true});
     position();
     try {
-      const doc = await api<ComposerSettings>('/api/composer?' + new URLSearchParams({session}));
+      const doc = await source.read(target);
+      if (request !== load) return;
+      status.textContent='Reading available models…';
+      const catalogs=await readModelCatalogs(doc,role,provider=>source.models(target,provider));
       if (request !== load) return;
       async function save(edit: ComposerEdit) {
         const control = document.activeElement;
@@ -63,7 +67,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
         status.textContent = 'Saving model settings…';
         busy(true);
         try {
-          await api('/api/composer', 'PUT', {session, ...edit});
+          await source.save(target,edit);
           if (request === load) close();
         } catch (error) {
           if (request === load) status.textContent = error instanceof Error ? error.message : String(error);
@@ -77,10 +81,11 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           } else if (button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
         }
       }
-      modelOptions(fields, doc, role, save, close);
+      modelOptions(fields, doc, role, save, close,catalogs,source.configure&&(()=>source.configure!(target)));
       fields.inert = doc.pendingReopen;
       status.textContent = doc.pendingReopen ? 'Open Configuration to apply your saved settings first.'
-        : doc.queued ? 'Saved for your next message. The current task keeps its models.' : 'Changes during a task apply to your next message.';
+        : doc.queued ? 'Saved for your next message. The current task keeps its models.' : Object.keys(catalogs).length?
+          'Catalog selections import the model’s advertised capabilities. Changes apply to your next message.':'Changes during a task apply to your next message.';
       position();
       if (!fields.inert) fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
     } catch (error) {

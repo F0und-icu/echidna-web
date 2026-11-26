@@ -1,0 +1,65 @@
+import {mkdirSync, openSync, closeSync, chmodSync} from 'node:fs';
+import {dirname} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import type {MissionData, MissionEvent} from '../../shared/mission.js';
+import {Conflict} from '../errors.js';
+
+const empty = (): MissionData => ({missions:[], workers:[], items:[], attempts:[], reports:[], lessons:[], evaluations:[],inbox:[]});
+
+/** Coordinator facts only. Native Session and Receipt records stay in their projects. */
+export class MissionStore {
+  private readonly db:DatabaseSync;
+  private readonly lease:DatabaseSync;
+  constructor(path:string) {
+    mkdirSync(dirname(path), {recursive:true,mode:0o700});
+    closeSync(openSync(path,'a',0o600));
+    chmodSync(path,0o600);
+    this.lease=new DatabaseSync(path+'.lease');
+    try { this.lease.exec('BEGIN EXCLUSIVE'); }
+    catch(error) { this.lease.close(); throw new Conflict('Another command workspace owns this project.',{cause:error}); }
+    let database:DatabaseSync|undefined;
+    try {
+    database = new DatabaseSync(path);
+    database.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, request TEXT NOT NULL, result TEXT, error TEXT);`);
+    database.prepare('INSERT OR IGNORE INTO state VALUES (1,?)').run(JSON.stringify(empty()));
+    this.db=database;
+    } catch(error) {database?.close();this.lease.close();throw error;}
+  }
+  read():MissionData { return JSON.parse((this.db.prepare('SELECT data FROM state WHERE id=1').get() as {data:string}).data); }
+  get revision() { return Number((this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM events').get() as {n:number}).n); }
+  events(after=0,mission?:string):MissionEvent[] {
+    return (this.db.prepare(`SELECT sequence,data FROM events WHERE sequence > ?
+      AND (? IS NULL OR json_extract(data,'$.mission') IS NULL OR json_extract(data,'$.mission')=?) ORDER BY sequence LIMIT 100`)
+      .all(after,mission??null,mission??null) as {sequence:number;data:string}[])
+      .map(row => ({...JSON.parse(row.data),sequence:row.sequence}));
+  }
+  update(kind:string,text:string,refs:{mission?:string;worker?:string;item?:string}, mutate:(data:MissionData)=>void) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const data=this.read();
+      mutate(data);
+      this.db.prepare('UPDATE state SET data=? WHERE id=1').run(JSON.stringify(data));
+      this.db.prepare('INSERT INTO events(data) VALUES (?)').run(JSON.stringify({time:new Date().toISOString(),kind,text,
+        mission:refs.mission??null,worker:refs.worker??null,item:refs.item??null}));
+      this.db.exec('COMMIT');
+    } catch(error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+  begin(id:string,request:string):{reused:false}|{reused:true;result:unknown} {
+    const prior=this.db.prepare('SELECT request,result,error FROM operations WHERE id=?').get(id) as
+      {request:string;result:string|null;error:string|null}|undefined;
+    if(prior) {
+      if(prior.request!==request) throw new Conflict('This operation ID was already used for another command.');
+      if(prior.error) throw new Conflict(prior.error);
+      if(prior.result===null) throw new Conflict('The earlier command has an unconfirmed outcome. Inspect its task and Session before issuing another command.');
+      return {reused:true,result:JSON.parse(prior.result)};
+    }
+    this.db.prepare('INSERT INTO operations(id,request) VALUES (?,?)').run(id,request);
+    return {reused:false};
+  }
+  finish(id:string,result:unknown) { this.db.prepare('UPDATE operations SET result=? WHERE id=?').run(JSON.stringify(result),id); }
+  fail(id:string,error:string) { this.db.prepare('UPDATE operations SET error=? WHERE id=?').run(error,id); }
+  close() { this.db.close(); this.lease.close(); }
+}

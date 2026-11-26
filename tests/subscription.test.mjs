@@ -22,13 +22,14 @@ test('link sign-in creates or converts a provider only after OAuth succeeds', op
   const cli = join(demo.root,'fixture-cli'), notice = join(demo.project,'sign-in.json');
   // Only OAuth is substituted. The real CLI validates each staged binding and reopens the saved session.
   await writeFile(cli,`#!/bin/sh
-if [ "$3" = auth ] && [ "$4" = login ] && [ "$6" != native-callback ] && [ "$6" != native-codex ]; then exec "$0.mjs" "$@"; fi
+if [ "$3" = auth ] && { [ "$4" = logout ] || { [ "$4" = login ] && [ "$6" != native-callback ] && [ "$6" != native-codex ]; }; }; then exec "$0.mjs" "$@"; fi
 exec "$ECHIDNA_BIN" "$@"
 `,{mode:0o700});
   await writeFile(cli + '.mjs',`#!/usr/bin/env node
 import {execFileSync} from 'node:child_process';
 import {existsSync,writeFileSync,readFileSync} from 'node:fs';
 const [flag,config,auth,login,providerFlag,id,presentation]=process.argv.slice(2);
+if (login==='logout') { writeFileSync('logout.json',JSON.stringify({config,id})); console.log('"remote_unconfirmed_cleared"'); process.exit(0); }
 if (flag!=='--config'||auth!=='auth'||login!=='login'||providerFlag!=='--provider'||presentation!=='--no-browser') process.exit(4);
 const status=JSON.parse(execFileSync(process.env.ECHIDNA_BIN,['--config',config,'auth','status','--provider',id]));
 const gate='consent-'+process.pid;
@@ -37,7 +38,7 @@ console.error('Open this URL to authorize Echidna:');
 console.error(id==='bad-link'?'https://unrelated.test/token':id==='token-link'?'https://auth.openai.com/oauth/authorize?access_token=fixture-private-token':'https://auth.openai.com/oauth/authorize?state=synthetic-state');
 while(!existsSync(gate)) await new Promise(resolve=>setTimeout(resolve,10));
 if (readFileSync(gate,'utf8')!=='allow') { console.error('sensitive grant diagnostic'); process.exit(1); }
-console.log(JSON.stringify({...status,state:'connected',access_token:'fixture-private-token'}));
+console.log(JSON.stringify({account:status.account,state:'connected',access_token:'fixture-private-token'}));
 `,{mode:0o700});
   const startup = (await readFile(demo.config,'utf8')).replace('context_window = 272000','context_window = 272000\nmax_output_tokens = 4096');
   await writeFile(demo.config,startup);
@@ -128,6 +129,16 @@ console.log(JSON.stringify({...status,state:'connected',access_token:'fixture-pr
   assert.equal((await settings()).revision,same.revision);
   assert.equal((await settings()).pendingReopen,true);
 
+  const logoutBody={session,provider:'primary',revision:(await settings()).revision};
+  assert.equal((await send('/api/subscription/logout',{...logoutBody,session:'stale-session'})).status,409);
+  assert.equal((await send('/api/subscription/logout',{...logoutBody,revision:'stale-revision'})).status,409);
+  assert.equal((await send('/api/subscription/logout',{...logoutBody,provider:'missing'})).status,400);
+  assert.equal(existsSync(join(demo.project,'logout.json')),false);
+  const signedOut=await send('/api/subscription/logout',logoutBody);
+  assert.equal(signedOut.status,200);
+  assert.deepEqual(await signedOut.json(),{outcome:'remote_unconfirmed_cleared'});
+  assert.deepEqual(JSON.parse(await readFile(join(demo.project,'logout.json'),'utf8')),{config:input.path,id:'primary'});
+
   for (const provider of ['bad-link','token-link']) {
     const refused = await request({provider,create:true});
     assert.equal(refused.status,400);
@@ -144,8 +155,11 @@ console.log(JSON.stringify({...status,state:'connected',access_token:'fixture-pr
   // Both native flows bind their callback before the link is returned. Decline locally, without exchanging a token.
   for (const [provider,kind,host] of [['native-callback','chatgpt_subscription','127.0.0.1'],['native-codex','codex_subscription','localhost']]) {
     const native = await request({provider,kind,create:true});
+    if(native.status!==200)assert.equal(native.status,200,await native.text());
     const frames = createInterface({input:Readable.fromWeb(native.body)})[Symbol.asyncIterator]();
-    const url = new URL(JSON.parse((await frames.next()).value).authorizeUrl);
+    const firstFrame=JSON.parse((await frames.next()).value);
+    assert.equal(typeof firstFrame.authorizeUrl,'string',JSON.stringify(firstFrame));
+    const url = new URL(firstFrame.authorizeUrl);
     assert.equal(url.origin,'https://auth.openai.com');
     const callback = new URL(url.searchParams.get('redirect_uri'));
     assert.equal(callback.hostname,host);

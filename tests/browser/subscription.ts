@@ -89,7 +89,9 @@ export async function subscriptionChecks(workspace: Page) {
           page.waitForResponse(r => new URL(r.url()).pathname === '/api/subscription'),
           page.evaluate(() => window.finishLogin({status:{account:'offline',state:'connected'}})),
         ]);
-        assert.deepEqual(await next.json(), {account:'offline',state:'disconnected'});
+        const accountStatus = await next.json();
+        assert.equal(accountStatus.account,'offline');
+        assert.equal(accountStatus.state,'disconnected');
         await status.getByText('Signed out · offline').waitFor();
         assert.equal(await page.getByRole('textbox',{name:'Model',exact:true}).inputValue(),'unfinished-model-choice');
         assert.ok(await page.getByRole('button',{name:'Save changes',exact:true}).isEnabled());
@@ -107,6 +109,42 @@ export async function subscriptionChecks(workspace: Page) {
     await closed;
     await status.getByText('Sign-in canceled. You can try again.').waitFor();
     assert.ok(await page.getByRole('button', {name:'Sign in with ChatGPT',exact:true}).isEnabled());
+
+    let signedIn = true, logoutCalls = 0;
+    await page.route('**/api/subscription?*',route=>route.fulfill({json:signedIn
+      ? {account:'personal',state:'connected',name:'Fixture <b>User</b>',email:'fixture@example.test',plan:'plus'}
+      : {account:'personal',state:'login_required',name:null,email:null,plan:null}}));
+    await page.route('**/api/subscription/logout',async route=>{
+      assert.deepEqual(route.request().postDataJSON(),{session,provider:'primary',revision:(await settings()).revision});
+      logoutCalls++;
+      if(logoutCalls===1)return route.fulfill({status:400,json:{error:'Sign-out service unavailable.'}});
+      signedIn=false;
+      if(logoutCalls===3)return route.fulfill({status:400,json:{error:'Sign-out response lost after local cleanup.'}});
+      return route.fulfill({json:{outcome:'remote_unconfirmed_cleared'}});
+    });
+    await page.reload();
+    await page.getByText('fixture@example.test',{exact:true}).waitFor();
+    assert.equal(await page.locator('.subscription-profile b').count(),0,'account claims render as text');
+    assert.equal(await page.getByRole('button',{name:'Sign in again',exact:true}).count(),0);
+    const logout=page.getByRole('button',{name:'Sign out',exact:true});
+    await logout.click();
+    await status.getByText('Sign-out service unavailable.').waitFor();
+    assert.ok(await logout.isEnabled());
+    assert.equal(await page.locator('.subscription-profile').innerText(),'Fixture <b>User</b>\nfixture@example.test\nPlan · plus');
+    await logout.click();
+    await status.getByText('Signed out locally. Remote revocation could not be confirmed.').waitFor();
+    assert.ok(await page.locator('.subscription-profile').isHidden());
+    assert.ok(await page.getByRole('button',{name:'Sign in with ChatGPT',exact:true}).isEnabled());
+    await page.reload();
+    await status.getByText('Sign-in required · personal').waitFor();
+    assert.ok(await page.locator('.subscription-profile').isHidden());
+    signedIn=true;
+    await page.reload();
+    await page.getByRole('button',{name:'Sign out',exact:true}).click();
+    await status.getByText('Sign-out response lost after local cleanup.',{exact:false}).waitFor();
+    assert.ok(await page.locator('.subscription-profile').isHidden());
+    assert.ok(await page.getByRole('button',{name:'Sign in with ChatGPT',exact:true}).isEnabled());
+    assert.equal(logoutCalls,3,'status reconciliation does not retry sign-out');
   } finally {
     await page.close();
     await context.unroute(protect);

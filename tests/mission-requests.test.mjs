@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import test from 'node:test';
+import {Archive} from '../dist/server/storage/archive.js';
+import {startDemo,demoEvents} from '../dist/server/demo/project.js';
+import {application} from '../dist/server/http/routes.js';
+import {Workbench} from '../dist/server/workbench.js';
+import {MissionControl} from '../dist/server/mission/controller.js';
+
+const binary=process.env.ECHIDNA_BIN;
+const native={skip:!binary&&'Set ECHIDNA_BIN for offline native request verification',timeout:120000};
+const responseEvents=(wire,n)=>wire.tools?.length?
+  [{type:'response.output_text.delta',delta:'Observed the request fixture.'},{type:'response.completed',response:{id:'request-'+n,usage:{input_tokens:300,output_tokens:12}}}]:demoEvents(wire,n);
+
+test('mission requests preserve captured prompts and sent input across Session rotation and coordinator restart',native,async t=>{
+  const demo=await startDemo(binary,{events:responseEvents});
+  let archive,bench,app,origin;
+  async function start(){archive=new Archive(join(demo.root,'request-view','display.sqlite3'));bench=new Workbench(binary,demo.project,demo.config,archive,true);await bench.runtime.discover();app=application(bench);origin=await app.listen({host:'127.0.0.1',port:0});}
+  async function stop(){try{await app.close();await bench.runtime.close();}finally{archive.close();}}
+  await start();t.after(async()=>{try{await stop();}finally{await demo.close();}});
+  async function call(path,body,expected=200){const response=await fetch(origin+path,{method:body?'POST':'GET',headers:body?{'content-type':'application/json'}:undefined,body:body?JSON.stringify(body):undefined});const result=await response.json();assert.equal(response.status,expected,JSON.stringify(result));return result;}
+  const command=body=>call('/api/missions/command',{operation_id:randomUUID(),...body});
+  async function until(read,predicate){for(let i=0;i<500;i++){const value=await read();if(predicate(value))return value;await wait(30);}throw Error('The request fixture did not reach the expected boundary.');}
+  await command({action:'mission.create',title:'Scoped requests',goal:'Observe a request.',acceptance:['Request recorded']});
+  await until(()=>call('/api/missions'),state=>state.workers.find(worker=>worker.commander)?.ready);
+  await command({action:'worker.create',actor:'commander',id:'reader',name:'Reader',purpose:'Read the input.',persona:'Be precise.',methods:'Read and report.'});
+  const child=await command({action:'worker.open',actor:'commander',worker:'reader'});
+  const query=new URLSearchParams({worker:child.id,session:child.session}),list='/api/missions/requests?'+query;
+  await command({action:'worker.send',actor:'commander',worker:child.id,text:'Record the request body marker REQUEST_VIEW_FIXTURE.'});
+  const observed=await until(()=>call(list),value=>value.messages.some(row=>row.role==='assistant'&&row.text==='Observed the request fixture.'));
+  assert.equal(observed.worker,child.id);assert.equal(observed.session,child.session);
+  assert.ok(observed.requests.length>0);assert.ok(!('usage' in observed));
+  assert.ok(observed.messages.some(row=>row.role==='user'&&row.text.includes('REQUEST_VIEW_FIXTURE')));
+  const details=await Promise.all(observed.requests.map(row=>call('/api/missions/request?'+query+'&id='+row.id)));
+  assert.ok(details.some(row=>row.body.includes('REQUEST_VIEW_FIXTURE')));
+  assert.ok(details.every(row=>row.method==='POST'&&!Object.keys(row.headers).includes('authorization')));
+  assert.ok(details.every(row=>!JSON.stringify(row.headers).includes('local-offline-demo')));
+  await call('/api/missions/requests?worker=commander&session='+child.session,undefined,400);
+  await call('/api/missions/request?worker=commander&session='+child.session+'&id='+observed.requests[0].id,undefined,400);
+  await call('/api/missions/request?'+query+'&id=missing-request',undefined,404);
+  await until(()=>call('/api/missions'),state=>state.workers.find(worker=>worker.id===child.id)?.ready);
+  const rotated=await command({action:'worker.open',actor:'commander',worker:child.id,new_session:true});
+  assert.notEqual(rotated.session,child.session);
+  await call('/api/missions/request?worker='+child.id+'&session='+rotated.session+'&id='+observed.requests[0].id,undefined,404);
+  const historical=await call(list);
+  assert.deepEqual(historical.requests,observed.requests);
+  assert.ok(historical.messages.some(row=>row.role==='user'&&row.text.includes('REQUEST_VIEW_FIXTURE')),'historical prompts can match their actual sent input');
+  await stop();await start();
+  assert.deepEqual(await call(list),historical,'historical requests and sent input survive coordinator restart');
+  assert.deepEqual(await call('/api/missions/request?'+query+'&id='+details[0].id),details[0]);
+  assert.ok((await call('/api/missions')).workers.every(worker=>!worker.connected),'request reads never start native Sessions');
+});
+
+test('native sample observations retain their last state without inventing a sent prompt',native,async t=>{
+  const demo=await startDemo(binary),archive=new Archive(join(demo.root,'sample-view','display.sqlite3'));
+  const bench=new Workbench(binary,demo.project,demo.config,archive,true),control=new MissionControl(bench,'http://127.0.0.1:1');
+  t.after(async()=>{try{await control.close();await bench.runtime.close();}finally{archive.close();await demo.close();}});
+  const command=body=>control.command({operation_id:randomUUID(),...body});
+  await command({action:'worker.create',actor:'commander',id:'sample-reader',name:'Sample reader',purpose:'Observe samples.',persona:'Be precise.',methods:'Wait for input.'});
+  const worker=await command({action:'worker.open',actor:'commander',worker:'sample-reader'});
+  const target=await control.configurationWorkbench(worker.id,worker.session,false),runtime=target.runtime;
+  const relay={unavailable:new Set(['primary','vision'])};
+  const record=row=>runtime.record({v:1,...row},worker.session,relay,runtime.appliedSnapshot);
+  await record({type:'sample',role:'primary',request_id:1,state:'started'});
+  await record({type:'sample',role:'primary',request_id:1,state:'completed'});
+  await record({type:'sample',role:'vision',request_id:2,state:'started'});
+  control.inspect=async()=>{throw new Error('Sample-only requests must not inspect or export conversation history.');};
+  const observed=await control.requests(worker.id,worker.session);
+  assert.deepEqual(observed.messages,[],'sample-only Sessions have no captured prompt to match against conversation history');
+  assert.deepEqual(observed.requests.map(row=>[row.role,row.state]),[['primary','completed'],['vision','started']]);
+  for(const row of observed.requests){const detail=control.request(worker.id,worker.session,row.id);assert.equal(detail.body,null);assert.equal(detail.method,null);assert.deepEqual(detail.headers,{});}
+});

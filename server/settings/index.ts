@@ -7,6 +7,7 @@ import {configTable, parseConfig, rebasePaths} from '../config.js';
 import {BadRequest, Conflict} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {settingsGroups, tableAt} from './schema.js';
+import {selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
 
 function redacted(document: ConfigDocument, config: TomlTable): SettingsDoc {
   return {path:document.path, revision:document.revision, groups:settingsGroups(config)};
@@ -114,7 +115,7 @@ export function mcpTestConfig(file: ConfigurationFile, revision: string, server:
   return candidate;
 }
 
-export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown): Promise<SettingsDoc> {
+export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown,native?:CatalogRuntime): Promise<SettingsDoc> {
   const current = file.read();
   if (current.revision !== revision) throw new Conflict('Configuration changed on disk. Reload before saving.');
   const config = parseConfig(Buffer.from(current.text));
@@ -137,6 +138,15 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
     const field = allowed.get(JSON.stringify(path));
     if (!field) throw new BadRequest('Unknown settings field.');
     applyField(config, field, value);
+  }
+  for(const {path,value} of fields) {
+    if(path.length!==3||path[0]!=='providers'||path[2]!=='model')continue;
+    const provider=configTable(configTable(config.providers)[path[1]]);
+    if(!provider.codex_subscription)continue;
+    if(!native)throw new Error('Catalog selection requires the native configuration runtime.');
+    // Settings schema validation above guarantees the required model string.
+    const effort=tableAt(config,['capability_mappings',String(provider.capability_mapping),'reasoning_effort']) as string|undefined;
+    await selectCatalogModel(native,file,config,path[1],value as string,effort??null);
   }
   const saved = await savePatchedConfig(file, current, config);
   return redacted(saved, config);

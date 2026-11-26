@@ -170,7 +170,11 @@ test('real CLI request-limit stop and explicit resume refresh the active memory 
   await runtime.send('Read the field notes.');
   await wait();
   assert.ok(runtime.state().messages.some(m => m.state === 'stopped'));
+  assert.equal(runtime.lastTurn,'stopped');
   const requests = runtime.state().requests;
+  await runtime.send('  /context');
+  await wait();
+  assert.equal(runtime.lastTurn,'stopped','read-only commands preserve the explicit-resume boundary');
   await runtime.send('/agent reload');
   await wait();
   assert.deepEqual([runtime.agentId, runtime.effectiveScope], [null,null]);

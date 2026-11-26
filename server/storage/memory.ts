@@ -1,12 +1,20 @@
 import {createHash, randomBytes} from 'node:crypto';
-import {constants as fs, fchmodSync, fstatSync, fsyncSync, realpathSync, writeFileSync} from 'node:fs';
+import {constants as fs, fchmodSync, fstatSync, fsyncSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {MemoryDoc, MemoryScope} from '../../shared/workbench.js';
 import {BadRequest, Conflict} from '../errors.js';
+import {configTable,parseConfig} from '../config.js';
 import {directoryFlags, hasCode, mkdirChild, ProjectFiles, readBytes, renameChild, unlinkChild} from './project-files.js';
 
 type CoreFile = {body: Buffer; mode: number};
 type DiskMemory = Omit<MemoryDoc, 'identity'>;
+
+export function configuredMemory(project:string,path:string) {
+  const settings=parseConfig(readFileSync(path));
+  const runtime=configTable(settings.runtime??{},'Expected a runtime configuration table.');
+  const budget=configTable(runtime.context_budget??{},'Expected a context budget table.');
+  return new Memory(project,(budget.max_core_file_bytes??524288) as number);
+}
 
 function components(scope: MemoryScope, agentId: string | null): string[] {
   if (scope === 'project') return ['memory'];

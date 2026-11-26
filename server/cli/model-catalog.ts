@@ -1,0 +1,69 @@
+import {execFile} from 'node:child_process';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
+import {promisify} from 'node:util';
+import {stringify,type TomlTable} from 'smol-toml';
+import type {CatalogModel} from '../../shared/model-catalog.js';
+import {configTable,parseConfig,rebasePaths} from '../config.js';
+import {BadRequest} from '../errors.js';
+import type {ConfigurationFile} from '../storage/configuration.js';
+
+const run=promisify(execFile);
+export interface CatalogRuntime {binary:string;project:string}
+
+function decodeCatalog(stdout:string):CatalogModel[] {
+  const invalid=()=>new Error('Echidna returned an invalid model catalog.');
+  let value:unknown;
+  try {value=JSON.parse(stdout);} catch {throw invalid();}
+  if(!Array.isArray(value))throw invalid();
+  return value.map(raw=>{
+    if(!raw||typeof raw!=='object'||Array.isArray(raw))throw invalid();
+    const {slug,display_name,default_reasoning_level,supported_reasoning_levels,context_window,max_context_window,
+      input_modalities,supports_reasoning_summary_parameter}=raw;
+    if(typeof slug!=='string'||!slug||typeof display_name!=='string'||
+      (default_reasoning_level!==undefined&&typeof default_reasoning_level!=='string')||
+      (supported_reasoning_levels!==undefined&&(!Array.isArray(supported_reasoning_levels)||!supported_reasoning_levels.every(level=>
+        level&&typeof level==='object'&&typeof level.effort==='string'&&typeof level.description==='string')))||
+      [context_window,max_context_window].some(n=>n!==undefined&&(!Number.isSafeInteger(n)||n<=0))||
+      (input_modalities!==undefined&&(!Array.isArray(input_modalities)||!input_modalities.every(mode=>typeof mode==='string')))||
+      (supports_reasoning_summary_parameter!==undefined&&typeof supports_reasoning_summary_parameter!=='boolean'))throw invalid();
+    return {slug,display_name,default_reasoning_level,supported_reasoning_levels,context_window,max_context_window,
+      input_modalities,supports_reasoning_summary_parameter};
+  });
+}
+
+async function stagedCommand(runtime:CatalogRuntime,file:ConfigurationFile,config:TomlTable,args:string[]) {
+  const stage=await mkdtemp(join(dirname(file.info().path),'.model-catalog-'));
+  try {
+    const path=join(stage,'provider.toml'),native=parseConfig(Buffer.from(stringify(config)));
+    rebasePaths(native,file.origin);
+    await writeFile(path,stringify(native),{mode:0o600,flag:'wx'});
+    let stdout:string;
+    try {({stdout}=await run(runtime.binary,['--config',path,'auth',...args],{cwd:runtime.project,maxBuffer:1024*1024}));}
+    catch(error) {
+      // Provider errors can quote token-bearing responses. Keep those diagnostics out of the browser.
+      throw new BadRequest('Echidna could not '+(args[0]==='models'?'load the model catalog. Check subscription sign-in and the catalog client version.':
+        'select this catalog model and effort. Reload the catalog and check the provider configuration.'),{cause:error});
+    }
+    return {stdout,config:parseConfig(await readFile(path))};
+  } finally {await rm(stage,{recursive:true,force:true});}
+}
+
+export async function providerModels(runtime:CatalogRuntime,file:ConfigurationFile,provider:string):Promise<CatalogModel[]> {
+  const config=parseConfig(Buffer.from(file.read().text));
+  if(!Object.hasOwn(configTable(config.providers),provider))throw new BadRequest('Choose a saved provider.');
+  return decodeCatalog((await stagedCommand(runtime,file,config,['models','--provider',provider])).stdout);
+}
+
+export async function selectCatalogModel(runtime:CatalogRuntime,file:ConfigurationFile,config:TomlTable,provider:string,model:string,effort:string|null) {
+  const args=['select-model','--provider',provider,'--model',model,'--apply-capabilities'];
+  if(effort!==null)args.push('--reasoning-effort',effort);
+  const result=await stagedCommand(runtime,file,config,args);
+  const selected=configTable(configTable(result.config.providers)[provider]);
+  const original=configTable(configTable(config.providers)[provider]);
+  for(const key of ['model','generation','capability_mapping'])original[key]=selected[key];
+  const summary=configTable(selected.codex_subscription).supports_reasoning_summary_parameter;
+  if(summary!==undefined)configTable(original.codex_subscription).supports_reasoning_summary_parameter=summary;
+  const name=String(selected.capability_mapping);
+  configTable(config.capability_mappings)[name]=configTable(result.config.capability_mappings)[name];
+}

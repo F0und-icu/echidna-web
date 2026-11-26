@@ -280,6 +280,11 @@ test('loopback HTTP boundary, static modules, session validation and revision ev
   assert.equal((await get('/api/usage/daily?days=0')).status, 400);
   assert.equal((await get('/api/usage/daily?time_zone=invalid')).status, 400);
   assert.match(await (await get('/')).text(), /assets\/client\.js/);
+  for(const path of ['conversation','sessions','requests','configuration','instructions','memory','billing','experience']){
+    const page=await get('/missions/'+path);
+    assert.equal(page.status,200);
+    assert.match(await page.text(),/src="\/assets\/client\.js"/,'nested Command pages use root-relative assets');
+  }
   assert.match((await get('/assets/client.js')).headers.get('content-type'), /javascript/);
   assert.equal((await get('/server/main.ts')).status,404);
   assert.equal((await get('/api/request?id=unknown')).status,404);
@@ -500,7 +505,10 @@ auth_store = ${JSON.stringify(join(root,id))}
   for (const id of ['siwc','catalog']) {
     const res = await get('/api/subscription?' + new URLSearchParams({session, provider:id}));
     assert.equal(res.status,200, await res.clone().text());
-    assert.deepEqual(await res.json(), {account:'offline-' + id, state:'disconnected'});
+    const {email,name,plan,...status}=await res.json();
+    assert.deepEqual(status, {account:'offline-' + id, state:'disconnected'});
+    // Older CLIs omit profile fields; the account-display CLI returns null when signed out.
+    assert.ok([email,name,plan].every(value=>value==null),'a disconnected account has no display profile');
   }
   const doc = await (await get('/api/settings?session=' + session)).json();
   const login = (data, headers) => send('/api/subscription/login',{session,provider:'catalog',revision:doc.revision,...data},'POST',headers);

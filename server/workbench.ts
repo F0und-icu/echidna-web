@@ -1,4 +1,3 @@
-import {readFileSync} from 'node:fs';
 import type {MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
 import type {ComposerEdit, ComposerSettings} from '../shared/composer.js';
 import type {Archive} from './storage/archive.js';
@@ -6,18 +5,19 @@ import {configTable, parseConfig} from './config.js';
 import {CommandOutput} from './storage/command-output.js';
 import {TaskLedger} from './storage/task-usage.js';
 import {BadRequest, Conflict, errorMessage} from './errors.js';
-import {subscriptionCommand} from './cli/subscription.js';
+import {subscriptionCommand, subscriptionLogout} from './cli/subscription.js';
+import {providerModels} from './cli/model-catalog.js';
 import {testMcp} from './cli/mcp-test.js';
 import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from './settings/subscription.js';
 import {WorkspaceEvents} from './http/events.js';
-import {Memory} from './storage/memory.js';
+import {Memory,configuredMemory} from './storage/memory.js';
 import {mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
 import {composerSettings} from './settings/composer.js';
 import {GuidanceFiles} from './storage/guidance.js';
 import {Runtime} from './cli/runtime.js';
 
 export class Workbench {
-  readonly events = new WorkspaceEvents();
+  readonly events: WorkspaceEvents;
   readonly runtime: Runtime;
   private guidance?: GuidanceFiles;
   private readonly outputs: CommandOutput;
@@ -28,18 +28,15 @@ export class Workbench {
   private queuedComposer: ComposerSettings | null = null;
   private control: Promise<unknown> = Promise.resolve();
 
-  constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false) {
+  constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void) {
+    this.events=new WorkspaceEvents(onChange);
     this.runtime = new Runtime(binary, project, config, archive, this.events.changed);
     this.outputs = new CommandOutput(project);
     this.memory = this.configuredMemory(this.runtime.config);
   }
 
   private configuredMemory(path: string) {
-    const settings = parseConfig(readFileSync(path));
-    const runtime = configTable(settings.runtime ?? {}, 'Expected a runtime configuration table.');
-    const budget = configTable(runtime.context_budget ?? {}, 'Expected a context budget table.');
-    // Memory validates the integer and its permitted range before using it.
-    return new Memory(this.runtime.project, (budget.max_core_file_bytes ?? 524288) as number);
+    return configuredMemory(this.runtime.project,path);
   }
 
   state(): WorkspaceState {
@@ -62,7 +59,7 @@ export class Workbench {
     return current;
   }
 
-  switch(id: string | null, reopen = false) {
+  switch(id: string | null, reopen = false, expectedRevision?: string) {
     return this.exclusive(async () => {
       if (reopen) {
         this.active(id);
@@ -72,7 +69,7 @@ export class Workbench {
         }
       }
       const sameProcess = this.runtime.active && this.runtime.session === id && !reopen;
-      await this.runtime.switch(id, reopen);
+      await this.runtime.switch(id, reopen, expectedRevision);
       if (!sameProcess) this.queuedComposer = null;
       if (!sameProcess) this.memory = this.configuredMemory(this.runtime.configuration.info().path);
     });
@@ -81,7 +78,7 @@ export class Workbench {
   settings(id: unknown, edit?: {revision:string; changes:unknown}) {
     return this.exclusive(async () => {
       const session = this.active(id), file = this.runtime.configuration;
-      const doc = edit ? await saveSettings(file, edit.revision, edit.changes) : readSettings(file);
+      const doc = edit ? await saveSettings(file, edit.revision, edit.changes,{binary:this.runtime.binary,project:this.runtime.project}) : readSettings(file);
       if (edit) { this.queuedComposer = null; this.events.changed(); }
       return {...doc, session, pendingReopen:doc.revision !== this.runtime.appliedRevision};
     });
@@ -99,14 +96,30 @@ export class Workbench {
     finally { this.testingMcp = false; }
   }
 
+  private subscriptionConfig(id: unknown, provider: string) {
+    this.active(id);
+    const doc = this.runtime.configuration.read();
+    const providers = configTable(parseConfig(Buffer.from(doc.text)).providers);
+    const entry = Object.hasOwn(providers,provider) && configTable(providers[provider]);
+    if (!entry || !(entry.chatgpt_subscription || entry.codex_subscription)) throw new BadRequest('Select a saved subscription provider.');
+    return doc;
+  }
+
   subscription(id: unknown, provider: string, signal: AbortSignal) {
     return this.exclusive(() => {
-      this.active(id);
-      const doc = this.runtime.configuration.read();
-      const providers = configTable(parseConfig(Buffer.from(doc.text)).providers);
-      const entry = Object.hasOwn(providers,provider) && configTable(providers[provider]);
-      if (!entry || !(entry.chatgpt_subscription || entry.codex_subscription)) throw new BadRequest('Select a saved subscription provider.');
+      const doc = this.subscriptionConfig(id,provider);
       return subscriptionCommand(this.runtime.binary,this.runtime.project,doc.path,provider,signal);
+    });
+  }
+
+  logout(id: unknown, provider: string, revision: string, signal: AbortSignal) {
+    return this.exclusive(async () => {
+      const doc = this.subscriptionConfig(id,provider);
+      if (this.signingIn) throw new Conflict('Wait for subscription sign-in to finish.');
+      if (doc.revision !== revision) throw new Conflict('The settings changed. Refresh before signing out.');
+      const outcome = await subscriptionLogout(this.runtime.binary,this.runtime.project,doc.path,provider,signal);
+      this.events.changed();
+      return {outcome};
     });
   }
 
@@ -144,13 +157,21 @@ export class Workbench {
     return this.exclusive(async () => {
       const session = this.active(id);
       const queued = this.queuedComposer?.session === session ? this.queuedComposer : null;
-      const selection = await composerSettings(this.runtime.configuration, session, queued?.revision ?? this.runtime.appliedRevision, edit);
+      const selection = await composerSettings(this.runtime.configuration, session, queued?.revision ?? this.runtime.appliedRevision, edit,
+        {binary:this.runtime.binary,project:this.runtime.project});
       if (!edit || !selection.pendingReopen) return {...selection, queued:!!queued && !selection.pendingReopen};
       this.queuedComposer = {...selection, pendingReopen:false, queued:true};
       this.events.changed();
       if (!this.runtime.ready) return this.queuedComposer;
       await this.applyComposer(session);
       return composerSettings(this.runtime.configuration, session, this.runtime.appliedRevision);
+    });
+  }
+
+  models(id: unknown, provider: string) {
+    return this.exclusive(() => {
+      this.active(id);
+      return providerModels({binary:this.runtime.binary,project:this.runtime.project},this.runtime.configuration,provider);
     });
   }
 
@@ -185,11 +206,12 @@ export class Workbench {
     });
   }
 
-  send(id: unknown, text: string, image?: {path:string; name:string}) {
+  send(id: unknown, text: string, image?: {path:string; name:string}, beforeInput?:()=>Promise<void>) {
     return this.exclusive(async () => {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
       await this.applyComposer(session);
+      await beforeInput?.();
       return this.runtime.send(text, image);
     });
   }

@@ -8,6 +8,7 @@ import {chromium, type Browser} from 'playwright-core';
 import {billingNavigation, billingRanges, dailyBilling, mobileBilling} from './billing.ts';
 import {budgetChecks} from './budget.ts';
 import {composerChecks} from './composer.ts';
+import {catalogChecks} from './catalog.ts';
 import {configurationChecks} from './configuration.ts';
 import {commandOutputChecks, conversationChecks, outputStateChecks, selectionChecks} from './conversation.ts';
 import {guidanceChecks} from './guidance.ts';
@@ -15,6 +16,12 @@ import {desktopLayout, legacyLayout, mobileLayout, viewport} from './layout.ts';
 import {screenshot, waitText} from './support.ts';
 import {subscriptionChecks} from './subscription.ts';
 import {memoryChecks, requestChecks} from './workspace.ts';
+import {missionChecks} from './mission.ts';
+import {configModelChecks} from './config-model.ts';
+import {missionRequestChecks} from './mission-requests.ts';
+import {missionWindowChecks} from './mission-windows.ts';
+import {missionNavigationChecks} from './mission-navigation.ts';
+import {missionPickerChecks} from './mission-picker.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -64,10 +71,17 @@ try {
   await dailyBilling(page, values.screenshots);
   await billingRanges(page);
   await composerChecks(page, values.screenshots);
+  await catalogChecks(page, values.screenshots);
   await configurationChecks(page, values.screenshots);
+  await configModelChecks(page, values.screenshots);
   await subscriptionChecks(page);
   await budgetChecks(page, values.screenshots);
   await guidanceChecks(page, values.binary ? resolve(values.binary) : process.env.ECHIDNA_BIN ?? 'echidna', values.screenshots);
+  await missionChecks(page,values.screenshots);
+  await missionNavigationChecks(page,values.screenshots);
+  await missionRequestChecks(page,values.screenshots);
+  await missionWindowChecks(page,values.screenshots);
+  await missionPickerChecks(page,values.screenshots);
   await desktopLayout(page);
   await viewport(page, cdp, 'mobile');
   await mobileLayout(page, cdp);

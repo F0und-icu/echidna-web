@@ -6,9 +6,11 @@ export class WorkspaceEvents {
   private clients = new Map<ServerResponse, number>();
   private flushTimer?: NodeJS.Timeout;
   private heartbeat?: NodeJS.Timeout;
+  constructor(private readonly onChange?:()=>void) {}
 
   changed = () => {
     this.revision++;
+    this.onChange?.();
     if (this.clients.size && !this.flushTimer) this.flushTimer = setTimeout(() => {
       this.flushTimer = undefined;
       for (const client of this.clients.keys()) this.flush(client);

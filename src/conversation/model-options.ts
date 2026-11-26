@@ -1,8 +1,14 @@
 import type {ComposerEdit, ComposerProvider, ComposerSettings} from '../../shared/composer.js';
+import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
 import {effortLabel, effortLevels, effortScale} from '../configuration/fields.js';
 import {icon, node} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision';
+
+export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>):Promise<ModelCatalogs> {
+  const providers=role==='text'?doc.providers:[...doc.vision.providers,...doc.providers.filter(p=>p.id===doc.provider)];
+  return Object.fromEntries(await Promise.all(providers.filter(p=>p.catalog).map(async p=>[p.id,await read(p.id)])));
+}
 
 function option(label: string, active: boolean, click: () => void, symbol?: string) {
   const button = node('button', 'picker-choice');
@@ -14,14 +20,29 @@ function option(label: string, active: boolean, click: () => void, symbol?: stri
   return button;
 }
 
-function modelList(providers: ComposerProvider[], selected: string | null, role: ModelRole, choose: (item: ComposerProvider, model: string) => void) {
+function modelList(providers: ComposerProvider[], selected: string | null, role: ModelRole,catalogs:ModelCatalogs,choose: (item: ComposerProvider, model: string,effort:string|null) => void) {
   const list = node('div', 'picker-models');
   for (const item of providers) {
-    const duplicate = providers.some(other => other !== item && other.model === item.model);
-    list.append(option(item.model + (duplicate ? ' · ' + item.id : ''), item.id === selected, () => choose(item, item.model), role));
+    if(item.catalog) {
+      const catalog=catalogs[item.id];
+      if(!catalog.length)list.append(node('p','picker-note','No models are advertised by '+item.id+'.'));
+      for(const model of catalog) {
+        const supported=model.supported_reasoning_levels??[];
+        const effort=item.effort===null||supported.some(level=>level.effort===item.effort)?item.effort:model.default_reasoning_level??null;
+        const button=option(model.slug+(providers.length>1?' · '+item.id:''),item.id===selected&&item.model===model.slug,
+          ()=>choose(item,model.slug,effort),role);
+        button.title=[model.display_name,model.context_window?model.context_window.toLocaleString()+' token context':null,
+          model.input_modalities?.join(' + ')].filter(Boolean).join(' · ');
+        if(model.input_modalities&&!model.input_modalities.includes(role==='vision'?'image':'text'))button.disabled=true;
+        list.append(button);
+      }
+    } else {
+      const duplicate = providers.some(other => other !== item && other.model === item.model);
+      list.append(option(item.model + (duplicate ? ' · ' + item.id : ''), item.id === selected, () => choose(item, item.model,item.effort), role));
+    }
   }
   const current = providers.find(item => item.id === selected);
-  if (!current) return list;
+  if (!current||current.catalog) return list;
   const custom = node('form', 'picker-custom'), label = node('label', '', 'Model ID'), box = node('input');
   const edit = option('Custom model ID…', false, () => { custom.hidden = false; box.focus(); box.select(); }, 'plus');
   custom.hidden = true;
@@ -37,7 +58,7 @@ function modelList(providers: ComposerProvider[], selected: string | null, role:
   custom.onsubmit = event => {
     event.preventDefault();
     const model = box.value.trim();
-    if (model) choose(current, model);
+    if (model) choose(current, model,current.effort);
     else { box.setCustomValidity('Enter a model ID.'); box.reportValidity(); }
   };
   label.append(box);
@@ -46,9 +67,12 @@ function modelList(providers: ComposerProvider[], selected: string | null, role:
   return list;
 }
 
-function effortOptions(current: ComposerProvider, choose: (effort: string | null) => void) {
-  return [...new Set([null, ...effortLevels, current.effort])].map(level => {
+function effortOptions(current: ComposerProvider,catalogs:ModelCatalogs,choose: (effort: string | null) => void) {
+  const catalog=current.catalog?catalogs[current.id].find(model=>model.slug===current.model):undefined;
+  const levels=current.catalog?catalog?.supported_reasoning_levels?.map(level=>level.effort)??[]:effortLevels;
+  return [...new Set([null, ...levels, current.effort])].map(level => {
     const row = option(level ? effortLabel(level) : 'Provider default', level === current.effort, () => choose(level));
+    if(current.catalog&&(!catalog||(level!==null&&!levels.includes(level))))row.disabled=true;
     const scale = level && effortScale(level);
     if (scale) row.append(scale);
     return row;
@@ -66,24 +90,24 @@ function sections(root: HTMLElement, label: string, main: () => Node[], effort?:
   }
 }
 
-export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void) {
+export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void,catalogs:ModelCatalogs,onConfigure?:()=>void) {
   const current = doc.providers.find(provider => provider.id === doc.provider)!;
   const revision = doc.revision;
   if (role === 'text') {
     function choose(item: ComposerProvider, model: string, effort: string | null) {
-      if (item.id === current.id && model === current.model && effort === current.effort) close();
+      if (!item.catalog&&item.id === current.id && model === current.model && effort === current.effort) close();
       else save({role:'text', revision, provider:item.id, model, effort});
     }
-    sections(root, 'Model', () => [modelList(doc.providers, doc.provider, role, (item, model) => choose(item, model, item.effort))],
-      () => effortOptions(current, effort => choose(current, current.model, effort)));
+    sections(root, 'Model', () => [modelList(doc.providers, doc.provider, role,catalogs, choose)],
+      () => effortOptions(current,catalogs, effort => choose(current, current.model, effort)));
     return;
   }
 
   const vision = doc.vision;
   const modes = node('div', 'picker-routing');
-  const list = modelList(vision.providers, vision.provider, role, (item, model) => {
-    if (vision.mode === 'secondary_tool' && item.id === vision.provider && model === item.model) close();
-    else save({role:'vision', revision, mode:'secondary_tool', provider:item.id, model});
+  const list = modelList(vision.providers, vision.provider, role,catalogs, (item, model,effort) => {
+    if (!item.catalog&&vision.mode === 'secondary_tool' && item.id === vision.provider && model === item.model) close();
+    else save({role:'vision', revision, mode:'secondary_tool', provider:item.id, model,effort});
   });
   const routes = [
     ['auto', 'Automatic', 'settings'], ['primary_direct', 'Use text model', 'text'],
@@ -105,14 +129,19 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
   const description = vision.route === 'primary_direct' ? 'Images use the text model · ' + vision.model
     : vision.route === 'secondary_tool' ? 'Images use the dedicated model · ' + vision.model
     : vision.route === 'disabled' ? 'Image input is off.' : 'No configured provider can receive images.';
-  const link = node('a', 'picker-config-link', 'Configure an image-capable provider');
-  link.href = '/configuration?section=providers';
+  let link:HTMLElement;
+  if(onConfigure){
+    const button=node('button','picker-config-link','Configure an image-capable provider');button.type='button';
+    button.onclick=()=>{close();onConfigure();};link=button;
+  }else{
+    const anchor=node('a','picker-config-link','Configure an image-capable provider');anchor.href='/configuration?section=providers';link=anchor;
+  }
   const direct = vision.route === 'primary_direct';
   const active = direct ? current : vision.route === 'secondary_tool' ? vision.providers.find(item => item.id === vision.provider) : undefined;
   sections(root, 'Image routing', () => [modes, node('p', 'picker-note', description), node('h4', '', 'Dedicated vision providers'),
     vision.providers.length ? list : link], active && (() => [
       node('p', 'picker-note', (direct ? 'Shared with the text model · ' : 'Dedicated vision model · ') + active.model),
-      ...effortOptions(active, effort => {
+      ...effortOptions(active,catalogs, effort => {
         if (active.effort === effort) close();
         else if (direct) save({role:'text', revision, provider:current.id, model:current.model, effort});
         else save({role:'vision', revision, provider:active.id, mode:vision.mode, effort});

@@ -1,0 +1,46 @@
+import type {MissionSnapshot} from '../../shared/mission.js';
+import {request} from '../api.js';
+import {node} from '../dom.js';
+import {renderMarkdown} from '../guidance/markdown.js';
+
+export function renderSessionResults(target:HTMLElement,state:MissionSnapshot,worker:string,session:string|null) {
+  const attempts=state.attempts.filter(a=>a.worker===worker&&a.session===session);
+  const reports=state.reports.filter(r=>attempts.some(a=>a.id===r.attempt));
+  const revision=JSON.stringify([worker,session,reports]);
+  if(target.dataset.revision===revision)return;
+  target.dataset.revision=revision;target.replaceChildren();
+  if(!reports.length){target.append(node('p','mission-empty','No task reports in this Session yet. Replies and command output are available in Conversation.'));return;}
+  for(const report of [...reports].reverse()){
+    const attempt=attempts.find(a=>a.id===report.attempt)!,task=state.items.find(t=>t.id===attempt.item)!;
+    const card=node('article','mission-result');card.dataset.report=report.id;
+    const head=node('header'),status=node('span','mission-badge',report.decision);status.dataset.state=report.decision;
+    head.append(node('h3','',task.title),status);
+    const time=node('time','mission-result-time',new Date(report.submitted).toLocaleString());time.dateTime=report.submitted;
+    const summary=node('div','mission-prose markdown-body');renderMarkdown(summary,report.summary);
+    const checks=node('ul','mission-result-checks');
+    for(const check of report.checks){const row=node('li');row.dataset.state=check.result;row.append(node('span','',check.result==='passed'?'✓':check.result==='failed'?'×':'○'),node('span','',check.criterion),node('small','',check.result.replaceAll('_',' ')));checks.append(row);}
+    card.append(head,time,summary,checks);
+    if(report.review){const review=node('div','mission-result-review');review.append(node('strong','','Review'));renderMarkdown(review.appendChild(node('div','mission-prose markdown-body')),report.review);card.append(review);}
+    if(report.limitations.length){card.append(node('h4','','Limitations'));const limits=node('ul');for(const text of report.limitations)limits.append(node('li','',text));card.append(limits);}
+    for(const [index,artifact] of report.artifacts.entries()){
+      const url='/api/missions/artifact?'+new URLSearchParams({report:report.id,index:String(index)}),name=artifact.path.split('/').at(-1)!;
+      const file=node('section','mission-result-file'),bar=node('div','mission-result-filebar'),download=node('a','mission-button','Download');download.href=url;
+      const title=node('strong','',name);title.title=artifact.path;
+      bar.append(title,node('span','',new Intl.NumberFormat().format(artifact.bytes)+' bytes'),download);file.append(bar);
+      const extension=name.split('.').at(-1)!.toLowerCase();
+      if(['md','markdown','txt','log','json','csv','yaml','yml','toml','xml','html','css','js','ts','py','rs','sh'].includes(extension)&&artifact.bytes<=262144){
+        const preview=node('details','mission-artifact-preview'),body=node('div','mission-artifact-content markdown-body');preview.append(node('summary','','Preview result'),body);
+        let loaded=false;
+        async function load(){
+          if(loaded||!preview.open)return;loaded=true;body.textContent='Loading retained result…';
+          try{const text=await(await request(url)).text();if(!body.isConnected)return;
+            body.replaceChildren();if(extension==='md'||extension==='markdown')renderMarkdown(body,text);else body.append(node('pre','',text));
+          }catch(error){if(!body.isConnected)return;loaded=false;body.replaceChildren(node('p','mission-form-error',error instanceof Error?error.message:String(error)));}
+        }
+        preview.ontoggle=()=>{void load();};preview.open=index===0;file.append(preview);
+      }else file.append(node('p','mission-output-hint','Download to view this file. Inline previews support text files up to 256 KiB.'));
+      card.append(file);
+    }
+    target.append(card);
+  }
+}

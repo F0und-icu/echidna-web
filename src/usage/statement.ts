@@ -59,7 +59,7 @@ function line(report: Usage, ordinal: number, requestNumber: number | undefined,
   return row;
 }
 
-export function setupStatement(root: HTMLElement) {
+export function setupStatement(root: HTMLElement,scope='') {
   root.innerHTML = `
     <div class="receipt-workspace" hidden>
       <fieldset class="statement-ranges" aria-label="Statement range"><legend class="sr-only">Statement range</legend></fieldset>
@@ -98,7 +98,12 @@ export function setupStatement(root: HTMLElement) {
         <span></span><button type="button" data-page="previous">Previous</button><button type="button" data-page="next">Next</button>
       </nav>
     </div>`;
-  const find = <T extends HTMLElement = HTMLElement>(selector: string) => at<T>(selector, root);
+  if(scope){
+    for(const element of root.querySelectorAll<HTMLElement>('[id]'))element.id=scope+'-'+element.id;
+    for(const element of root.querySelectorAll<HTMLElement>('[aria-labelledby]'))
+      element.setAttribute('aria-labelledby',element.getAttribute('aria-labelledby')!.split(' ').map(id=>scope+'-'+id).join(' '));
+  }
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) => at<T>(scope?selector.replace(/#([\w-]+)/g,'#'+scope+'-$1'):selector, root);
   const workspace = find('.receipt-workspace');
   const range = find<HTMLFieldSetElement>('fieldset');
   const tbody = find('tbody'), empty = find('.statement-empty');
@@ -110,7 +115,7 @@ export function setupStatement(root: HTMLElement) {
     const label = node('label');
     const radio = node('input');
     radio.type = 'radio';
-    radio.name = 'statement-range';
+    radio.name = scope?scope+'-statement-range':'statement-range';
     radio.value = String(size);
     radio.checked = size === 0;
     label.append(radio, node('span', '', text));

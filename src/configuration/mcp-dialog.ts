@@ -12,7 +12,7 @@ const stdioVersion = '2025-11-25';
 
 export function editMcpServer(root: HTMLElement, session: string, revision: string, id: string | undefined, occupied: string[], fields: SettingField[],
                              draftOf: (field: SettingField) => DraftValue | undefined,
-                             stage: (id: string, edits: ReadonlyMap<string, DraftValue>) => void) {
+                             stage: (id: string, edits: ReadonlyMap<string, DraftValue>) => void, endpoint=(path:string)=>path,scope='') {
   const byKey = new Map(fields.map(field => [field.path.at(-1)!, field]));
   const edits = new Map<string, DraftValue>();
   for (const [key, field] of byKey) {
@@ -22,9 +22,9 @@ export function editMcpServer(root: HTMLElement, session: string, revision: stri
   const value = (key: string) => edits.has(key) ? edits.get(key) : byKey.get(key)!.value;
   let transport: Transport = value('url') ? 'http' : 'stdio';
   const dialog = node('dialog', 'mcp-dialog'), form = node('form');
-  dialog.setAttribute('aria-labelledby', 'mcp-title');
+  dialog.setAttribute('aria-labelledby', scope+'mcp-title');
   const header = node('header'), title = node('h2', '', id ? 'Edit MCP server' : 'Add MCP server');
-  title.id = 'mcp-title';
+  title.id = scope+'mcp-title';
   const close = action('', () => dialog.close(), 'mcp-close');
   close.setAttribute('aria-label', 'Close server settings');
   close.append(icon('close'));
@@ -39,7 +39,7 @@ export function editMcpServer(root: HTMLElement, session: string, revision: stri
   name.pattern = '[A-Za-z0-9_\\-]{1,32}';
   name.title = 'Use 1–32 ASCII letters, digits, underscores or hyphens.';
   nameLabel.append(name);
-  const route = segments('mcp-transport', 'Transport', [['stdio','Stdio'], ['http','HTTP']], transport, choice => {
+  const route = segments(scope+'mcp-transport', 'Transport', [['stdio','Stdio'], ['http','HTTP']], transport, choice => {
     transport = choice as Transport;
     draw();
   });
@@ -68,7 +68,7 @@ export function editMcpServer(root: HTMLElement, session: string, revision: stri
       result.textContent = '';
       if (next === undefined) edits.delete(key);
       else edits.set(key, next);
-    }, draw);
+    }, draw,undefined,scope);
   }
   function draw() {
     connection.replaceChildren(...transports[transport].map(field));
@@ -110,7 +110,7 @@ export function editMcpServer(root: HTMLElement, session: string, revision: stri
     result.textContent = 'Connecting…';
     try {
       const changes = [...next.proposed].map(([key, value]) => ({path:['mcp_servers',next.server,key],value}));
-      await api('/api/mcp/test','POST',{session,revision,server:next.server,changes});
+      await api(endpoint('/api/mcp/test'),'POST',{session,revision,server:next.server,changes});
       result.dataset.state = 'connected';
       result.textContent = 'Connected · Tool list received.';
     } catch (error) {

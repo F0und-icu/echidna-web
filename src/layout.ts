@@ -28,6 +28,7 @@ function pageFor(view: string | null) {
   return view !== null && pages.has(view) ? view : null;
 }
 function locationView(): string | null {
+  if (location.pathname.startsWith('/missions/')) return 'missions';
   const page = pageFor(location.pathname.slice(1));
   if (page) return page;
   return panels.has(history.state?.panel) ? history.state.panel : null;
@@ -117,6 +118,7 @@ function render() {
   collapseButton.setAttribute("aria-expanded", String(drawer.matches ? document.body.classList.contains("sidebar-open") : !layout.collapsed));
   collapseButton.querySelector("span")!.textContent = collapseLabel;
   document.querySelectorAll<HTMLElement>("[data-view]").forEach(button => {
+    if(button.dataset.missionView)return;
     if (button.dataset.view === (focusView || "overview")) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
@@ -150,10 +152,11 @@ function render() {
   }
 }
 
-function view(id: string | null, origin?: HTMLElement, fromHistory = false) {
+function view(id: string | null, origin?: HTMLElement, fromHistory = false, destination?: string) {
   const previousPage = pageFor(focusView), page = pageFor(id);
+  const pathChanged = destination !== undefined && destination !== location.pathname + location.search;
   if (!fromHistory) {
-    if (page !== previousPage) history.pushState({panel:id}, "", "/" + (page ?? ""));
+    if (page !== previousPage || pathChanged) history.pushState({panel:id}, "", destination ?? "/" + (page ?? ""));
     else if (!page) history.replaceState({panel:id}, "");
   }
   setPicker(false);
@@ -161,7 +164,7 @@ function view(id: string | null, origin?: HTMLElement, fromHistory = false) {
   if (id) focusReturn = origin ?? null;
   focusView = id;
   render();
-  if (page !== previousPage) document.dispatchEvent(new Event("workspace-page-change"));
+  if (page !== previousPage || pathChanged) document.dispatchEvent(new Event("workspace-page-change"));
   const target = page || (previousPage && !id) ? byId("workspace-title") :
     id ? panels.get(id)!.querySelector<HTMLButtonElement>(".expand-panel")! : focusReturn;
   if (target?.checkVisibility()) target.focus({preventScroll:target.id === "workspace-title"});
@@ -226,14 +229,16 @@ byId("reset-layout").addEventListener("click", () => {
   byId("add-panel").focus();
 });
 byId("return-overview").addEventListener("click", () => view(null));
-document.querySelectorAll<HTMLElement>("[data-view]").forEach(item => {
-  item.addEventListener("click", event => {
+byId('sidebar').querySelector<HTMLElement>('.workspace-nav')!.addEventListener("click", event => {
+    const item = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-view]') : null;
+    if (!item) return;
     if (item instanceof HTMLAnchorElement) {
       if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
     }
-    view(item.dataset.view === "overview" ? null : item.dataset.view!, item);
-  });
+    const destination = item.dataset.view === 'missions' && item instanceof HTMLAnchorElement
+      ? new URL(item.href).pathname + new URL(item.href).search : undefined;
+    view(item.dataset.view === "overview" ? null : item.dataset.view!, item, false, destination);
 });
 window.addEventListener("popstate", () => view(locationView(), undefined, true));
 byId("collapse-sidebar").addEventListener("click", () => {

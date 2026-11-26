@@ -1,0 +1,52 @@
+import type {ComposerSettings} from './composer.js';
+import type {Usage} from './workbench.js';
+
+export type WorkState = 'queued' | 'running' | 'awaiting_report' | 'review' | 'accepted' | 'failed' | 'cancelled' | 'unknown';
+export interface Mission {
+  id:string; title:string; goal:string; acceptance:string[]; state:'active' | 'paused' | 'completed';
+  commander:string; parallelism:number; created:string; report:string | null; verification:{criterion:string;reports:string[]}[];
+}
+export interface Worker {
+  id:string; name:string; purpose:string; commander:boolean; project:string; definition:string; config:string;
+  session:string | null; sessions:string[]; created:string;
+}
+export interface WorkItem {
+  id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
+  dependencies:string[]; resources:string[]; worker:string; state:WorkState; dispatched:boolean; blocker:string|null; created:string;
+}
+export interface Attempt {
+  id:string; item:string; worker:string; session:string | null; state:WorkState; started:string; ended:string | null;
+  inputStarted:boolean;
+  configRevision:string | null; configPath:string|null; model:string | null; effort:string | null; vision:string | null; visionEffort:string|null;
+  baselineAudits:string[]; usage:Usage[]; error:string | null; report:string | null;
+  configurations:AttemptConfiguration[];
+}
+export interface AttemptConfiguration {time:string;revision:string;path:string;model:string;effort:string|null;vision:string|null;visionEffort:string|null}
+export interface Evidence {path:string; hash:string; bytes:number; snapshot:string}
+export interface Report {
+  id:string; attempt:string; summary:string; checks:{criterion:string; result:string; evidence:string[]}[];
+  artifacts:Evidence[]; limitations:string[]; submitted:string; decision:'pending' | 'accepted' | 'returned';
+  review:string | null;
+}
+export interface Lesson {
+  id:string; worker:string; report:string; lesson:string; appliesTo:string; counterexample:string;
+  created:string; memoryPath:string;
+}
+export interface Evaluation {
+  id:string; worker:string; baseline:string; candidate:string; conclusion:string; created:string;
+  baselineMetrics:{accepted:boolean; elapsedMs:number | null; reports:number; tokens:number};
+  candidateMetrics:{accepted:boolean; elapsedMs:number | null; reports:number; tokens:number};
+}
+export interface MissionEvent {sequence:number; time:string; mission:string | null; worker:string | null; item:string | null; kind:string; text:string}
+export interface InboxMessage {id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown';created:string}
+export interface MissionData {
+  missions:Mission[]; workers:Worker[]; items:WorkItem[]; attempts:Attempt[]; reports:Report[];
+  lessons:Lesson[]; evaluations:Evaluation[]; inbox:InboxMessage[];
+}
+export interface WorkerView extends Worker {
+  connected:boolean; ready:boolean; recoveryRequired:boolean; activity:string; activityTime:string|null; settings:ComposerSettings | null;
+}
+export interface MissionSnapshot extends Omit<MissionData, 'workers'> {
+  workers:WorkerView[]; revision:number; events:MissionEvent[]; sourceProject:string; controlCommand:string[]; defaults:ComposerSettings;
+}
+export interface MissionCommand {operation_id:string; action:string; [key:string]:unknown}

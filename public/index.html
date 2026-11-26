@@ -5,15 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f6f3ed">
   <title>Echidna · Session workspace</title>
-  <link rel="icon" href="./mark.svg#light" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./panels.css">
-  <link rel="stylesheet" href="./conversation.css">
-  <link rel="stylesheet" href="./billing.css">
-  <link rel="stylesheet" href="./configuration.css">
-  <link rel="stylesheet" href="./guidance.css">
-  <script type="module" src="./assets/layout.js"></script>
-  <script type="module" src="./assets/client.js"></script>
+  <link rel="icon" href="/mark.svg#light" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/panels.css">
+  <link rel="stylesheet" href="/conversation.css">
+  <link rel="stylesheet" href="/billing.css">
+  <link rel="stylesheet" href="/configuration.css">
+  <link rel="stylesheet" href="/guidance.css">
+  <link rel="stylesheet" href="/mission.css">
+  <link rel="stylesheet" href="/mission-windows.css">
+  <link rel="stylesheet" href="/mission-picker.css">
+  <link rel="stylesheet" href="/mission-requests.css">
+  <script type="module" src="/assets/layout.js"></script>
+  <script type="module" src="/assets/client.js"></script>
 </head>
 <body>
   <svg class="icon-sheet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -36,12 +40,13 @@
     <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></symbol>
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 3h7v7M21 3l-8 8M10 21H3v-7m0 7 8-8"/></symbol>
     <symbol id="i-restore" viewBox="0 0 24 24"><path d="M21 3l-7 7m0-6v6h6M3 21l7-7m0 6v-6H4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-5L3 8m0-5v5h5M4 14a8 8 0 0 0 14 5l3-3m0 5v-5h-5"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h18"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
   </svg>
   <div class="app-shell">
     <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
-      <div class="brand"><img class="brand-mark" src="./mark.svg#light" alt=""><span>Echidna</span></div>
+      <div class="brand"><img class="brand-mark" src="/mark.svg#light" alt=""><span>Echidna</span></div>
       <button id="new-session" class="new-session" type="button" title="New session">
         <svg class="icon"><use href="#i-plus"/></svg><span>New session</span>
       </button>
@@ -53,9 +58,12 @@
         <a href="/billing" id="billing-link" data-view="billing" title="Billing"><svg class="icon"><use href="#i-billing"/></svg><span>Billing</span></a>
         <a href="/configuration" data-view="configuration" title="Configuration"><svg class="icon"><use href="#i-settings"/></svg><span>Configuration</span></a>
         <a href="/guidance" data-view="guidance" title="Agent content"><svg class="icon"><use href="#i-guidance"/></svg><span>Agent content</span></a>
+        <a href="/missions" data-view="missions" title="Command map"><svg class="icon"><use href="#i-phases"/></svg><span>Command map</span></a>
+        <div id="mission-navigation" class="mission-subnav" aria-label="Command map pages" hidden></div>
       </nav>
       <div class="recents">
         <p class="side-heading" id="recent-heading">Recent sessions</p>
+        <div id="mission-sessions" aria-label="Main and child Sessions"></div>
         <div id="recent-sessions" aria-labelledby="recent-heading"></div>
       </div>
       <div class="sidebar-foot"><button id="collapse-sidebar" type="button" aria-expanded="true" aria-controls="sidebar" title="Collapse sidebar">
@@ -119,6 +127,7 @@
       </section>
       <section id="configuration-page" data-workspace-page="configuration" aria-labelledby="workspace-title" hidden></section>
       <section id="guidance-page" data-workspace-page="guidance" aria-labelledby="workspace-title" hidden></section>
+      <section id="mission-page" data-workspace-page="missions" aria-labelledby="workspace-title" hidden></section>
     </main>
   </div>
   <p id="move-help" class="sr-only">Drag the panel header anywhere on the workspace, or use the arrow keys to move it. Press Escape to cancel a drag.</p>

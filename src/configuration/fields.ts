@@ -259,10 +259,10 @@ function percentEditor(field: SettingField, draft: DraftValue | undefined, updat
 }
 
 export function fieldRow(field: SettingField, draft: DraftValue | undefined, update: Update, redraw: () => void,
-                         optionLabels?: ReadonlyMap<string,string>) {
+                         optionLabels?: ReadonlyMap<string,string>,scope='') {
   const row = node('div', 'config-row'), caption = node('div', 'config-caption');
   row.dataset.setting = JSON.stringify(field.path);
-  const id = 'setting-' + field.path.map(encodeURIComponent).join('/');
+  const id = scope+'setting-' + field.path.map(encodeURIComponent).join('/');
   const label = node('label', '', field.label);
   label.htmlFor = id;
   caption.append(label);

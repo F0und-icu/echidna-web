@@ -1,3 +1,4 @@
+import {missionEvents} from './missions.js';
 export const NOTES = 'The team finished the first draft. The next review is on Friday.';
 export const CORE = '# Field notes\n\n## Project decisions\n- Keep summaries concise.\n- Review the draft on Friday.\n';
 export const CHECK_TASK = 'Run the two release checks and show the JSON result.';
@@ -49,6 +50,7 @@ function toolAnswer(item: DemoInput): string {
 }
 
 export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
+  const mission=missionEvents(wire,number);if(mission)return mission;
   const events: DemoEvent[] = [];
   let counts: [number, number, number] = [1240, 820, 18];
   if (!wire.tools?.length) {

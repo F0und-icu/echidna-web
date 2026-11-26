@@ -7,6 +7,7 @@ import {setupStatement} from './usage/statement.js';
 import {setupMemory} from './memory/editor.js';
 import {setupConfiguration} from './configuration/editor.js';
 import {setupGuidance} from './guidance/editor.js';
+import {setupMissions} from './mission/page.js';
 
 const errorBar = node('div', 'client-error'), errorText = node('span');
 const retryRead = node('button', 'small-button', 'Retry connection');
@@ -30,6 +31,8 @@ const configurationPage = at('#configuration-page'), workspacePanels = at('#work
 const configuration = setupConfiguration(configurationPage);
 const guidancePage = at('#guidance-page');
 const guidance = setupGuidance(guidancePage);
+const missionPage=at('#mission-page');
+const missions=setupMissions(missionPage,showError);
 const receiptView = at('#receipt-view'), dailyView = at('#daily-view');
 const receiptStage = at('#receipt-stage'), directory = at('#task-directory');
 const renderStatement = setupStatement(receiptView);
@@ -162,6 +165,7 @@ document.addEventListener('workspace-page-change', () => {
   if (configurationPage.hidden) configuration.hide();
   else configuration.show();
   if (!guidancePage.hidden) void guidance.show();
+  void missions.refresh();
   if (!state) return;
   if (!workspacePanels.hidden) refreshPanels(state, true);
   controls();
@@ -169,6 +173,7 @@ document.addEventListener('workspace-page-change', () => {
 function applyState(next: WorkspaceState) {
   const old = state;
   state = next;
+  void missions.refresh();
   const switched = !old || old.session !== next.session;
   at('#project-name').textContent = next.project;
   at('#session-label').textContent = at('#session-label').title = next.session || '';
@@ -221,4 +226,5 @@ controls();
 void selectBillingView();
 if (!configurationPage.hidden) configuration.show();
 if (!guidancePage.hidden) void guidance.show();
+if (!missionPage.hidden) void missions.refresh();
 void refresh();

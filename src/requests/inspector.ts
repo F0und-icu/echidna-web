@@ -7,8 +7,14 @@ import {renderMarkdown} from '../guidance/markdown.js';
 const clock = new Intl.DateTimeFormat('en-GB', {hour:'2-digit', minute:'2-digit', second:'2-digit'});
 const timeLabel = (value:string) => value ? clock.format(new Date(value)) : '—';
 
-export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>void) {
-  let state: WorkspaceState;
+type RequestState = Pick<WorkspaceState,'session'|'requests'|'messages'>;
+interface RequestSource {
+  read:(id:string)=>Promise<RequestDetail>;
+  missingBody?:string;
+}
+
+export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>void,source?:RequestSource) {
+  let state: RequestState;
   requests.innerHTML = `
     <div class="request-sidebar"><h3>Requests</h3><div class="request-list" aria-label="Requests, newest first"><p class="panel-hint">No requests yet.</p></div></div>
     <div class="request-detail"><div class="request-toolbar"><h3>Sent prompt</h3>
@@ -59,25 +65,23 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     selectedId = id;
     markRequest();
     const req = state.requests.find(r => r.id === id);
-    const key = JSON.stringify([state.session, id, req?.detail_revision]);
+    const key = JSON.stringify([state.session, id, req?.detail_revision, req?.state]);
     if (requestKey === key) return;
     requestKey = key;
     const serial = ++detailSerial;
     renderPrompt([], req ? 'Reading prompt…' : 'Select a request to inspect its prompt.');
     if (!req) return;
     try {
-      const detail = await api<RequestDetail>('/api/request?id=' + encodeURIComponent(req.id));
+      const detail = await (source ? source.read(req.id) : api<RequestDetail>('/api/request?id=' + encodeURIComponent(req.id)));
       if (serial !== detailSerial) return;
       if (detail.body == null) {
-        renderPrompt([], 'The CLI reported this sample without a captured prompt.');
-        return;
-      }
-      renderPrompt(promptMessages(detail.body, state.messages), 'This request contains no displayable role or prompt text.');
+        renderPrompt([], source?.missingBody ?? 'The CLI reported this sample without a captured prompt.');
+      } else renderPrompt(promptMessages(detail.body, state.messages), 'This request contains no displayable role or prompt text.');
     } catch (err) {
       if (serial === detailSerial) renderPrompt([], err instanceof Error ? err.message : String(err), true);
     }
   }
-  function renderRequests(next: WorkspaceState, switched:boolean, changed:boolean) {
+  function renderRequests(next: RequestState, switched:boolean, changed:boolean) {
     state = next;
     if (!changed) return;
     if (switched) followLatest = true;
@@ -122,5 +126,5 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       showError(err);
     }
   };
-  return renderRequests;
+  return Object.assign(renderRequests,{hide(){detailSerial++;requestKey='';resetCopy();}});
 }

@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict';
+import type {Page} from 'playwright-core';
+import type {SessionSettingsDoc} from '../../shared/settings.js';
+import {screenshot,state} from './support.ts';
+
+export async function configModelChecks(workspace:Page,folder?:string) {
+  const original=await state(workspace),page=await workspace.context().newPage();
+  const models=[{slug:'fixture-text',display_name:'Current fixture'},
+    {slug:'catalog-config-test',display_name:'Configuration model',input_modalities:['text','image']}];
+  let fail=false;
+  function catalogSettings(doc:SessionSettingsDoc) {
+    for(const field of doc.groups.find(group=>group.id==='providers')!.fields){
+      if(field.path[1]!=='primary')continue;
+      if(field.path[2]==='api_key')field.configured=false;
+      if(field.path[2]==='codex_subscription'&&['account','auth_store'].includes(field.path[3])){
+        field.configured=true;field.value='offline-catalog-fixture';
+      }
+    }
+    return doc;
+  }
+  try {
+    assert.ok((await page.request.post('/api/session',{data:{id:null}})).ok());
+    const session=(await state(page)).session!;
+    const read=async()=>await(await page.request.get('/api/settings',{params:{session}})).json() as SessionSettingsDoc;
+    const before=await read();
+    await page.route('**/api/settings?*',async route=>{
+      const response=await route.fetch();await route.fulfill({json:catalogSettings(await response.json())});
+    });
+    await page.route('**/api/models?*',async route=>{
+      const query=new URL(route.request().url()).searchParams;
+      assert.equal(query.get('session'),session);assert.equal(query.get('provider'),'primary');
+      await route.fulfill(fail?{status:400,json:{error:'Fixture catalog unavailable.'}}:{json:models});
+    });
+    await page.route('**/api/subscription?*',route=>route.fulfill({json:{account:'fixture',state:'connected'}}));
+    await page.goto('/configuration');
+    const editor=page.locator('#configuration-page'),model=editor.getByRole('combobox',{name:'Model',exact:true});
+    await model.locator('option[value=catalog-config-test]').waitFor({state:'attached'});
+    assert.equal(await editor.getByRole('textbox',{name:'Model',exact:true}).count(),0);
+    await model.selectOption('catalog-config-test');
+    assert.equal((await read()).revision,before.revision,'choosing a catalog model only changes the editor draft');
+    await editor.getByRole('button',{name:'Runtime',exact:true}).click();
+    await editor.getByLabel('Model requests per turn',{exact:true}).fill('19');
+    await editor.getByRole('button',{name:'Providers',exact:true}).click();
+    assert.equal(await model.inputValue(),'catalog-config-test');
+    await screenshot(page,folder,'configuration-model-select.png');
+    const [saved]=await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname==='/api/settings'&&r.request().method()==='PUT'),
+      editor.getByRole('button',{name:'Save changes',exact:true}).click(),
+    ]);
+    assert.ok(saved.ok(),await saved.text());
+    assert.deepEqual(saved.request().postDataJSON(),{session,revision:before.revision,changes:[
+      {path:['providers','primary','model'],value:'catalog-config-test'},
+      {path:['runtime','model_request_limit_per_turn'],value:19},
+    ]});
+    // The UI catalog boundary is synthetic; native capability imports are exercised by model-catalog.test.mjs.
+    await editor.getByRole('button',{name:'Reload from disk',exact:true}).click();
+    await model.locator('option[value=catalog-config-test]').waitFor({state:'attached'});
+    await model.selectOption('fixture-text');fail=true;
+    await editor.getByRole('button',{name:'Refresh models',exact:true}).click();
+    await editor.getByText('Fixture catalog unavailable.',{exact:true}).waitFor();
+    assert.equal(await model.inputValue(),'fixture-text','a catalog error retains the chosen model draft');
+    assert.ok(await model.isDisabled());fail=false;
+    await editor.getByRole('button',{name:'Refresh models',exact:true}).click();
+    await model.selectOption('catalog-config-test');
+
+    // The same component must retain the main Session identity in every scoped request.
+    const scopedSession='fixture-commander-session';let scopedSaved=false;
+    const scoped=catalogSettings({...await read(),session:scopedSession});
+    await page.route('**/api/missions/configuration/**',async route=>{
+      const request=route.request(),url=new URL(request.url());
+      assert.equal(url.searchParams.get('worker'),'commander');assert.equal(url.searchParams.get('session'),scopedSession);
+      if(url.pathname.endsWith('/models')){assert.equal(url.searchParams.get('provider'),'primary');await route.fulfill({json:models});return;}
+      if(url.pathname.endsWith('/subscription')){await route.fulfill({json:{account:'fixture',state:'connected'}});return;}
+      assert.ok(url.pathname.endsWith('/settings'));
+      if(request.method()==='PUT'){
+        assert.deepEqual(request.postDataJSON(),{session:scopedSession,revision:scoped.revision,
+          changes:[{path:['providers','primary','model'],value:'fixture-text'}]});
+        scopedSaved=true;scoped.revision='scoped-saved-revision';
+        scoped.groups.find(group=>group.id==='providers')!.fields.find(field=>field.path.join('.')==='providers.primary.model')!.value='fixture-text';
+      }
+      await route.fulfill({json:scoped});
+    });
+    await page.evaluate(async session=>{
+      const modulePath='/assets/configuration/editor.js',module=await import(modulePath);
+      const editor=module.createSessionConfiguration(session,{endpoint:(path:string)=>{
+        const url=new URL(path,location.origin);url.pathname=url.pathname.replace('/api/','/api/missions/configuration/');
+        url.searchParams.set('worker','commander');url.searchParams.set('session',session);return url.pathname+url.search;
+      },onAuthorized:()=>{}});
+      document.querySelector('#configuration-page')!.replaceChildren(editor.root);
+      editor.describe('Main Session',true);editor.show();
+    },scopedSession);
+    await model.locator('option[value=fixture-text]').waitFor({state:'attached'});
+    await model.selectOption('fixture-text');
+    await editor.getByRole('button',{name:'Save changes',exact:true}).click();
+    await editor.locator('.config-status').filter({hasText:'Saved. Reopen this session to apply settings.'}).waitFor();
+    assert.ok(scopedSaved);
+    assert.equal((await read()).groups.find(group=>group.id==='providers')!.fields.find(field=>field.path.join('.')==='providers.primary.model')!.value,
+      'catalog-config-test','scoped edits never change the Overview Session');
+  } finally {
+    await page.close({runBeforeUnload:false});
+    if(original.session)assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok());
+  }
+}

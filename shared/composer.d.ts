@@ -1,5 +1,5 @@
 export interface ComposerSelection {model: string; effort: string | null}
-export interface ComposerProvider extends ComposerSelection {id: string}
+export interface ComposerProvider extends ComposerSelection {id: string; catalog?:true}
 export type VisionMode = 'auto' | 'primary_direct' | 'secondary_tool' | 'disabled';
 export interface VisionSelection {
   mode: VisionMode;

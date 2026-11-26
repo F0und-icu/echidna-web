@@ -5,7 +5,8 @@ import type {ReceiptTask, StatementState} from './statement.js';
 
 const number = new Intl.NumberFormat('en-US');
 
-export function setupTaskBills(directory: HTMLElement, paper: HTMLElement, render: (state: StatementState, task: ReceiptTask) => void) {
+export function setupTaskBills(directory: HTMLElement, paper: HTMLElement, render: (state: StatementState, task: ReceiptTask) => void,
+    readTasks:(session:string)=>Promise<TaskUsage>=session=>api<TaskUsage>('/api/usage/tasks?'+new URLSearchParams({session}))) {
   const list = at('.task-bill-list', directory), status = at('.task-directory-status', directory);
   const retry = at<HTMLButtonElement>('button', directory);
   let state: StatementState | undefined, selected: string | null | undefined, revision = 0;
@@ -65,7 +66,7 @@ export function setupTaskBills(directory: HTMLElement, paper: HTMLElement, rende
     }
     if (!next.session) return;
     try {
-      const response = await api<TaskUsage>('/api/usage/tasks?' + new URLSearchParams({session:next.session}));
+      const response = await readTasks(next.session);
       if (request === revision) choices(response);
     } catch (error) {
       if (request !== revision) return;

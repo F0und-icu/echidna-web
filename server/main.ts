@@ -10,6 +10,7 @@ import {startDemo} from './demo/project.js';
 import {errorMessage} from './errors.js';
 import {application} from './http/routes.js';
 import {Workbench} from './workbench.js';
+import {systemProxyEnvironment} from './system-proxy.js';
 
 async function executable(name: string) {
   const candidates = name.includes('/') ? [name] : (process.env.PATH ?? '').split(delimiter).map(dir => resolve(dir, name));
@@ -36,6 +37,7 @@ async function main() {
   const port = Number(values.port);
   if (!/^\d+$/.test(values.port!) || !Number.isInteger(port) || port > 65535) throw new Error('Port must be between 0 and 65535.');
   const binary = await executable(values.binary ?? process.env.ECHIDNA_BIN ?? 'echidna');
+  Object.assign(process.env,await systemProxyEnvironment(process.env));
   let demo: Awaited<ReturnType<typeof startDemo>> | undefined;
   let archive: Archive | undefined, workbench: Workbench | undefined, app: ReturnType<typeof application> | undefined;
   let stopping = false, signalReceived!: () => void;

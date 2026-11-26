@@ -29,10 +29,12 @@ export class Runtime {
   private readonly configurations: SessionConfigurations;
   private file?: ConfigurationFile;
   private inheritAgent?: ConfigSnapshot;
+  private appliedSnapshot?: ConfigSnapshot;
   appliedRevision: string | null = null;
   session: string | null = null;
   agentId: string | null = null;
   effectiveScope: 'project' | 'agent' | 'none' | null = null;
+  lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   private known = new Set<string>();
   private display = new TurnDisplay();
   private samples = new Map<string, string>();
@@ -59,6 +61,11 @@ export class Runtime {
   get configuration() {
     if (!this.file) throw new Conflict('Open a session to view its configuration.');
     return this.file;
+  }
+
+  get appliedConfiguration() {
+    if (!this.appliedSnapshot || !this.appliedRevision) throw new Conflict('No configuration is applied to this Session.');
+    return this.appliedSnapshot;
   }
 
   get active() { return !!this.child && this.child.exitCode === null && this.child.signalCode === null && this.child.pid !== undefined; }
@@ -128,7 +135,9 @@ export class Runtime {
       }
       this.display = display;
       this.inputReady = this.broken = false;
+      this.lastTurn = null;
       this.session = this.agentId = this.effectiveScope = this.appliedRevision = null;
+      this.appliedSnapshot = undefined;
       this.file = undefined;
       this.binding = 'needed';
       this.samples.clear();
@@ -216,6 +225,7 @@ export class Runtime {
 
   private bindConfiguration(id: string, snapshot: ConfigSnapshot) {
     this.file = this.configurations.bind(id, snapshot);
+    this.appliedSnapshot = snapshot;
     this.appliedRevision = this.file.revision(snapshot.bytes);
     this.inheritAgent = undefined;
   }
@@ -264,7 +274,12 @@ export class Runtime {
         break;
       }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
-      case 'turn': this.display.turn(stringField(row, 'state')); break;
+      case 'turn': {
+        const state=stringField(row,'state');
+        this.display.turn(state);
+        if(state==='completed'||state==='cancelled'||state==='stopped') this.lastTurn=state;
+        break;
+      }
       case 'tool': this.display.tool(stringField(row, 'name'), stringField(row, 'call_id'), stringField(row, 'stage'),
         row.status == null ? null : stringField(row, 'status'), stringField(row, 'text')); break;
       case 'previews_skipped': this.display.skipped(numberField(row, 'count')); break;
@@ -327,6 +342,7 @@ export class Runtime {
       }
       if (image && text.trimStart().startsWith('/')) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
       if (!this.ready) throw new Conflict('Echidna is not ready for input.');
+      if(!text.trimStart().startsWith('/')||text.trim()==='/resume')this.lastTurn = null;
       this.inputReady = false;
       this.changed();
       let mayHaveImage = !!image;
@@ -384,6 +400,12 @@ export class Runtime {
     // An HTTP request may be waiting for this child's next prompt. EOF releases
     // it and lets an already executing turn finish with the relay and archive open.
     this.child?.stdin.end();
+  }
+
+  interrupt() {
+    if(!this.active) throw new Conflict('This Session has no running CLI process.');
+    if(this.ready) return;
+    if(!this.child!.kill('SIGINT')) throw new Error('The CLI interruption signal was not delivered.');
   }
 
   async close() {

@@ -12,6 +12,12 @@ const receipt = 'tool.execution_receipt_recorded';
 const cacheHit = 'tool.result_cache_hit';
 const eventNames = [checkpoint, outcome, reused, receipt, cacheHit].map(type => Buffer.from(JSON.stringify(type)));
 
+export function commandChild(value:unknown):number|null {
+  if(value===undefined)return null;
+  if(typeof value!=='string'||!/^\d{1,2}$/.test(value)||Number(value)>=32)throw new BadRequest('Expected a zero-based subcommand index from 0 to 31.');
+  return Number(value);
+}
+
 interface Capture {
   stream: 'stdout' | 'stderr' | 'pty';
   child_index: number | null;

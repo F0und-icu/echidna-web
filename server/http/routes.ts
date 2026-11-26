@@ -4,12 +4,13 @@ import {constants as bufferLimits} from 'node:buffer';
 import {createReadStream, readdirSync} from 'node:fs';
 import {extname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Readable} from 'node:stream';
 import {BadRequest, errorMessage} from '../errors.js';
-import {deferred} from '../cli/process.js';
-import {isVisionMode} from '../settings/composer.js';
+import {configurationRoutes,payload} from './configuration-routes.js';
+import {composerEdit} from '../settings/composer.js';
 import {uploadLimit, withImage} from './image-upload.js';
 import type {Workbench} from '../workbench.js';
+import {missionRoutes} from '../mission/routes.js';
+import {commandChild} from '../storage/command-output.js';
 
 const headers = {
   'Cache-Control':'no-store',
@@ -42,19 +43,15 @@ function localBrowser(app: FastifyInstance) {
 function staticFiles(app: FastifyInstance) {
   const root = fileURLToPath(new URL('../../../public/', import.meta.url));
   const types: Record<string,string> = {'.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml', '.js':'text/javascript'};
-  const assets = ['index.html', 'style.css', 'panels.css', 'conversation.css', 'billing.css', 'configuration.css', 'guidance.css', 'mark.svg',
+  const assets = ['index.html', 'style.css', 'panels.css', 'conversation.css', 'billing.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg',
     ...readdirSync(join(root, 'assets'), {recursive:true, encoding:'utf8'}).filter(name => name.endsWith('.js')).map(name => 'assets/' + name)];
   for (const file of assets) {
     app.get('/' + file, (request, reply) => reply.type(types[extname(file)]).send(createReadStream(join(root, file))));
   }
-  for (const page of ['/', '/billing', '/configuration', '/guidance']) {
+  for (const page of ['/', '/billing', '/configuration', '/guidance', '/missions',
+    ...['conversation','sessions','requests','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
     app.get(page, (request, reply) => reply.type('text/html').send(createReadStream(join(root, 'index.html'))));
   }
-}
-
-function payload(input: unknown): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BadRequest('Expected a JSON object.');
-  return input as Record<string, unknown>;
 }
 
 function memoryScope(scope: unknown) {
@@ -76,57 +73,13 @@ export function application(workbench: Workbench) {
   });
   staticFiles(app);
   const shutdown = new AbortController();
-  app.get<Query>('/api/subscription', async request => {
-    const provider = first(request.query.provider);
-    if (!provider) throw new BadRequest('Choose a subscription provider.');
-    return workbench.subscription(first(request.query.session), provider, shutdown.signal);
-  });
-  app.post('/api/subscription/login', async (request, reply) => {
-    const {session,provider,revision,kind,create = false,presentation = 'link'} = payload(request.body);
-    if (typeof provider !== 'string' || !provider || typeof revision !== 'string') throw new BadRequest('Expected the provider and settings revision.');
-    if ((kind !== undefined && kind !== 'chatgpt_subscription' && kind !== 'codex_subscription')
-        || typeof create !== 'boolean' || presentation !== 'link') throw new BadRequest('Expected a subscription sign-in link request.');
-    const client = new AbortController(), link = deferred<string>();
-    reply.raw.once('close', () => client.abort());
-    const result = workbench.login(session,{provider,revision,kind,create},AbortSignal.any([client.signal,shutdown.signal]),link.resolve);
-    // Native failures before a link exists remain ordinary HTTP errors.
-    const authorizeUrl = await Promise.race([link.promise, result.then(() => { throw new Error('Missing subscription sign-in link.'); })]);
-    async function* frames() {
-      yield JSON.stringify({authorizeUrl}) + '\n';
-      try { yield JSON.stringify({status:await result}) + '\n'; }
-      catch (error) { yield JSON.stringify({error:errorMessage(error)}) + '\n'; }
-    }
-    return reply.type('application/x-ndjson').send(Readable.from(frames()));
-  });
-  app.get<Query>('/api/settings', async request => workbench.settings(request.query.session));
-  app.post('/api/mcp/test', async request => {
-    const {session, revision, server, changes} = payload(request.body);
-    if (typeof revision !== 'string' || typeof server !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(server)) {
-      throw new BadRequest('Expected an MCP server name and settings revision.');
-    }
-    return workbench.testMcp(session, revision, server, changes);
-  });
-  app.put('/api/settings', async request => {
-    const {session, revision, changes} = payload(request.body);
-    if (typeof revision !== 'string') throw new BadRequest('Expected the settings revision.');
-    return workbench.settings(session, {revision, changes});
-  });
+  missionRoutes(app,workbench,shutdown.signal);
+  configurationRoutes(app,'/api',()=>workbench,shutdown.signal);
   app.get<Query>('/api/composer', async request => workbench.composer(first(request.query.session)));
   app.put('/api/composer', async request => {
-    const {session, revision, role, mode, provider, model, effort} = payload(request.body);
-    if (typeof revision !== 'string') throw new BadRequest('Expected the settings revision.');
-    if (role === 'vision') {
-      if (!isVisionMode(mode) || (provider !== null && typeof provider !== 'string') ||
-          (model !== undefined && typeof model !== 'string') || (effort != null && typeof effort !== 'string')) {
-        throw new BadRequest('Expected an image route and a vision model selection.');
-      }
-      return workbench.composer(session, {role, revision, mode, provider, model, effort});
-    }
-    if ((role !== undefined && role !== 'text') || typeof provider !== 'string' || typeof model !== 'string' ||
-        (effort !== null && typeof effort !== 'string')) throw new BadRequest('Expected a model selection and its settings revision.');
-    return workbench.composer(session, {revision,provider,model,effort});
+    const input=payload(request.body);
+    return workbench.composer(input.session,composerEdit(input));
   });
-  app.get<Query>('/api/guidance', async request => workbench.guidanceCatalog(request.query.session));
   app.get<Query & {Params:{id:string}}>('/api/guidance/:id', async request =>
     workbench.guidanceDocument(request.query.session, request.params.id));
   app.put<{Params:{id:string}}>('/api/guidance/:id', async request => {
@@ -164,10 +117,11 @@ export function application(workbench: Workbench) {
     if (closing) app.server.closeIdleConnections();
   });
   app.post('/api/session', async request => {
-    const {id, reopen} = payload(request.body);
+    const {id, reopen, revision} = payload(request.body);
     if (id !== null && typeof id !== 'string') throw new BadRequest('Expected a session ID or null for a new session.');
     if (reopen !== undefined && typeof reopen !== 'boolean') throw new BadRequest('Expected a boolean reopen flag.');
-    await workbench.switch(id, reopen);
+    if (revision !== undefined && typeof revision !== 'string') throw new BadRequest('Expected the settings revision.');
+    await workbench.switch(id, reopen, revision);
     return {ok:true};
   });
   app.post('/api/message', async request => {
@@ -185,11 +139,8 @@ export function application(workbench: Workbench) {
       ?? reply.code(404).send({error:'Request not found in the active session.'});
   });
   app.get<Query>('/api/command-output', async (request, reply) => {
-    const child = first(request.query.child);
-    if (child !== undefined && (!/^\d{1,2}$/.test(child) || Number(child) >= 32)) {
-      throw new BadRequest('Expected a zero-based subcommand index from 0 to 31.');
-    }
-    return await workbench.output(first(request.query.session), first(request.query.call) ?? '', child === undefined ? null : Number(child))
+    const child = commandChild(first(request.query.child));
+    return await workbench.output(first(request.query.session), first(request.query.call) ?? '', child)
       ?? reply.code(404).send({error:'No retained output record for this command.'});
   });
   app.get<Query>('/api/memory', async request => workbench.document(memoryScope(first(request.query.scope))));

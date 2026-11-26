@@ -105,7 +105,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.notEqual(secondDoc.path, doc.path);
     await selectCategory(page, 'runtime');
     await pick(setting(page, 'runtime', 'auto_compact'), 'true');
-    await save(page);
+    const secondSaved: SessionSettingsDoc = await (await save(page)).json();
     assert.equal((await disk()).runtime?.auto_compact, initial.runtime?.auto_compact);
     await selectCategory(page, 'providers');
     await primary(page, 'model').fill('second-session-draft');
@@ -114,7 +114,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
       page.getByRole('button', {name:'Reopen to apply'}).click(),
     ]);
     assert.ok(reopen.ok());
-    assert.deepEqual(reopen.request().postDataJSON(), {id:second, reopen:true});
+    assert.deepEqual(reopen.request().postDataJSON(), {id:second, reopen:true, revision:secondSaved.revision});
     await page.locator('#config-apply').waitFor({state:'hidden'});
     await status(page).filter({hasText:'unsaved change'}).waitFor();
     assert.equal(await primary(page, 'model').inputValue(), 'second-session-draft');

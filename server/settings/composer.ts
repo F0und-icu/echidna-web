@@ -5,6 +5,7 @@ import {BadRequest, Conflict} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {savePatchedConfig} from './index.js';
 import {tableAt, visionModes} from './schema.js';
+import {selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
 
 export function providerSelection(config: TomlTable, provider: TomlTable): ComposerSelection | null {
   if (typeof provider.model !== 'string' || !provider.model.trim()) return null;
@@ -23,6 +24,21 @@ export function advance(value: TomlValue, max = (1n << 63n) - 1n) {
 
 export function isVisionMode(value: unknown): value is VisionMode {
   return visionModes.some(mode => mode === value);
+}
+
+export function composerEdit(input:Record<string,unknown>):ComposerEdit {
+  const {revision,role,mode,provider,model,effort}=input;
+  if(typeof revision!=='string')throw new BadRequest('Expected the settings revision.');
+  if(role==='vision') {
+    if(!isVisionMode(mode)||(provider!==null&&typeof provider!=='string')||
+      (model!==undefined&&typeof model!=='string')||(effort!=null&&typeof effort!=='string')) {
+      throw new BadRequest('Expected an image route and a vision model selection.');
+    }
+    return {role,revision,mode,provider,model,effort};
+  }
+  if((role!==undefined&&role!=='text')||typeof provider!=='string'||typeof model!=='string'||
+    (effort!==null&&typeof effort!=='string'))throw new BadRequest('Expected a model selection and its settings revision.');
+  return {revision,provider,model,effort};
 }
 
 // Mirror the CLI's image route in domain/profile.rs using the profile's declared capabilities.
@@ -72,7 +88,7 @@ function updateProvider(selected: ComposerProvider, model: string, effort: strin
   return true;
 }
 
-export async function composerSettings(file: ConfigurationFile, session: string, applied: string | null, edit?: ComposerEdit): Promise<ComposerSettings> {
+export async function composerSettings(file: ConfigurationFile, session: string, applied: string | null, edit?: ComposerEdit,native?:CatalogRuntime): Promise<ComposerSettings> {
   const current = file.read(), pendingReopen = current.revision !== applied;
   if (edit && edit.revision !== current.revision) throw new Conflict('Settings changed. Reopen the model picker.');
   if (edit && pendingReopen) throw new Conflict('Saved settings are pending. Reopen this session in Configuration first.');
@@ -86,9 +102,9 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       const mapping = configTable(mappings[String(provider.capability_mapping)], 'A provider references a missing or invalid capability mapping.');
       if (!selection || !mapping.text_input || !mapping.streaming) continue;
       if (id !== profile.vision && mapping.tool_call && (profile.vision_mode !== 'primary_direct' || mapping.image_input)) {
-        providers.push({id,...selection});
+        providers.push({id,...selection,...(provider.codex_subscription?{catalog:true as const}:{})});
       }
-      if (id !== profile.primary && mapping.image_input && mapping.structured_output) secondary.push({id,...selection});
+      if (id !== profile.primary && mapping.image_input && mapping.structured_output) secondary.push({id,...selection,...(provider.codex_subscription?{catalog:true as const}:{})});
     }
     const {primaryImage, selection} = configuredVision(config, profile);
     return {session, revision, pendingReopen:pending, queued:false, provider:String(profile.primary), providers,
@@ -96,6 +112,13 @@ export async function composerSettings(file: ConfigurationFile, session: string,
   }
   const result = choices(current.revision, pendingReopen);
   if (!edit) return result;
+  async function select(selected:ComposerProvider,model:string,effort:string|null|undefined) {
+    if(!selected.catalog)return updateProvider(selected,model,effort,all,mappings);
+    const nextEffort=effort===undefined?selected.effort:effort;
+    if(!native)throw new Error('Catalog selection requires the native configuration runtime.');
+    await selectCatalogModel(native,file,config,selected.id,model,nextEffort);
+    return true;
+  }
   let profileChanged: boolean, modelChanged = false;
   if (edit.role === 'vision') {
     const selected = result.vision.providers.find(p => p.id === edit.provider);
@@ -104,7 +127,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     if (edit.mode === 'secondary_tool' && !selected) throw new BadRequest('Choose a dedicated vision provider.');
     if (edit.model !== undefined || edit.effort !== undefined) {
       if (!selected) throw new BadRequest('Choose a vision provider before changing its model settings.');
-      modelChanged = updateProvider(selected, edit.model ?? selected.model, edit.effort, all, mappings);
+      modelChanged = await select(selected, edit.model ?? selected.model, edit.effort);
     }
     profileChanged = result.vision.provider !== edit.provider || profile.vision_mode !== edit.mode;
     if (edit.provider === null) delete profile.vision;
@@ -113,7 +136,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
   } else {
     const selected = result.providers.find(p => p.id === edit.provider);
     if (!selected) throw new BadRequest('Choose a configured provider compatible with the primary role.');
-    modelChanged = updateProvider(selected, edit.model, edit.effort, all, mappings);
+    modelChanged = await select(selected, edit.model, edit.effort);
     profileChanged = profile.primary !== selected.id;
     profile.primary = selected.id;
   }

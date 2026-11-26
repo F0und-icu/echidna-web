@@ -40,8 +40,8 @@ function isCanvas(value: unknown, names: readonly string[]): value is Canvas {
     [box.width, box.height].every(n => typeof n === "number" && Number.isFinite(n) && n > 0));
 }
 
-export function loadLayout(names: readonly string[]): Layout {
-  const raw = localStorage.getItem(storageKey);
+export function loadLayout(names: readonly string[], key = storageKey): Layout {
+  const raw = localStorage.getItem(key);
   if (!raw) return defaultLayout(names);
   const saved: unknown = JSON.parse(raw);
   if (!isRecord(saved)) throw new Error("Invalid panel list");
@@ -79,6 +79,6 @@ export function loadLayout(names: readonly string[]): Layout {
     editing:saved.editing, collapsed:saved.collapsed};
 }
 
-export function storeLayout(layout: Layout) {
-  localStorage.setItem(storageKey, JSON.stringify(layout));
+export function storeLayout(layout: Layout, key = storageKey) {
+  localStorage.setItem(key, JSON.stringify(layout));
 }

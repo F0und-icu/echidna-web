@@ -1,6 +1,7 @@
 import type {SessionSettingsDoc, SettingChange, SettingField, SettingGroup} from '../../shared/settings.js';
 import type {SubscriptionAttempt} from './subscription.js';
 import type {GuidanceCatalog} from '../../shared/guidance.js';
+import type {CatalogModel} from '../../shared/model-catalog.js';
 import {api} from '../api.js';
 import {at, icon, node, revealPaperContent} from '../dom.js';
 import {action, fieldRow, segments, type DraftValue} from './fields.js';
@@ -27,7 +28,9 @@ const authLabels: Record<string,string> = {
 };
 const key = (path: string[]) => JSON.stringify(path);
 
-function sessionEditor(session: string) {
+export function createSessionConfiguration(session: string, source?: {endpoint:(path:string)=>string; onAuthorized:()=>void}) {
+  const endpoint=source?.endpoint??((path:string)=>path);
+  const scope=source?'mission-config-'+crypto.randomUUID()+'-':'';
   const root = node('div', 'config-sheet');
   root.innerHTML = `
       <header class="config-filebar">
@@ -51,7 +54,9 @@ function sessionEditor(session: string) {
         <div id="config-actions"><button type="button" id="config-apply" hidden>Reopen to apply</button>
         <button type="button" id="config-save" class="config-primary" aria-keyshortcuts="Control+S Meta+S">Save changes</button></div>
       </footer>`;
-  const find = <T extends HTMLElement = HTMLElement>(selector: string) => at<T>(selector, root);
+  for(const element of root.querySelectorAll<HTMLElement>('[id]')){element.classList.add(element.id);element.id=scope+element.id;}
+  for(const element of root.querySelectorAll('[aria-labelledby]'))element.setAttribute('aria-labelledby',scope+element.getAttribute('aria-labelledby'));
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) => at<T>(selector.replaceAll('#config-','#'+scope+'config-'), root);
   const body = find('#config-fields'), status = find('#config-status'), confirm = find('#config-confirm');
   const pane = find('.config-section'), sessionTitle = find('#config-session-title'), sessionId = find('#config-session-id');
   const save = find<HTMLButtonElement>('#config-save'), reload = find<HTMLButtonElement>('#config-reload');
@@ -119,7 +124,7 @@ function sessionEditor(session: string) {
       const group = doc!.groups.find(g => g.id === ref)!, ids = entityNames(group);
       field = {...field, options:ids};
     }
-    return fieldRow(field, changes.get(key(field.path))?.value, value => change(field, value), renderSection);
+    return fieldRow(field, changes.get(key(field.path))?.value, value => change(field, value), renderSection,undefined,scope);
   }
 
   function subsection(title: string, fields: SettingField[], symbol?: string) {
@@ -127,6 +132,43 @@ function sessionEditor(session: string) {
     if (symbol) heading.prepend(icon(symbol));
     block.append(heading, ...fields.map(row));
     return block;
+  }
+
+  function catalogModel(field: SettingField, provider: string) {
+    const wrapper=row(field),input=wrapper.querySelector('input')!,control=input.parentElement!;
+    const picker=node('select'),notice=node('small','config-model-status');
+    const refresh=action('Refresh models',()=>void loadModels(),'config-text-action config-model-refresh');
+    refresh.prepend(icon('restore'));
+    picker.id=input.id;picker.disabled=true;
+    const selected=()=>(changes.get(key(field.path))?.value??field.value) as string;
+    function options(models:CatalogModel[]) {
+      const current=selected();picker.replaceChildren();
+      if(!models.some(model=>model.slug===current)){
+        const saved=node('option','',current+(models.length?' · not in this catalog':''));saved.value=current;saved.disabled=true;picker.append(saved);
+      }
+      for(const model of models){
+        const option=node('option','',model.slug);option.value=model.slug;
+        option.title=model.display_name;picker.append(option);
+      }
+      picker.value=current;
+    }
+    options([]);input.replaceWith(picker);
+    picker.onchange=()=>change(field,picker.value);
+    notice.setAttribute('role','status');control.append(refresh,notice);
+    async function loadModels() {
+      picker.disabled=refresh.disabled=true;notice.textContent='Reading available models…';
+      try {
+        if(changes.has(key(['providers',provider,'codex_subscription','catalog_client_version'])))
+          throw new Error('Save the catalog client version before refreshing models.');
+        const models=await api<CatalogModel[]>(endpoint('/api/models?'+new URLSearchParams({session,provider})));
+        options(models);picker.disabled=!models.length;
+        notice.textContent=models.length?'Save and reopen this Session to apply the selected model and its capabilities.':'This account advertises no models.';
+      } catch(cause) {
+        notice.textContent=cause instanceof Error?cause.message:String(cause);
+      } finally {refresh.disabled=false;}
+    }
+    void loadModels();
+    return wrapper;
   }
 
   function providerFields(name: string, fields: SettingField[]) {
@@ -142,9 +184,13 @@ function sessionEditor(session: string) {
     });
     const mode = auth.get(name) ?? configured?.path[2] ?? 'api_key';
     const subscription = mode === 'codex_subscription' || mode === 'chatgpt_subscription';
-    body.append(subsection('Connection', subscription ? connection.filter(f => f.path[2] === 'model') : connection));
+    const bound = credentials.some(f => f.path[2] === mode && f.path[3] === 'account' && f.configured);
+    const connectionBlock=subsection('Connection',[]);
+    for(const field of subscription?connection.filter(f=>f.path[2]==='model'):connection)
+      connectionBlock.append(mode==='codex_subscription'&&bound&&field.path[2]==='model'?catalogModel(field,name):row(field));
+    body.append(connectionBlock);
     const wrap = node('div', 'config-row'), label = node('div', 'config-caption', 'Credential source');
-    const picker = segments('config-auth-mode', 'Credential source', [...modes].map(id => [id, authLabels[id]]), mode, value => {
+    const picker = segments(scope+'config-auth-mode', 'Credential source', [...modes].map(id => [id, authLabels[id]]), mode, value => {
       auth.set(name, value);
       if (value === 'chatgpt_subscription' || value === 'codex_subscription') {
         // OAuth installs the binding after consent. Selecting a sign-in method is only a view change.
@@ -167,12 +213,12 @@ function sessionEditor(session: string) {
       block.append(account);
       const creation = key(['providers',name]), create = changes.get(creation)?.value != null;
       const login = {session, provider:name, revision:doc!.revision, kind:mode, ...(create ? {create:true} : {})} as const;
-      const bound = credentials.some(f => f.path[2] === mode && f.path[3] === 'account' && f.configured);
       void import('./subscription.js').then(({subscriptionLogin}) => {
         if (account.isConnected) subscriptionLogin(account, login, bound, logins, async connected => {
           // Return through the existing page navigation, preserving this editor and its drafts.
           if (root.isConnected) {
-            at<HTMLAnchorElement>('[data-view=configuration]').click();
+            if(source)source.onAuthorized();
+            else at<HTMLAnchorElement>('[data-view=configuration]').click();
             window.focus();
             selected.set('providers', name);
             if (section !== 'providers') choose('providers');
@@ -181,9 +227,14 @@ function sessionEditor(session: string) {
             if (create && changes.get(creation)?.value != null) changes.delete(creation);
             await load(changes.size ? 'rebase' : 'discard');
           }
-        });
+        },endpoint);
       }).catch(cause => { account.textContent = cause instanceof Error ? cause.message : String(cause); });
-      if (bound) others.push(...credentials.filter(f => f.path[2] === mode && !['account','auth_store'].includes(f.path[3])));
+      if (bound) {
+        const options=credentials.filter(f=>f.path[2]===mode&&!['account','auth_store'].includes(f.path[3]));
+        const catalogVersion=options.find(f=>f.path[3]==='catalog_client_version');
+        if(catalogVersion)block.append(row(catalogVersion));
+        others.push(...options.filter(f=>f!==catalogVersion));
+      }
     } else block.append(...credentials.filter(f => f.path[2] === mode).map(row));
     body.append(block);
     const details = node('details', 'config-advanced'), summary = node('summary', '', 'Protocol and limits');
@@ -210,7 +261,7 @@ function sessionEditor(session: string) {
           selected.set(group.id, server);
           renderSection();
           find<HTMLButtonElement>('.mcp-edit').focus();
-        });
+        },endpoint,scope);
       } catch (cause) {
         error = cause instanceof Error ? cause.message : String(cause);
         updateStatus();
@@ -244,7 +295,7 @@ function sessionEditor(session: string) {
     });
     if (name !== undefined) {
       const label = node('span', '', noun);
-      const picker = segments('config-entity', noun, names.map(id => [id,id]), name, value => {
+      const picker = segments(scope+'config-entity', noun, names.map(id => [id,id]), name, value => {
         selected.set(group.id, value);
         renderSection();
         find('#config-entity input:checked').focus();
@@ -276,7 +327,7 @@ function sessionEditor(session: string) {
       const view = node('div');
       view.append(node('p', '', 'Reading the Agent definition…'));
       body.replaceChildren(view);
-      void api<GuidanceCatalog>('/api/guidance?session=' + encodeURIComponent(session)).then(catalog => {
+      void api<GuidanceCatalog>(endpoint('/api/guidance?session=' + encodeURIComponent(session))).then(catalog => {
         const {rsi} = catalog;
         view.replaceChildren(node('h3', '', catalog.name));
         for (const [label, enabled] of [['RSI',rsi.enabled], ['Persona changes',rsi.persona], ['Method changes',rsi.methods], ['Active improvement',rsi.improvement]] as const) {
@@ -358,7 +409,7 @@ function sessionEditor(session: string) {
     confirm.hidden = true;
     updateStatus();
     try {
-      const next = await api<SessionSettingsDoc>('/api/settings?session=' + encodeURIComponent(session));
+      const next = await api<SessionSettingsDoc>(endpoint('/api/settings?session=' + encodeURIComponent(session)));
       if (mode === 'reopened' && changes.size) {
         // Applying the saved file does not also rebase an unrelated writer's changes.
         stale = next.revision !== doc!.revision;
@@ -402,7 +453,7 @@ function sessionEditor(session: string) {
     message = error = '';
     updateStatus();
     try {
-      const next = await api<SessionSettingsDoc>('/api/settings', 'PUT', {session, revision:doc!.revision, changes:[...changes.values()]});
+      const next = await api<SessionSettingsDoc>(endpoint('/api/settings'), 'PUT', {session, revision:doc!.revision, changes:[...changes.values()]});
       changes.clear();
       auth.clear();
       showDocument(next);
@@ -429,7 +480,7 @@ function sessionEditor(session: string) {
     message = error = '';
     updateStatus();
     try {
-      await api('/api/session', 'POST', {id:session, reopen:true});
+      await api(endpoint('/api/session'), 'POST', {id:session, reopen:true, revision:doc!.revision});
       await load('reopened');
     } catch (cause) {
       error = cause instanceof Error ? cause.message : String(cause);
@@ -481,8 +532,8 @@ export function setupConfiguration(root: HTMLElement) {
   root.classList.add('config-stage');
   const empty = node('section', 'config-empty');
   empty.append(node('h2', '', 'No active session'), node('p', '', 'Open a recent session or start a new one to edit its settings.'));
-  let id: string | null | undefined, current: ReturnType<typeof sessionEditor> | undefined;
-  const drafts = new Map<string, ReturnType<typeof sessionEditor>>();
+  let id: string | null | undefined, current: ReturnType<typeof createSessionConfiguration> | undefined;
+  const drafts = new Map<string, ReturnType<typeof createSessionConfiguration>>();
   root.replaceChildren(node('p', 'config-empty', 'Loading session…'));
 
   window.addEventListener('keydown', event => {
@@ -500,7 +551,7 @@ export function setupConfiguration(root: HTMLElement) {
         current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close();
         if (id && (current?.dirty || current?.signingIn)) drafts.set(id, current);
         id = next;
-        current = id ? drafts.get(id) ?? sessionEditor(id) : undefined;
+        current = id ? drafts.get(id) ?? createSessionConfiguration(id) : undefined;
         if (id) drafts.delete(id);
         root.replaceChildren(current?.root ?? empty);
         if (!root.hidden) current?.show();
