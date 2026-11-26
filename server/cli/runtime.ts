@@ -8,7 +8,7 @@ import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type Runnin
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
 import {modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
-import {historyFromExport} from './session-history.js';
+import {HistoryCache} from './history-cache.js';
 import {TurnDisplay} from './turn-display.js';
 
 const refusals = new Set([
@@ -25,6 +25,7 @@ export class Runtime {
   readonly binary: string;
   readonly project: string;
   readonly config: string;
+  readonly history: HistoryCache;
   private readonly configurations: SessionConfigurations;
   private file?: ConfigurationFile;
   private inheritAgent?: ConfigSnapshot;
@@ -36,7 +37,7 @@ export class Runtime {
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   private known = new Set<string>();
   private display = new TurnDisplay();
-  private samples = new Map<number, {id:string;session:string;role:string;summary?:{text:string}}>();
+  private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
   private runId = '';
   private binding: 'needed' | 'waiting' | 'known' | 'unavailable' = 'needed';
   private child?: ChildProcessWithoutNullStreams;
@@ -51,10 +52,11 @@ export class Runtime {
   private closing = false;
   private pending: Promise<void> = Promise.resolve();
 
-  constructor(binary: string, project: string, config: string, private archive: Archive, private changed: () => void) {
+  constructor(binary: string, project: string, config: string, private archive: Archive, private changed: () => void, history?:HistoryCache) {
     this.binary = realpathSync(binary);
     this.project = realpathSync(project);
     this.config = realpathSync(config);
+    this.history = history ?? new HistoryCache(this.binary,this.project);
     this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project);
   }
 
@@ -62,6 +64,8 @@ export class Runtime {
     if (!this.file) throw new Conflict('Open a session to view its configuration.');
     return this.file;
   }
+
+  get hasConfiguration() { return this.file !== undefined; }
 
   get appliedConfiguration() {
     if (!this.appliedSnapshot || !this.appliedRevision) throw new Conflict('No configuration is applied to this Session.');
@@ -117,9 +121,7 @@ export class Runtime {
       let display = new TurnDisplay();
       try {
         if (id !== null) {
-          const data = await jsonCommand(this.binary, this.project, running.config, ['session', 'export', '--format', 'json', id]);
-          if (data.session_id !== id) throw new BadRequest('Session export returned a different session.');
-          display = new TurnDisplay(historyFromExport(data));
+          display = new TurnDisplay(await this.history.read(id,running.config));
         }
         await this.close();
       } catch (error) {
@@ -273,9 +275,15 @@ export class Runtime {
         const {sample}=this.observedSample(row),event=modelResponse(row);
         this.archive.observeResponse(sample.session,sample.id,event);
         if(event.kind==='reasoning_summary'){
-          if(event.starts_part)sample.summary={text:''};
+          if(event.starts_part)sample.summary={};
           if(!sample.summary)throw new Error('Native summary continuation has no initial part.');
-          sample.summary.text+=event.text;this.display.summary(sample.summary,sample.summary.text);
+          this.display.reasoning(sample.summary,event.text,'summary');
+        }else if(event.kind==='reasoning_delta'){
+          sample.reasoning??={};
+          this.display.reasoning(sample.reasoning,event.text,'reasoning');
+        }else if(event.kind==='reasoning_item'){
+          if(!event.matches_deltas)this.display.reasoning(event,event.text,'reasoning');
+          sample.reasoning=undefined;
         }
         break;
       }

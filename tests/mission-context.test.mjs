@@ -66,7 +66,7 @@ test('map configuration targets its commander and historical bills never open a 
   assert.ok((await board()).workers.every(worker=>!worker.connected),'billing does not open any native Session');
 });
 
-test('map snapshot waits for Session rotation and returns matching worker and settings identities',{
+test('map snapshot remains readable during Session rotation with matching worker and settings identities',{
   skip:!binary&&'Set ECHIDNA_BIN for native configuration verification',timeout:60000,
 },async t=>{
   const demo=await startDemo(binary);
@@ -85,9 +85,12 @@ test('map snapshot waits for Session rotation and returns matching worker and se
   target.runtime.switch=async(...args)=>{entered();await blocked;return originalSwitch(...args);};
   const rotation=command({action:'worker.open',actor:'commander',worker:original.id,new_session:true});
   await started;
-  const reading=control.snapshot();
+  const before=await control.snapshot();
+  const previous=before.workers.find(row=>row.id===original.id);
+  assert.equal(previous.session,original.session);
+  assert.equal(previous.settings.session,original.session);
   release();
-  const [rotated,snapshot]=await Promise.all([rotation,reading]);
+  const rotated=await rotation,snapshot=await control.snapshot();
   const worker=snapshot.workers.find(row=>row.id===original.id);
   assert.notEqual(rotated.session,original.session);
   assert.equal(worker.session,rotated.session);

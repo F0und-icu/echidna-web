@@ -19,7 +19,9 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
 
   function position() {
     if (!panel.matches(':popover-open') || !anchor) return;
-    const rect = anchor.getBoundingClientRect();
+    // Keep every model/display control reachable when the composer wraps on mobile.
+    const rect = (anchor.closest('.composer-options') ?? anchor).getBoundingClientRect();
+    panel.style.maxHeight = Math.max(0, Math.max(rect.top, innerHeight - rect.bottom) - 16) + 'px';
     panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8)) + 'px';
     const above = rect.top - panel.offsetHeight - 8;
     panel.style.top = (above >= 8 ? above : Math.max(8, Math.min(rect.bottom + 8, innerHeight - panel.offsetHeight - 8))) + 'px';

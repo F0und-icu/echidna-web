@@ -9,6 +9,93 @@ const timelinePath = '/assets/conversation/timeline.js';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64');
 const isOpen = (locator: Locator) => locator.evaluate(el => (el as HTMLDetailsElement).open);
 
+export async function markdownReasoningChecks(page: Page, screenshots?: string) {
+  const toggle = page.locator('.composer-options .reasoning-toggle').first();
+  assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'model thinking is visible by default');
+  const source = '# Result\n\n**Verified** and *ready* with `inline`.\n\n- First\n- Second\n\n| Check | Result |\n| --- | --- |\n| Product | 667 |\n\n[Safe](https://example.com) [Unsafe](javascript:alert(1))\n\n<img src="https://example.invalid/injected">\n\n![Description only](https://example.invalid/image.png)\n\n~~~js\nconst product = 23 * 29;\n~~~\n';
+  await page.evaluate(async ({path, source}) => {
+    const {createConversationRenderer}: Renderer = await import(path);
+    const log = document.createElement('div');
+    log.id = 'markdown-reasoning-test';
+    log.className = 'conversation-log';
+    log.style.cssText = 'position:fixed;inset:20px;z-index:1000;background:white;overflow:auto';
+    document.body.append(log);
+    const messages: Message[] = [
+      {role:'user', text:'Check **Markdown**.', time:null, state:null},
+      {role:'summary', text:'## Plan\n\n- **Read** the result.\n- Verify the output.', time:null, state:null},
+      {role:'reasoning', text:'Compare `23 * 29` with the **tool output**.', time:null, state:null},
+      {role:'tool', name:'run_command', call_id:'markdown-test', stage:'requested', text:'{}', time:null, state:null},
+      {role:'assistant', text:source, time:'2026-11-26T00:00:00Z', state:'draft'},
+    ];
+    const render = createConversationRenderer(log, {onError: error => { throw error; }});
+    Object.assign(log, {render, messages});
+    render(messages, {session:'markdown-test', switched:true, ready:false, connected:true});
+  }, {path:timelinePath, source});
+  const fixture = page.locator('#markdown-reasoning-test'), activity = fixture.locator('.chat-activity');
+  try {
+    assert.ok(await isOpen(activity), 'new thinking-bearing activity opens by default');
+    assert.equal(await fixture.locator('.chat-entry.user strong').last().textContent(), 'Markdown');
+    const output = fixture.locator('.chat-entry.assistant');
+    assert.equal(await output.locator('h1').textContent(), 'Result');
+    assert.ok(await output.locator('.chat-prose p strong').evaluate(strong => getComputedStyle(strong).fontSize === getComputedStyle(strong.parentElement!).fontSize), 'inline emphasis keeps the body text size');
+    assert.equal(await output.locator('li').count(), 2);
+    assert.equal(await output.locator('table tbody td').last().textContent(), '667');
+    assert.equal(await output.locator('a').count(), 1, 'unsafe URL schemes stay literal');
+    assert.equal(await output.locator('img,script').count(), 0, 'raw HTML and images never load resources');
+    assert.match((await output.textContent())!, /Description only/);
+    const reasoning = fixture.locator('.reasoning-summary');
+    assert.equal(await reasoning.count(), 2);
+    assert.equal(await reasoning.first().locator('h2').textContent(), 'Plan');
+    assert.equal(await reasoning.last().locator('strong').last().textContent(), 'tool output');
+    await screenshot(page, screenshots, 'conversation-markdown.png');
+    const code = output.locator('.chat-code-block');
+    await code.locator('.code-copy').click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'const product = 23 * 29;\n');
+    const retained = await fixture.evaluate(element => {
+      const log = element as HTMLElement & {render: ReturnType<Renderer['createConversationRenderer']>; messages: Message[]};
+      const prose = log.querySelector('.chat-entry.assistant .chat-prose')!, code = log.querySelector('.chat-entry.assistant .chat-code-block')!;
+      const strong = prose.querySelector('strong')!;
+      const selection = window.getSelection()!, range = document.createRange();
+      range.selectNodeContents(strong);selection.removeAllRanges();selection.addRange(range);
+      log.render(log.messages, {session:'markdown-test', switched:false, ready:false, connected:true});
+      const selected = selection.toString();
+      log.messages = log.messages.map(message => message.role === 'assistant' ? {...message, text:message.text.replace('const product = 23 * 29;\n', 'const product = 23 * 29;\nconsole.log(product);\n')} : message);
+      log.render(log.messages, {session:'markdown-test', switched:false, ready:false, connected:true});
+      return {selected, prose:prose === log.querySelector('.chat-entry.assistant .chat-prose'), code:code === log.querySelector('.chat-entry.assistant .chat-code-block')};
+    });
+    assert.deepEqual(retained, {selected:'Verified', prose:true, code:true}, 'unchanged Markdown and streaming code retain their DOM');
+    await code.locator('.code-copy').click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'const product = 23 * 29;\nconsole.log(product);\n');
+    // The fixture overlays the real composer; exercise the real preference without moving the reader.
+    await toggle.evaluate(button => (button as HTMLButtonElement).click());
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.ok(!await reasoning.first().isVisible());
+    assert.ok(await fixture.locator('.tool-record').isVisible(), 'hiding thinking keeps tool activity available');
+    await toggle.evaluate(button => (button as HTMLButtonElement).click());
+    assert.ok(await reasoning.first().isVisible());
+    await activity.locator(':scope > summary').click();
+    assert.ok(!await isOpen(activity));
+    await fixture.evaluate(element => {
+      const log = element as HTMLElement & {render: ReturnType<Renderer['createConversationRenderer']>; messages: Message[]};
+      log.render(log.messages, {session:'markdown-test', switched:false, ready:true, connected:true});
+    });
+    await toggle.evaluate(button => (button as HTMLButtonElement).click());
+    await toggle.evaluate(button => (button as HTMLButtonElement).click());
+    assert.ok(!await isOpen(activity), 'refresh and display changes preserve a manual disclosure choice');
+    const order = await fixture.evaluate(element => {
+      const log = element as HTMLElement & {render: ReturnType<Renderer['createConversationRenderer']>};
+      const frame: ToolFrame = {role:'tool', name:'read_file', call_id:'ordered', stage:'started', text:'{}', time:null, state:null};
+      log.render([
+        {role:'reasoning', text:'First reasoning.', time:null, state:null}, frame,
+        {role:'assistant', text:'Intermediate answer.', time:null, state:null},
+        {role:'reasoning', text:'Later reasoning.', time:null, state:null}, {...frame, stage:'recorded'},
+      ], {session:'ordered', switched:true, ready:true, connected:true});
+      return [...log.querySelectorAll('.reasoning-summary,.chat-entry,.tool-record')].map(row => row.classList.contains('tool-record') ? 'tool' : row.classList.contains('chat-entry') ? 'assistant' : row.querySelector('.reasoning-body')!.textContent!.trim());
+    });
+    assert.deepEqual(order, ['First reasoning.', 'tool', 'assistant', 'Later reasoning.', 'tool'], 'activity segments preserve observed reasoning, answer, and tool frame order');
+  } finally { await fixture.evaluate(element => element.remove()); }
+}
+
 export async function selectionChecks(page: Page) {
   const live = (await state(page)).messages.find((m): m is ActivityMessage =>
     m.role === 'activity' && m.kind === 'sample' && m.provider_role === 'task selection');
@@ -139,6 +226,7 @@ export async function outputStateChecks(page: Page) {
 }
 
 export async function conversationChecks(page: Page, screenshots?: string) {
+  await markdownReasoningChecks(page, screenshots);
   await submit(page, 'Run the two release checks and show the JSON result.');
   const code = page.locator('.chat-entry.assistant .chat-code-block');
   await code.waitFor();
@@ -152,9 +240,9 @@ export async function conversationChecks(page: Page, screenshots?: string) {
   const summary = page.locator('.reasoning-summary');
   assert.match((await summary.textContent())!, /I will compare both command results before reporting the release status/);
   const activity = summary.locator('xpath=ancestor::details[contains(@class,"chat-activity")]');
-  assert.ok(!await isOpen(activity));
-  await activity.locator(':scope > summary').click();
+  assert.ok(await isOpen(activity));
   assert.ok(await isOpen(activity) && await activity.locator('.activity-sample').count());
+  await screenshot(page, screenshots, 'conversation-thinking.png');
   await commandOutputChecks(page);
   if (screenshots) {
     const child = page.locator('.subcommand').first();

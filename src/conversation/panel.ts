@@ -5,6 +5,7 @@ import {createConversationRenderer, updateSelectionProgress} from './timeline.js
 import {api} from '../api.js';
 import {at, icon} from '../dom.js';
 import {effortLabel} from '../configuration/fields.js';
+import {reasoningDisplayToggle} from './reasoning-display.js';
 
 export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
   let state: WorkspaceState | undefined, online = false, acting = false;
@@ -30,6 +31,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   const removeImage = at<HTMLButtonElement>('button', draft);
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
+  options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
   let picker: ReturnType<typeof import('./model-picker.js').setupModelPicker> | undefined;

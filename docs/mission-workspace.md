@@ -515,3 +515,55 @@ the removed relay dependency. Build and all type checks passed; all 95 backend
 tests passed with no skips, followed by the complete desktop/mobile browser
 suite using that exact native binary and the local deterministic Provider.
 These are offline integration results, not real subscription acceptance.
+
+## Conversation loading and streamed Markdown
+
+The subsequent live recovery exposed a read-path problem: a board request waited
+behind native Session restore in the mutation queue. Each streamed display event
+also synchronously read and parsed the coordinator state, and historical readers
+repeated native exports. Board/settings reads now capture a coherent revision
+without waiting for a mutation. Configuration binding remains explicitly
+unavailable until observed; the UI never substitutes another model during that
+interval. Coordinator scans run at Session, readiness and Turn boundaries;
+ordinary output still notifies the browser.
+
+One per-project display cache shares exports between history inspection and
+Session startup. It merges reads of the same source version and retains at most
+four Session projections. Session and Research file identity, size and timestamps
+invalidate a projection, including changes during export. Each caller receives
+its own messages. Failed reads remain errors and are not cached. This does not
+cache execution or replace native Resume validation; a cold export and native
+restore can still require a full source replay.
+
+Conversation answers and model-provided reasoning use the existing safe Markdown
+renderer, retaining exact code Copy and streaming disclosure state. The Thinking
+control beside Text/Vision is a shared browser display preference, initially on;
+it does not alter reasoning effort or request settings. Plaintext observations
+and public summaries remain transient display content rather than native
+Conversation History. Historical observations remain available in Requests.
+Interleaved answer, reasoning and tool segments retain their order and terminal
+state. Adjacent Response summary parts are rendered as paragraphs in one region;
+text fragments join continuously, while tool/error boundaries remain visible.
+
+Focused cache tests prove one export for concurrent reads and startup reuse,
+invalidation on both source streams, caller isolation, bounded retention and
+visible errors. A blocked native restore no longer blocks board reads, and 100
+display deltas produce 100 notifications with zero coordinator-state reads.
+An independent read-only review approved the runtime, cache and response grouping
+after both directions of interleaved-output ordering were corrected. Frontend
+checks cover safe Markdown, code copying, retained selection, manual folding,
+display preference persistence, and unavailable-to-ready settings transitions.
+The final isolated backend suite passed all 102 tests with no skips. Build, all
+type checks and the complete desktop/mobile browser suite passed. The browser
+run also found and verified a correction for model menus covering wrapped
+composer controls; long catalogs now scroll within the available viewport area.
+Two existing browser assertions were corrected to identify the panel title
+independently of Markdown headings and wait for configuration reload completion.
+These checks use the deterministic local Provider; subscription acceptance is
+recorded separately.
+
+Lean review: no new dependency, native behavior, durable conversation authority,
+retry layer or provider router. The bounded cache addresses observed repeat
+exports; source identity checks retain the existing file validation boundary.
+Unavailable-settings checks address an actual intermediate restore state, and
+stream segmentation preserves observed order instead of guessing a later merge.

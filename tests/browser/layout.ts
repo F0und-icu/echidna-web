@@ -136,7 +136,7 @@ export async function desktopLayout(page: Page) {
   const topPanel = () => page.evaluate(({x,y}) =>
     document.elementFromPoint(x,y)?.closest<HTMLElement>('[data-panel]')?.dataset.panel, overlap);
   assert.equal(await topPanel(), 'requests', 'dragged card is accessible on top of the overlap');
-  await page.locator(panel('conversation') + ' h2').click();
+  await page.locator('#conversation-title').click();
   assert.equal(await topPanel(), 'conversation', 'clicking the exposed card brings it forward');
   await page.locator(panel('requests') + ' .resize-panel[data-edge=s]').click();
   // Drop the header into the empty space left behind in the original lower row.

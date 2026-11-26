@@ -19,7 +19,7 @@ export interface ActivityMessage extends MessageBase {
 }
 
 export interface SummaryMessage extends MessageBase {
-  role: 'summary';
+  role: 'summary' | 'reasoning';
 }
 
 export interface ToolFrame extends MessageBase {

@@ -37,6 +37,12 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await dialog.getByRole('button',{name:'Start commander',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   await page.getByLabel('Message to main Session',{exact:true}).waitFor();
+  const thinking = page.locator('.mission-model-controls .reasoning-toggle');
+  assert.equal(await thinking.getAttribute('aria-pressed'), 'true');
+  await thinking.click();
+  assert.equal(await thinking.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.locator('#conversation-content .reasoning-toggle').getAttribute('aria-pressed'), 'false', 'both conversation entrances share the display preference');
+  await thinking.click();
   await page.getByRole('button',{name:'Task map',exact:true}).click();
   await page.locator('.mission-task[data-state=accepted]').nth(1).waitFor({timeout:90000});
   const readerHeight=(await page.locator('[data-mission-window=reader]').boundingBox())!.height;
@@ -111,7 +117,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.locator('.mission-transcript .chat-entry').first().waitFor();
   assert.equal(await page.locator('.mission-handoff').first().evaluate(el=>(el as HTMLDetailsElement).open),false,'structured assignments start compact with the original handoff available');
   const activity=page.locator('.mission-transcript .chat-activity').first();
-  await activity.locator(':scope > summary').click();
+  if(!await activity.evaluate(el=>(el as HTMLDetailsElement).open))await activity.locator(':scope > summary').click();
   const tool=activity.locator('.tool-record').first();await tool.locator(':scope > summary').click();
   await tool.locator('.stream-region[data-stream=stdout]').waitFor();
   assert.equal(await tool.locator('.output-exit').textContent(),'Exit 0');

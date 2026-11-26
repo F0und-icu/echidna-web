@@ -57,25 +57,28 @@ export function promptMessages(rawBody:string|null):PromptMessage[] {
   return messages;
 }
 
-/** Coalesce adjacent deltas only; summaries and complete reasoning have distinct identities. */
+/** Join adjacent response content while preserving tool/error boundaries and summary paragraphs. */
 export function responseMessages(events:readonly ModelResponse[]):PromptMessage[] {
   const messages:PromptMessage[]=[];
   let previousKind:ModelResponse['kind']|undefined;
   for(const [i,event] of events.entries()){
     if(event.kind==='reasoning_item'&&event.matches_deltas){previousKind=event.kind;continue;}
     const previous=messages.at(-1);
-    const append=previous&&previousKind===event.kind&&
-      (event.kind==='text_delta'||event.kind==='reasoning_delta'||(event.kind==='reasoning_summary'&&!event.starts_part));
-    if(append)previous.text+=event.text;
-    else if(event.kind==='response_status')messages.push(block('response:'+i,'HTTP '+event.status,
+    if(event.kind==='response_status')messages.push(block('response:'+i,'HTTP '+event.status,
       'Response status only; the sample outcome is recorded separately.','text',true));
     else if(event.kind==='response_error'){
       const labels={http_error:'HTTP error body',protocol_rejected:'Protocol rejection',provider_rejected:'Provider rejection',omitted:'Response content omitted'};
       messages.push(block('response:'+i,labels[event.category],event.text,'text'));
     }
     else if(event.kind==='tool_call')messages.push(block('response:'+i,'Tool call · '+event.call.name,json(event.call),'json',true));
-    else messages.push(block('response:'+i,event.kind==='text_delta'?'Assistant':event.kind==='reasoning_summary'?'Reasoning summary':
-      event.kind==='reasoning_item'?'Reasoning · complete item':'Reasoning · deltas',event.text,'markdown',event.kind!=='text_delta'));
+    else {
+      const role=event.kind==='text_delta'?'Assistant':event.kind==='reasoning_summary'?'Reasoning summary':'Reasoning';
+      if(previous?.role===role){
+        const newParagraph=event.kind==='reasoning_summary'?event.starts_part:
+          event.kind==='reasoning_item'||(event.kind==='reasoning_delta'&&previousKind==='reasoning_item');
+        previous.text+=(newParagraph?'\n\n':'')+event.text;
+      }else messages.push(block('response:'+i,role,event.text,'markdown',event.kind!=='text_delta'));
+    }
     previousKind=event.kind;
   }
   return messages;

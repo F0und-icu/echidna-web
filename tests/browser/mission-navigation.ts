@@ -134,6 +134,8 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
   assert.equal(await limit.inputValue(),draft,'the main draft survives an Overview visit');
   await reader.getByRole('button',{name:'Reload from disk',exact:true}).click();
   await reader.getByRole('button',{name:'Discard edits',exact:true}).click();
+  // Save is also disabled while the replacement document is still loading.
+  await reader.getByRole('button',{name:'Reload from disk',exact:true,disabled:false}).waitFor();
   await reader.getByRole('button',{name:'Save changes',exact:true,disabled:true}).waitFor();
   assert.equal(await limit.inputValue(),original);
   await reopenNavigationCheck(page,commander,child,previous,mission.id);

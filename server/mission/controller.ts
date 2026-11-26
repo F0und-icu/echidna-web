@@ -6,7 +6,7 @@ import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {Runtime} from '../cli/runtime.js';
 import {jsonCommand} from '../cli/process.js';
 import {providerModels} from '../cli/model-catalog.js';
-import {historyFromExport} from '../cli/session-history.js';
+import {HistoryCache} from '../cli/history-cache.js';
 import {Archive} from '../storage/archive.js';
 import {ConfigurationFile} from '../storage/configuration.js';
 import {configuredMemory} from '../storage/memory.js';
@@ -22,7 +22,7 @@ import {boolean,identifier,member,object,optionalText,strings,text} from './inpu
 import {controlCli,provision,writeContext} from './provision.js';
 import {evidence,metrics,submittedReport,verifyReport} from './reports.js';
 
-type Connection={workbench:Workbench;runtime:Runtime;archive:Archive};
+type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string};
 const now=()=>new Date().toISOString();
 const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
 const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='queued';
@@ -39,6 +39,7 @@ export class MissionControl {
   readonly store:MissionStore;
   private readonly root:string;
   private readonly connections=new Map<string,Connection>();
+  private readonly histories=new Map<string,HistoryCache>();
   private readonly outputs=new Map<string,CommandOutput>();
   private readonly ledgers=new Map<string,TaskLedger>();
   private readonly waiters=new Set<()=>void>();
@@ -120,30 +121,35 @@ export class MissionControl {
     return runtime?.session?runtime.configuration:new ConfigurationFile(worker.config,this.workbench.runtime.binary,worker.project);
   }
   async settings(id:string) {
-    const worker=this.worker(id),connection=this.connections.get(id);
+    return this.workerSettings(this.worker(id));
+  }
+  private workerSettings(worker:Worker) {
+    const connection=this.connections.get(worker.id);
     if(connection?.runtime.session)return connection.workbench.composer(connection.runtime.session);
     const file=this.file(worker);
     return composerSettings(file,worker.session??'',file.read().revision);
   }
   snapshot():Promise<MissionSnapshot> {
-    // Session rotation and its worker binding must settle before reading their settings.
-    return this.queue(()=>this.readSnapshot());
+    return this.readSnapshot();
   }
   private async readSnapshot():Promise<MissionSnapshot> {
-    const data=this.store.read();
+    const data=this.store.read(),revision=this.store.revision,events=this.store.events(Math.max(0,revision-100));
     const states=new Map([...this.connections].map(([id,connection])=>[id,connection.runtime.state()]));
     for(const attempt of data.attempts){const current=states.get(attempt.worker);
       if(attempt.ended===null&&current?.session===attempt.session)attempt.usage=current.usage.filter(row=>!attempt.baselineAudits.includes(row.audit_id));}
-    const workers=await Promise.all(data.workers.map(async worker=>{
-      const state=states.get(worker.id);
+    // Capture all inputs before awaiting: a long native restore must not hold board reads.
+    const workers=Promise.all(data.workers.map(async worker=>{
+      const state=states.get(worker.id),runtime=this.connections.get(worker.id)?.runtime;
       const latest=state?.messages.findLast(row=>row.role==='tool'||row.role==='activity'||row.role==='system');
       return {...worker,connected:state?.connected??false,ready:state?.ready??false,
         recoveryRequired:['cancelled','stopped'].includes(this.connections.get(worker.id)?.runtime.lastTurn??''),
-        activity:state?.ready?'Ready for input':latest?.text??'Not connected',activityTime:latest?.time??null,settings:await this.settings(worker.id)};
+        activity:state?.ready?'Ready for input':latest?.text??'Not connected',activityTime:latest?.time??null,
+        settings:runtime?.session&&!runtime.hasConfiguration?null:await this.workerSettings(worker)};
     }));
     const file=this.sourceConfiguration();
-    return {...data,workers,revision:this.store.revision,events:this.store.events(Math.max(0,this.store.revision-100)),sourceProject:this.workbench.runtime.project,
-      controlCommand:[process.execPath,controlCli],defaults:await composerSettings(file,'',file.read().revision)};
+    const defaults=composerSettings(file,'',file.read().revision);
+    return {...data,workers:await workers,revision,events,sourceProject:this.workbench.runtime.project,
+      controlCommand:[process.execPath,controlCli],defaults:await defaults};
   }
   wait(after:number,mission:string|undefined,timeout:number,signal:AbortSignal) {
     const read=()=>this.store.events(after,mission);
@@ -163,8 +169,7 @@ export class MissionControl {
     if(selected===null) return {worker:id,session:null,messages:[]};
     if(!worker.sessions.includes(selected))throw new BadRequest('This Session does not belong to the selected worker.');
     if(runtime?.session===selected)return {worker:id,...runtime.state()};
-    const exported=await jsonCommand(this.workbench.runtime.binary,worker.project,worker.config,['session','export','--format','json',selected]);
-    return {worker:id,session:selected,messages:historyFromExport(exported)};
+    return {worker:id,session:selected,messages:await this.history(worker).read(selected,worker.config)};
   }
   async artifact(reportId:string,index:number) {
     const report=member(this.store.read().reports,reportId,'report'),artifact=report.artifacts[index];
@@ -221,7 +226,7 @@ export class MissionControl {
     if(!connection) {
       await writeContext(worker,this.origin,this.workbench.runtime.project);
       const archive=new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'));
-      const workbench=new Workbench(this.workbench.runtime.binary,worker.project,worker.config,archive,this.workbench.demo,()=>this.observed(worker.id));
+      const workbench=new Workbench(this.workbench.runtime.binary,worker.project,worker.config,archive,this.workbench.demo,()=>this.observed(worker.id),this.history(worker));
       const runtime=workbench.runtime;
       connection={workbench,runtime,archive};this.connections.set(worker.id,connection);
       try {await runtime.discover();}
@@ -230,6 +235,11 @@ export class MissionControl {
     await connection.workbench.switch(newSession?null:worker.session);
     if(connection.runtime.agentId!==worker.id||connection.runtime.effectiveScope!=='agent')throw new Conflict('The native Session does not match this worker identity and memory scope.');
     return connection;
+  }
+  private history(worker:Worker) {
+    let history=this.histories.get(worker.id);
+    if(!history){history=new HistoryCache(this.workbench.runtime.binary,worker.project);this.histories.set(worker.id,history);}
+    return history;
   }
   private async configure(worker:Worker,selection:Record<string,unknown>) {
     const current=await this.settings(worker.id),file=this.file(worker);
@@ -259,7 +269,10 @@ export class MissionControl {
   private observed(id:string) {
     if(this.closing)return;
     const connection=this.connections.get(id);if(!connection)return;
-    const runtime=connection.runtime,data=this.store.read(),worker=member(data.workers,id,'worker');
+    const runtime=connection.runtime,boundary=JSON.stringify([runtime.session,runtime.active,runtime.ready,runtime.lastTurn]);
+    if(connection.observed===boundary){this.workbench.events.changed();return;}
+    connection.observed=boundary;
+    const data=this.store.read(),worker=member(data.workers,id,'worker');
     if(runtime.session&&worker.session!==runtime.session) {
       this.update('session.bound','Bound Session '+runtime.session,{worker:id},next=>{
         const selected=member(next.workers,id,'worker');selected.session=runtime.session;

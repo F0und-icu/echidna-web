@@ -64,6 +64,16 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390&&bounds.y>=0&&bounds.y+bounds.height<=844);
     assert.equal(await input.inputValue(),'Preserve this catalog selection draft.');
     await screenshot(page,folder,'composer-catalog.png');
+    await page.keyboard.press('Escape');
+    models.push(...Array.from({length:16},(_,i)=>({...models[1],slug:'catalog-extra-'+i})));
+    await page.setViewportSize({width:390,height:600});
+    await text.tap();await picker.getByRole('button',{name:'catalog-extra-15',exact:true}).waitFor();
+    const controls=(await composer.locator('.composer-options').boundingBox())!,menu=(await picker.boundingBox())!;
+    assert.ok(menu.y+menu.height<=controls.y||menu.y>=controls.y+controls.height,'long catalogs scroll outside the model controls');
+    assert.ok(await picker.evaluate(element=>element.scrollHeight>element.clientHeight),'a long catalog uses its own scroll region');
+    await vision.tap();await lens.getByRole('button',{name:'High',exact:true,pressed:true}).waitFor();
+    await text.tap();await picker.getByRole('button',{name:'catalog-image',exact:true,pressed:true}).waitFor();
+    await screenshot(page,folder,'composer-catalog-short-mobile.png');
     await page.keyboard.press('Escape');await page.setViewportSize({width:1672,height:941});
     const settings:SessionSettingsDoc=await (await page.request.get('/api/settings',{params:{session}})).json();
     const prefix=['providers','primary'];

@@ -1,6 +1,7 @@
 import {node as el} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
 import { richText } from './rich-text.js';
+import {showActivityReasoning} from './reasoning-display.js';
 import { frameState, sameEvent, updateTool } from './tool-activity.js';
 import type { Message, ChatMessage } from '../../shared/conversation.js';
 import type { Options, ListChildren, OnError, ReadOutput, Row, SessionView, Timeline, ToolElement, ToolRecord } from './types.js';
@@ -29,12 +30,10 @@ function project(messages: Message[]) {
   const openTools = new Map<string, ToolRecord>();
   for (const msg of messages) {
     if (msg.role === 'user') {
-      activity = undefined;
-      openTools.clear();
       command = msg.text.startsWith('/') && !msg.text.includes('\n');
       stopped = false;
     }
-    if (msg.role === 'tool' || msg.role === 'activity' || msg.role === 'summary') {
+    if (msg.role === 'tool' || msg.role === 'activity' || msg.role === 'summary' || msg.role === 'reasoning') {
       if (!activity) {
         activity = {role:'timeline', items:[]};
         rows.push(activity);
@@ -62,6 +61,8 @@ function project(messages: Message[]) {
       if (!notice && !reply) continue;
     } else if (msg.role !== 'assistant' && msg.role !== 'user') continue;
     rows.push(msg);
+    activity = undefined;
+    openTools.clear();
   }
   return rows;
 }
@@ -69,12 +70,13 @@ function project(messages: Message[]) {
 function activityCard() {
   const box = el('details', 'chat-activity');
   const heading = el('summary', 'activity-head');
+  heading.onclick = () => { box.dataset.manualDisclosure = 'true'; };
   heading.append(el('strong', '', 'Activity'), el('span', 'activity-count'));
   box.append(heading, el('div', 'activity-list'));
   return box;
 }
 
-function updateActivity(box: Element, group: Timeline, old: Timeline | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
+function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline | undefined, onError: OnError, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
   let calls = 0, samples = 0, problem = false, latest = '';
   const list = box.lastElementChild!;
   group.items.forEach((item, i) => {
@@ -95,11 +97,17 @@ function updateActivity(box: Element, group: Timeline, old: Timeline | undefined
       const sample = item.role === 'activity' && item.kind === 'sample';
       if (sample) samples++;
       problem ||= attention.has(item.state || '');
-      latest = item.role === 'summary' ? 'Reasoning summary' : item.text;
+      latest = item.role === 'summary' ? 'Reasoning summary' : item.role === 'reasoning' ? 'Model reasoning' : item.text;
       if (sameEvent(previous, item)) return;
-      if (item.role === 'summary') {
+      if (item.role === 'summary' || item.role === 'reasoning') {
+        if (existing && previous?.role === item.role) {
+          richText(existing.lastElementChild!, item.text, onError);
+          return;
+        }
         view = el('section', 'reasoning-summary');
-        view.append(el('strong', '', 'Reasoning summary'), el('div', '', item.text));
+        const body = el('div', 'reasoning-body');
+        richText(body, item.text, onError);
+        view.append(el('strong', '', latest), body);
       } else {
         view = el('div', sample ? 'activity-sample' : 'activity-notice');
         view.append(el('span', '', item.text));
@@ -112,8 +120,9 @@ function updateActivity(box: Element, group: Timeline, old: Timeline | undefined
   const summary = box.querySelector('.activity-count')!;
   let count = [samples ? samples + (samples === 1 ? ' model request' : ' model requests') : '',
     calls ? calls + (calls === 1 ? ' tool call' : ' tool calls') : ''].filter(Boolean).join(' · ');
-  const hasSummary = group.items.some(item => item.role === 'summary');
-  if (hasSummary) count = [count, 'Summary'].filter(Boolean).join(' · ');
+  const hasReasoning = group.items.some(item => item.role === 'summary' || item.role === 'reasoning');
+  if (hasReasoning) count = [count, 'Thinking'].filter(Boolean).join(' · ');
+  showActivityReasoning(box, hasReasoning);
   summary.textContent = problem ? [count, 'Needs attention'].filter(Boolean).join(' · ') : group.live ? latest : count || latest;
   summary.classList.toggle('attention', problem);
 }
@@ -144,8 +153,8 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
         if (item.role === 'timeline') {
           item.live = connected && !ready && i > lastUser;
           const reuse = old?.role === 'timeline';
-          const card = reuse ? existing : activityCard();
-          updateActivity(card, item, reuse ? old : undefined, onReadOutput, onListChildren);
+          const card = reuse ? existing as HTMLDetailsElement : activityCard();
+          updateActivity(card, item, reuse ? old : undefined, onError, onReadOutput, onListChildren);
           if (!reuse) {
             if (existing) existing.replaceWith(card);
             else transcript.append(card);

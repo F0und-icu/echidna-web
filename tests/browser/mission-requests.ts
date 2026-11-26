@@ -69,7 +69,8 @@ export async function requestRaceChecks(page:Page) {
     ['second',[
       {kind:'reasoning_delta',text:'Recorded reasoning'},
       {kind:'reasoning_item',text:'Recorded reasoning',matches_deltas:true},
-      {kind:'reasoning_summary',text:'Distinct summary.',starts_part:true},
+      {kind:'reasoning_summary',text:'**First summary.**',starts_part:true},
+      {kind:'reasoning_summary',text:'Second summary.',starts_part:true},
       {kind:'tool_call',call:{call_id:'second-call',name:'read_file',arguments:{path:'notes.md'}}},
       {kind:'text_delta',text:'Second response\n\n'+Array.from({length:40},(_,i)=>'Recorded paragraph '+i+'.').join('\n\n')},
     ]],['sample',[]],['legacy',[]],['denied',[{kind:'response_status',status:401},
@@ -119,9 +120,14 @@ export async function requestRaceChecks(page:Page) {
     await fixture.getByRole('tab',{name:'Response',exact:true}).click();
     await fixture.locator('.request-data').getByText('Second response',{exact:true}).waitFor();
     assert.doesNotMatch(await fixture.locator('.request-response-view').innerText(),/First Session response/);
-    const reasoning=fixture.locator('.observation-fold').filter({has:fixture.locator('summary',{hasText:'Reasoning · deltas'})});
+    const reasoning=fixture.locator('.observation-fold').filter({has:fixture.getByText('Reasoning',{exact:true})});
     await reasoning.locator('summary').click();
     assert.equal(await fixture.locator('.request-response-view').getByText('Recorded reasoning',{exact:true}).count(),1,'a matching complete reasoning item is not duplicated');
+    const summaries=fixture.locator('.observation-fold').filter({has:fixture.getByText('Reasoning summary',{exact:true})});
+    assert.equal(await summaries.count(),1,'summary parts share one continuous Markdown region');
+    await summaries.locator('summary').click();
+    assert.equal(await summaries.locator('strong').textContent(),'First summary.');
+    assert.equal(await summaries.locator('p').count(),2);
     const reasoningNode=await reasoning.elementHandle();
     await fixture.locator('.request-data').getByText('Second response',{exact:true}).evaluate(el=>{
       const selection=getSelection()!,text=el.firstChild!;selection.setBaseAndExtent(text,0,text,6);

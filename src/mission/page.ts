@@ -11,6 +11,7 @@ import type {CatalogModel} from '../../shared/model-catalog.js';
 import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
 import {createConversationRenderer} from '../conversation/timeline.js';
+import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {createMissionMap,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
 import {renderMarkdown} from '../guidance/markdown.js';
@@ -218,6 +219,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   function newMission() {
     const commander=state!.workers.find(worker=>worker.commander);missionModelWorker=commander?.id;
+    if(commander&&!commander.settings){onError(new Error('The main Session is still opening. Its model settings must be available before starting a mission.'));return;}
     missionDraft=structuredClone(commander?.settings??state!.defaults);describeMissionModel();
     const model=node('div','mission-field mission-new-model');model.append(node('span','','Commander model'),missionModelChoice);
     const parallel=field('parallelism','Parallel workers',false,'3');parallel.querySelector('input')!.type='number';
@@ -236,17 +238,19 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     dialog.append(missionModelHost);
   }
   function configure(worker:WorkerView,role:'text'|'vision'='text') {
+    const settings=worker.settings;
+    if(!settings){onError(new Error('Session model settings are not available while this Session is opening.'));return;}
     dialog.classList.remove('mission-dialog-reader','mission-dialog-configuration','mission-dialog-billing');
     dialog.replaceChildren();const heading=node('header');heading.append(node('h2','',worker.name+' · models'),button('Close',()=>dialog.close(),'mission-dialog-close'));
     const tabs=node('div','mission-actions'),body=node('div','mission-model-options'),status=node('p','mission-form-error');
     tabs.append(button('Text model',()=>configure(worker,'text')),button('Vision model',()=>configure(worker,'vision')));
     dialog.append(heading,tabs,body,status);dialog.scrollTop=0;
     status.textContent='Reading available models…';
-    void readModelCatalogs(worker.settings!,role,async provider=>await command({action:'worker.models',worker:worker.id,provider}) as CatalogModel[])
+    void readModelCatalogs(settings,role,async provider=>await command({action:'worker.models',worker:worker.id,provider}) as CatalogModel[])
       .then(catalogs=>{
         if(!body.isConnected)return;
         status.textContent='';
-        modelOptions(body,worker.settings!,role,async selection=>{
+        modelOptions(body,settings,role,async selection=>{
           body.inert=true;
           try{await command({action:'worker.configure',worker:worker.id,selection});if(dialog.open&&body.isConnected)configure(state!.workers.find(w=>w.id===worker.id)!,role);}
           catch(error){if(dialog.open&&body.isConnected){status.textContent=error instanceof Error?error.message:String(error);body.inert=false;}else onError(error);}
@@ -595,6 +599,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';input.oninput=()=>drafts.set(draftKey,input.value);send.type='submit';
         const options=node('div','composer-options mission-model-controls'),row=node('div','mission-compose-input');
         for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
+        options.append(reasoningDisplayToggle(onError));
         row.append(input,send);composer.append(row,options,note,error);
         composer.onsubmit=async event=>{event.preventDefault();if(!input.value.trim())return;send.disabled=true;error.textContent='';const text=input.value;
           try{await command({action:'worker.send',worker:worker.id,text});if(input.value===text){input.value='';drafts.delete(draftKey);}}
@@ -649,7 +654,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     const note=detail.querySelector('.mission-composer-note');if(note){const queued=state!.inbox.filter(m=>m.worker===worker.id&&m.state==='queued').length;
       note.textContent=queued?queued+' message(s) queued for the next input boundary':worker.ready?'':'Working · new messages wait for the next input boundary';}
-    const options=detail.querySelector<HTMLElement>('.mission-model-controls');if(options){const settings=worker.settings!,text=settings.providers.find(p=>p.id===settings.provider)!,image=settings.vision;
+    const options=detail.querySelector<HTMLElement>('.mission-model-controls');
+    if(options)options.hidden=!worker.settings;
+    if(options&&worker.settings){const settings=worker.settings,text=settings.providers.find(p=>p.id===settings.provider)!,image=settings.vision;
       options.dataset.queued=String(settings.queued);
       options.querySelector('[data-role=text] span')!.textContent=text.model+' · '+(text.effort?effortLabel(text.effort):'Default effort');
       options.querySelector('[data-role=vision] span')!.textContent=image.route==='primary_direct'?'Vision · Text model':image.model??'Vision · Off';

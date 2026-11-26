@@ -21,6 +21,18 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     await page.route('**/api/missions/command',route=>{mutations++;return route.fulfill({status:400,json:{error:'Presentation checks must not send commands.'}});});
     await page.route('**/api/missions/inspect?**',route=>route.fulfill({json:{worker:parent.id,session:parent.session,messages:[]}}));
     await page.route('**/api/missions/artifact?**',route=>route.fulfill({contentType:'text/plain',body:'export const checked = true;\n'}));
+    const commander=fixture.workers.find(worker=>worker.commander)!,settings=commander.settings!;
+    commander.settings=null;
+    await page.goto('/missions/conversation?'+new URLSearchParams({mission:current.id,worker:parent.id}));
+    const modelControls=page.locator('.mission-model-controls');await modelControls.waitFor({state:'attached'});
+    assert.ok(!await modelControls.isVisible(),'opening a Session does not expose unavailable model settings');
+    await page.locator('.mission-transcript .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
+    commander.settings=settings;
+    const restored=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await restored;
+    await modelControls.waitFor({state:'visible'});
+    const provider=settings.providers.find(provider=>provider.id===settings.provider)!;
+    assert.ok((await modelControls.locator('[data-role=text]').textContent())!.includes(provider.model),'the loaded Session model replaces the pending state');
     await page.goto('/missions?'+new URLSearchParams({mission:current.id,worker:parent.id}));
     const choices=page.getByRole('navigation',{name:'Missions',exact:true});
     const selectedChoice=choices.locator('[aria-pressed=true]');await selectedChoice.waitFor();

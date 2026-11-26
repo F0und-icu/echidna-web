@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import test from 'node:test';
+import {HistoryCache} from '../dist/server/cli/history-cache.js';
+
+async function until(predicate) {for(let i=0;i<200;i++){if(predicate())return;await delay(10);}throw Error('Fixture did not reach its boundary.');}
+function fixture(t,legacy=false) {
+  const project=mkdtempSync(join(tmpdir(),'echidna-history-')),control=join(project,legacy?'.cyber-agent':'.echidna');
+  mkdirSync(control);writeFileSync(join(control,'project.toml'),'fixture');writeFileSync(join(control,'research.jsonl'),'');
+  const add=id=>{const dir=join(control,'sessions',id);mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'events.jsonl'),'initial\n');};
+  for(const id of ['one','two','three','four','five'])add(id);
+  const binary=join(project,'cli'),config=join(project,'config.toml');writeFileSync(config,'');
+  writeFileSync(binary,'#!'+process.execPath+'\n'+`
+const fs=require('node:fs');
+const session=process.argv.at(-1);
+fs.appendFileSync('exports',session+'\\n');
+async function main(){
+  while(fs.existsSync('blocked'))await new Promise(resolve=>setTimeout(resolve,5));
+  if(fs.existsSync('fail')){console.error('export fixture failure');process.exitCode=1;return;}
+  console.log(JSON.stringify({session_id:fs.existsSync('wrong')?'wrong':session,
+    transcript:[{kind:'text',role:'user',text:session}]}));
+}
+main();`,{mode:0o700});
+  t.after(()=>rmSync(project,{recursive:true,force:true}));
+  return {project,control,config,cache:new HistoryCache(binary,project),
+    count:()=>existsSync(join(project,'exports'))?readFileSync(join(project,'exports'),'utf8').trim().split('\n').length:0,
+    mark:name=>writeFileSync(join(project,name),''),clear:name=>rmSync(join(project,name)),
+    append:id=>appendFileSync(join(control,'sessions',id,'events.jsonl'),'next\n')};
+}
+
+test('historical projections coalesce same-version exports, isolate callers, and invalidate both source streams',async t=>{
+  const f=fixture(t);f.mark('blocked');
+  const first=f.cache.read('one',f.config),second=f.cache.read('one',f.config);
+  await until(()=>f.count()===1);f.clear('blocked');
+  const [a,b]=await Promise.all([first,second]);assert.deepEqual(a,b);assert.notEqual(a,b);
+  a[0].text='Live mutation';a.push({role:'system',text:'Live append'});
+  assert.equal((await f.cache.read('one',f.config))[0].text,'one');assert.equal(f.count(),1);
+  f.append('one');await f.cache.read('one',f.config);assert.equal(f.count(),2);
+  appendFileSync(join(f.control,'research.jsonl'),'research\n');await f.cache.read('one',f.config);assert.equal(f.count(),3);
+  const file=join(f.control,'sessions','one','events.jsonl');writeFileSync(file+'.next',readFileSync(file));renameSync(file+'.next',file);
+  await f.cache.read('one',f.config);assert.equal(f.count(),4,'same-size replacement changes file identity');
+  assert.equal((await f.cache.read('two',f.config))[0].text,'two');assert.equal(f.count(),5);
+});
+
+test('exports changed in flight are not cached; failures stay visible and only the next read tries again',async t=>{
+  const f=fixture(t,true);f.mark('blocked');
+  const pending=f.cache.read('one',f.config);await until(()=>f.count()===1);f.append('one');f.clear('blocked');
+  await pending;await f.cache.read('one',f.config);assert.equal(f.count(),2);
+  f.append('one');f.mark('fail');await assert.rejects(f.cache.read('one',f.config),/export fixture failure/);
+  assert.equal(f.count(),3);f.clear('fail');await f.cache.read('one',f.config);assert.equal(f.count(),4);
+  f.append('one');f.mark('wrong');await assert.rejects(f.cache.read('one',f.config),/different session/);f.clear('wrong');
+  await f.cache.read('one',f.config);assert.equal(f.count(),6);
+});
+
+test('cache retains at most four Session projections and validates source paths even on a hit',async t=>{
+  const f=fixture(t);
+  for(const id of ['one','two','three','four'])await f.cache.read(id,f.config);
+  await f.cache.read('one',f.config);await f.cache.read('five',f.config);await f.cache.read('two',f.config);
+  assert.equal(f.count(),6,'the least recently viewed projection was evicted');
+  const events=join(f.control,'sessions','two','events.jsonl');renameSync(events,events+'.real');symlinkSync(events+'.real',events);
+  await assert.rejects(f.cache.read('two',f.config),/real directories and regular files/);
+  assert.equal(f.count(),6,'invalid paths never invoke the CLI or reuse a projection');
+});

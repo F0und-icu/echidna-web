@@ -119,7 +119,7 @@ test('API and subscription observations retain native request identity, partial 
     assert.equal(first[0].detail_revision,8);
     assert.deepEqual(runtime.state().messages.filter(row=>row.role==='summary').map(row=>row.text),['Public summary.','Second part.']);
     assert.deepEqual(runtime.state().messages.filter(row=>row.role==='assistant').map(row=>row.text),['Visible answer.']);
-    assert.ok(!JSON.stringify(runtime.state().messages).includes('Private reasoning'));
+    assert.deepEqual(runtime.state().messages.filter(row=>row.role==='reasoning').map(row=>row.text),['Private reasoning']);
     await runtime.switch(null);await runtime.send('fixture');await wait();
     const later=runtime.state().requests.slice(4).map(row=>archive.request('fixture',row.id));
     assert.equal(later.length,4);assert.notEqual(later[0].capture.run_id,first[0].capture.run_id);
@@ -136,6 +136,39 @@ test('unknown, cross-role and terminal native observations fail instead of attac
   await assert.rejects(record({type:'model_response',role:'primary',request_id:9,kind:'text_delta',text:'Too late.'}),/matching active sample/);
   const row=archive.request('fixture',runtime.state().requests[0].id);
   assert.deepEqual(row.responses,[]);assert.equal(row.detail_revision,0);
+});
+
+test('provider plaintext reasoning streams without duplicating completed items or crossing samples',async t=>{
+  const {runtime,archive}=fake(t,'');await runtime.switch(null);
+  const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
+  const response=(request_id,event)=>record({type:'model_response',role:'primary',request_id,...event});
+  await record({type:'sample',role:'primary',request_id:1,state:'started'});
+  await response(1,{kind:'reasoning_delta',text:'**First'});
+  await response(1,{kind:'reasoning_delta',text:' item**'});
+  assert.deepEqual(runtime.state().messages.filter(row=>row.role==='reasoning').map(row=>row.text),['**First item**']);
+  await response(1,{kind:'reasoning_item',text:'**First item**',matches_deltas:true});
+  await response(1,{kind:'reasoning_delta',text:'Second item'});
+  await response(1,{kind:'reasoning_item',text:'Second item',matches_deltas:true});
+  await response(1,{kind:'reasoning_item',text:'Complete-only item',matches_deltas:false});
+  await record({type:'sample',role:'primary',request_id:1,state:'completed'});
+  await record({type:'sample',role:'primary',request_id:2,state:'started'});
+  await response(2,{kind:'reasoning_delta',text:'Partial next sample'});
+  await response(2,{kind:'reasoning_summary',text:'Public interlude',starts_part:true});
+  await response(2,{kind:'reasoning_delta',text:'Reasoning after summary'});
+  await record({type:'assistant_delta',text:'Visible interlude'});
+  await response(2,{kind:'reasoning_summary',text:'Summary after answer',starts_part:false});
+  await response(2,{kind:'reasoning_delta',text:'Reasoning after answer'});
+  await record({type:'assistant_delta',text:'Answer after reasoning'});
+  await record({type:'sample',role:'primary',request_id:2,state:'interrupted'});
+  assert.deepEqual(runtime.state().messages.filter(row=>row.role==='reasoning').map(row=>row.text),
+    ['**First item**','Second item','Complete-only item','Partial next sample','Reasoning after summary','Reasoning after answer']);
+  assert.deepEqual(runtime.state().messages.filter(row=>['reasoning','summary','assistant'].includes(row.role)).slice(-7).map(row=>row.text),
+    ['Partial next sample','Public interlude','Reasoning after summary','Visible interlude','Summary after answer','Reasoning after answer','Answer after reasoning']);
+  assert.deepEqual(runtime.state().messages.filter(row=>row.role==='assistant').map(row=>row.state),['interrupted','interrupted']);
+  const rows=runtime.state().requests.map(row=>archive.request('fixture',row.id));
+  assert.equal(rows[0].responses.length,6);assert.equal(rows[1].responses.length,5);
+  await runtime.switch(null);
+  assert.deepEqual(runtime.state().messages.filter(row=>row.role==='reasoning'),[],'reasoning is display-only, not native History');
 });
 
 test('HTTP 401 and partial rejected samples retain typed status, error bodies and original outcomes',async t=>{

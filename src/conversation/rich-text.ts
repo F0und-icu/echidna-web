@@ -1,17 +1,12 @@
 import {node as el} from '../dom.js';
+import {renderMarkdown} from '../guidance/markdown.js';
 import type { OnError } from './types.js';
 
 const proseSources = new WeakMap<Element, string>();
 
 function prose(text: string) {
-  const span = el('div', 'chat-prose');
-  // Match an entire delimiter run so an unmatched single tick stays literal.
-  let cursor = 0;
-  for (const m of text.matchAll(/(?<!`)(`+)(?!`)([^\n]*?)(?<!`)\1(?!`)/g)) {
-    span.append(text.slice(cursor, m.index), el('code', 'chat-inline-code', m[2]));
-    cursor = m.index + m[0].length;
-  }
-  span.append(text.slice(cursor));
+  const span = el('div', 'chat-prose markdown-body');
+  renderMarkdown(span, text);
   return span;
 }
 

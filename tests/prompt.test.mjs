@@ -45,7 +45,7 @@ test('historical unknown and malformed body content stays readable without a tra
   assert.deepEqual(JSON.parse(promptMessages(JSON.stringify({input:[emptyMessage]}))[0].text),emptyMessage);
 });
 
-test('responses retain event order, distinct summaries, tool calls and incremental suffixes without repeated reasoning',()=>{
+test('responses join summary parts and text while retaining tool boundaries without repeated reasoning',()=>{
   const events=[
     {kind:'reasoning_delta',text:'Full '},{kind:'reasoning_delta',text:'reasoning'},
     {kind:'reasoning_item',text:'Full reasoning',matches_deltas:true},
@@ -56,10 +56,25 @@ test('responses retain event order, distinct summaries, tool calls and increment
     {kind:'reasoning_item',text:'Distinct complete item',matches_deltas:false},
   ];
   const messages=responseMessages(events);
-  assert.deepEqual(messages.map(message=>message.role),['Reasoning · deltas','Reasoning summary','Reasoning summary','Tool call · read_file','Assistant','Reasoning · complete item']);
-  assert.deepEqual(messages.map(message=>message.text),['Full reasoning','First summary.','Second summary.',JSON.stringify(events[6].call,null,2),'The review is Friday.','Distinct complete item']);
+  assert.deepEqual(messages.map(message=>message.role),['Reasoning','Reasoning summary','Tool call · read_file','Assistant','Reasoning']);
+  assert.deepEqual(messages.map(message=>message.text),['Full reasoning','First summary.\n\nSecond summary.',JSON.stringify(events[6].call,null,2),'The review is Friday.','Distinct complete item']);
   assert.equal(responseText(events).split('Full reasoning').length,2);
   assert.deepEqual(responseMessages([]),[]);
+});
+
+test('streaming response groups retain identity and paragraph boundaries across complete reasoning items',()=>{
+  const events=[{kind:'reasoning_delta',text:'First item'},
+    {kind:'reasoning_item',text:'First item',matches_deltas:true},
+    {kind:'reasoning_delta',text:'Second '},{kind:'reasoning_delta',text:'item'},
+    {kind:'reasoning_item',text:'Second item',matches_deltas:true},
+    {kind:'reasoning_item',text:'Complete-only item',matches_deltas:false}];
+  assert.deepEqual(responseMessages(events).map(row=>[row.key,row.text]),
+    [['response:0','First item\n\nSecond item\n\nComplete-only item']]);
+  const summaries=[{kind:'reasoning_summary',text:'**Plan**',starts_part:true}];
+  const key=responseMessages(summaries)[0].key;
+  summaries.push({kind:'reasoning_summary',text:'\n- Read',starts_part:false},
+    {kind:'reasoning_summary',text:'**Verify**',starts_part:true});
+  assert.deepEqual(responseMessages(summaries).map(row=>[row.key,row.text]),[[key,'**Plan**\n- Read\n\n**Verify**']]);
 });
 
 test('HTTP error bodies and rejected response prefixes remain readable and copied in observed order',()=>{

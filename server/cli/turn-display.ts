@@ -6,9 +6,9 @@ const now = () => new Date().toISOString();
 export class TurnDisplay {
   readonly messages: Message[];
   private samples = new Map<string, ActivityMessage>();
-  private summaries = new Map<object, SummaryMessage>();
+  private reasoningPart?: {key:object;message:SummaryMessage};
   private primary?: ActivityMessage;
-  private draft?: ChatMessage;
+  private drafts: ChatMessage[] = [];
 
   constructor(history: Message[] = []) { this.messages = history; }
 
@@ -20,12 +20,12 @@ export class TurnDisplay {
     this.messages.push({role:'user', text, time:now(), state:null, image_name:imageName});
   }
 
-  summary(key: object, text: string) {
-    const existing = this.summaries.get(key);
-    if (existing) existing.text = text;
+  reasoning(key: object, text: string, role: SummaryMessage['role']) {
+    const existing = this.reasoningPart;
+    if (existing?.key === key && existing.message === this.messages.at(-1)) existing.message.text += text;
     else {
-      const message: SummaryMessage = {role:'summary', text, state:null, time:now()};
-      this.summaries.set(key, message);
+      const message: SummaryMessage = {role, text, state:null, time:now()};
+      this.reasoningPart = {key, message};
       this.messages.push(message);
     }
   }
@@ -40,7 +40,7 @@ export class TurnDisplay {
       this.messages.push(row);
       if (role === 'primary') {
         this.primary = row;
-        this.draft = undefined;
+        this.drafts = [];
       }
     } else {
       const row = this.samples.get(key);
@@ -49,11 +49,11 @@ export class TurnDisplay {
         this.samples.delete(key);
         if (row === this.primary) this.primary = undefined;
       }
-      if (role === 'primary' && this.draft) {
-        if (state === 'completed') this.draft.state = 'sample completed';
+      if (role === 'primary') {
+        if (state === 'completed') for (const draft of this.drafts) draft.state = 'sample completed';
         if (state === 'interrupted' || state === 'rejected') {
-          this.draft.state = state;
-          this.draft = undefined;
+          for (const draft of this.drafts) draft.state = state;
+          this.drafts = [];
         }
       }
     }
@@ -62,11 +62,13 @@ export class TurnDisplay {
 
   delta(text: string) {
     if (this.primary) Object.assign(this.primary, {state:'streaming', text:'Writing response'});
-    if (!this.draft) {
-      this.draft = {role:'assistant', state:'draft', time:now(), text:''};
-      this.messages.push(this.draft);
+    let draft = this.drafts.at(-1);
+    if (!draft || draft !== this.messages.at(-1)) {
+      draft = {role:'assistant', state:'draft', time:now(), text:''};
+      this.drafts.push(draft);
+      this.messages.push(draft);
     }
-    this.draft.text += text;
+    draft.text += text;
   }
 
   private finishSamples() {
@@ -77,16 +79,16 @@ export class TurnDisplay {
 
   turn(state: string) {
     this.finishSamples();
-    if (this.draft) this.draft.state = state === 'completed' ? null : state;
-    this.draft = undefined;
+    for (const draft of this.drafts) draft.state = state === 'completed' ? null : state;
+    this.drafts = [];
     if (state !== 'completed') this.system('Turn ' + state + '.', state);
   }
 
   disconnect() {
     this.finishSamples();
-    this.summaries.clear();
-    if (this.draft?.state === 'draft') this.draft.state = 'interrupted';
-    this.draft = undefined;
+    this.reasoningPart = undefined;
+    for (const draft of this.drafts) if (draft.state === 'draft') draft.state = 'interrupted';
+    this.drafts = [];
   }
 
   tool(name: string, callId: string, stage: string, status: string | null, text: string) {

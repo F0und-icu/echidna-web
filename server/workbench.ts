@@ -15,6 +15,7 @@ import {mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './se
 import {composerSettings} from './settings/composer.js';
 import {GuidanceFiles} from './storage/guidance.js';
 import {Runtime} from './cli/runtime.js';
+import type {HistoryCache} from './cli/history-cache.js';
 
 export class Workbench {
   readonly events: WorkspaceEvents;
@@ -28,9 +29,9 @@ export class Workbench {
   private queuedComposer: ComposerSettings | null = null;
   private control: Promise<unknown> = Promise.resolve();
 
-  constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void) {
+  constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache) {
     this.events=new WorkspaceEvents(onChange);
-    this.runtime = new Runtime(binary, project, config, archive, this.events.changed);
+    this.runtime = new Runtime(binary, project, config, archive, this.events.changed,history);
     this.outputs = new CommandOutput(project);
     this.memory = this.configuredMemory(this.runtime.config);
   }
@@ -154,7 +155,7 @@ export class Workbench {
   }
 
   composer(id: unknown, edit?: ComposerEdit) {
-    return this.exclusive(async () => {
+    const readOrEdit=async () => {
       const session = this.active(id);
       const queued = this.queuedComposer?.session === session ? this.queuedComposer : null;
       const selection = await composerSettings(this.runtime.configuration, session, queued?.revision ?? this.runtime.appliedRevision, edit,
@@ -165,7 +166,8 @@ export class Workbench {
       if (!this.runtime.ready) return this.queuedComposer;
       await this.applyComposer(session);
       return composerSettings(this.runtime.configuration, session, this.runtime.appliedRevision);
-    });
+    };
+    return edit ? this.exclusive(readOrEdit) : readOrEdit();
   }
 
   models(id: unknown, provider: string) {
