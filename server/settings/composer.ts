@@ -6,7 +6,7 @@ import {BadRequest, Conflict} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {savePatchedConfig} from './index.js';
 import {tableAt, visionModes} from './schema.js';
-import {selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
+import {hasModelCatalog,selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
 
 export function providerSelection(config: TomlTable, provider: TomlTable): ComposerSelection | null {
   if (typeof provider.model !== 'string' || !provider.model.trim()) return null;
@@ -107,9 +107,9 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       const mapping = configTable(configTable(resourceConfig.capability_mappings)[String(provider.capability_mapping)], 'A provider references a missing or invalid capability mapping.');
       if (!selection || !mapping.text_input || !mapping.streaming) continue;
       if (id !== profile.vision && mapping.tool_call && (profile.vision_mode !== 'primary_direct' || mapping.image_input)) {
-        providers.push({id,...selection,...(provider.codex_subscription?{catalog:true as const}:{})});
+        providers.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
       }
-      if (id !== profile.primary && mapping.image_input && mapping.structured_output) secondary.push({id,...selection,...(provider.codex_subscription?{catalog:true as const}:{})});
+      if (id !== profile.primary && mapping.image_input && mapping.structured_output) secondary.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
     }
     const {primaryImage, selection} = configuredVision(config, profile);
     function retained(id:string,list:ComposerProvider[]) {

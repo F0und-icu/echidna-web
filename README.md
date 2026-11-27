@@ -207,9 +207,16 @@ shown separately; it is not the account name. Display claims never authorize
 access. Sign-out uses native `auth logout`, clears the displayed profile and
 reports if local credentials were cleared without confirmed remote revocation.
 
-Codex model pickers read the signed-in account's catalog through the existing
-CLI. Selecting a catalog model imports its declared capabilities and exposes its
-supported reasoning levels. **Configuration → Providers → Catalog client
+Session model pickers read API-key and Codex subscription catalogs through the
+existing CLI. Reasoning choices follow the selected model's advertised levels;
+unadvertised saved values remain visible but cannot be selected. **Provider
+default** leaves the effort unset. Selection imports available capability
+metadata; ID-only catalogs retain explicitly configured capabilities and do not
+invent reasoning choices. Catalog errors are shown per
+connection so other available models remain selectable. **Show thinking** only
+controls the display of provider-returned reasoning and summaries.
+
+**Configuration → Providers → Catalog client
 version** sets `codex_subscription.catalog_client_version`; leave it empty to
 use the native CLI default. Save the setting before refreshing the model picker
 to request a newer catalog. This compatibility version does not replace or
@@ -227,7 +234,7 @@ The startup configuration is the shared provider and capability library for both
 
 Ordinary tasks carry a labeled model context containing the actual applied selection, available shared presets and usage guidance. It contains no credentials or connection URLs. The conversation collapses this context for readability; Requests retains the sent content. The commander reads current control help, designs each child's persona and methods, then discovers and applies a model using both Session and shared-resource revisions. Users continue to choose the main Session's own models.
 
-Write your task, then use **Text model** and **Vision model** below the message to choose a model and its **Reasoning effort** in the same picker. Models appear in a flat list; connection names only distinguish identical model IDs. A dedicated vision provider keeps its own effort setting. When images use the text model, both roles use that model’s effort. **Automatic** routes images to the text model when it supports them, then to the configured vision provider if available. Selections preserve the message draft and attachment. While a task is running, changes are marked **Next** and apply before your next message; the current task continues with its original models. Idle changes apply immediately. For a custom model ID, type the ID for the selected connection and press Enter. [Text model](docs/composer-model.png) · [Vision model](docs/composer-vision.png) · [Vision reasoning effort](docs/composer-vision-effort.png)
+Write your task, then use **Text model** and **Vision model** below the message to choose a model and its **Reasoning effort** in the same picker. Models appear in a flat list with connection labels when needed. A dedicated vision provider keeps its own effort setting. When images use the text model, both roles use that model’s effort. **Automatic** routes images to the text model when it supports them, then to the configured vision provider if available. Selections preserve the message draft and attachment. While a task is running, changes are marked **Next** and apply before your next message; the current task continues with its original models. Idle changes apply immediately. Connections without catalog selection retain manual model ID entry. [Text model](docs/composer-model.png) · [Vision model](docs/composer-vision.png) · [Vision reasoning effort](docs/composer-vision-effort.png)
 
 进入 **Edit layout** 后，拖住卡片标题即可跨行移动，放在空白处或叠在另一张卡片上。其余卡片保持原位。拖动中按 Esc 可取消，从任意边缘或角落拖动可调整大小。键盘用户可在标题手柄上用方向键移动，在右下角手柄上用方向键缩放。桌面和窄屏分别记住位置与尺寸。要找回移出视野的卡片，可滚动画布，或在 **Add panel → Restore default layout** 恢复默认布局。
 

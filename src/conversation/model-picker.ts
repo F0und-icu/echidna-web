@@ -86,8 +86,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
       modelOptions(fields, doc, role, save, close,catalogs,source.configure&&(()=>source.configure!(target)));
       fields.inert = doc.pendingReopen;
       status.textContent = doc.pendingReopen ? 'Open Configuration to apply your saved settings first.'
-        : doc.queued ? 'Saved for your next message. The current task keeps its models.' : Object.keys(catalogs).length?
-          'Catalog selections import the model’s advertised capabilities. Changes apply to your next message.':'Changes during a task apply to your next message.';
+        : doc.queued ? 'Saved for your next message. The current task keeps its models.' : 'Changes apply to your next message. Reasoning levels follow each model’s catalog.';
       position();
       if (!fields.inert) fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
     } catch (error) {

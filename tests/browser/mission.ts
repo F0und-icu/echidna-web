@@ -39,11 +39,21 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await dialog.waitFor({state:'hidden'});
   await page.getByLabel('Message to main Session',{exact:true}).waitFor();
   const thinking = page.locator('.mission-model-controls .reasoning-toggle');
+  const thinkingWrites:string[]=[];
+  const observeThinkingWrite=(request:import('playwright-core').Request)=>{
+    const path=new URL(request.url()).pathname;
+    if(request.method()==='PUT'&&['/api/composer','/api/settings'].includes(path)||path==='/api/missions/command'&&request.method()==='POST'&&request.postDataJSON().action==='worker.configure')thinkingWrites.push(path);
+  };
+  page.on('request',observeThinkingWrite);
   assert.equal(await thinking.getAttribute('aria-pressed'), 'true');
   await thinking.click();
   assert.equal(await thinking.getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('echidna.show-reasoning')),'false');
   assert.equal(await page.locator('#conversation-content .reasoning-toggle').getAttribute('aria-pressed'), 'false', 'both conversation entrances share the display preference');
   await thinking.click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('echidna.show-reasoning')),'true');
+  assert.deepEqual(thinkingWrites,[],'Show thinking only updates local display, not Session settings');
+  page.off('request',observeThinkingWrite);
   await page.getByRole('button',{name:'Task map',exact:true}).click();
   await page.locator('.mission-task[data-state=accepted]').nth(1).waitFor({timeout:90000});
   await page.getByText('Final mission report',{exact:true}).waitFor({state:'attached'});
@@ -303,9 +313,41 @@ export async function missionChecks(page:Page,screenshots?:string) {
   const composer=page.locator('.mission-chat-composer'),textButton=composer.getByRole('button',{name:'Text model',exact:true}),
     visionButton=composer.getByRole('button',{name:'Vision model',exact:true});
   const modelPicker=page.getByRole('dialog',{name:'Text model',exact:true}),visionPicker=page.getByRole('dialog',{name:'Vision model',exact:true});
+  let idOnlyCatalog=false;
+  const catalogBoundary=async(route:import('playwright-core').Route)=>{
+    const command=route.request().postDataJSON();
+    if(command.action==='worker.settings') {
+      const response=await route.fetch(),settings:ComposerSettings=await response.json();
+      settings.current.effort='medium';
+      settings.providers.push({id:'mission-unavailable',model:'unavailable-model',effort:null,catalog:true});
+      await route.fulfill({json:settings});
+    } else if(command.action==='worker.models'&&command.provider==='mission-unavailable') {
+      await route.fulfill({status:400,json:{error:'Offline Mission catalog unavailable.'}});
+    } else if(command.action==='worker.models'&&idOnlyCatalog) {
+      const response=await route.fetch(),models:import('../../shared/model-catalog.js').CatalogModel[]=await response.json();
+      await route.fulfill({json:models.map(({slug,display_name})=>({slug,display_name}))});
+    } else await route.fallback();
+  };
+  await page.route('**/api/missions/command',catalogBoundary);
+  try {
+    await textButton.click();
+    await modelPicker.getByRole('status').filter({hasText:'mission-unavailable · Offline Mission catalog unavailable.'}).waitFor();
+    assert.ok(await modelPicker.getByRole('button',{name:'Medium',exact:true,pressed:true}).isDisabled());
+    const effortGroup=modelPicker.getByRole('group',{name:'Reasoning effort',exact:true});
+    assert.deepEqual(await effortGroup.getByRole('button',{disabled:false}).allTextContents(),['Provider default','Low','High','Max']);
+    assert.equal(await modelPicker.getByRole('button',{name:'Extra high',exact:true}).count(),0);
+    await screenshot(page,screenshots,'mission-catalog-partial-error.png');
+    await page.keyboard.press('Escape');idOnlyCatalog=true;await textButton.click();
+    await modelPicker.getByText('This model does not advertise reasoning levels. Only the provider default can be selected here.',{exact:true}).waitFor();
+    assert.deepEqual(await effortGroup.getByRole('button').allTextContents(),['Provider default','Medium']);
+    assert.ok(await modelPicker.getByRole('button',{name:'Medium',exact:true,pressed:true}).isDisabled());
+    assert.ok(await modelPicker.getByRole('button',{name:'Provider default',exact:true}).isEnabled());
+    await page.keyboard.press('Escape');
+  } finally {await page.unroute('**/api/missions/command',catalogBoundary);}
   await textButton.click();
   await modelPicker.getByRole('heading',{name:'Reasoning effort',exact:true}).waitFor();
-  assert.equal(await modelPicker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),1);
+  assert.equal(await modelPicker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),0);
+  assert.deepEqual(await modelPicker.getByRole('group',{name:'Reasoning effort',exact:true}).getByRole('button').allTextContents(),['Provider default','Low','High','Max']);
   assert.equal(await modelPicker.getByRole('button',{name:/^(Apply|Cancel)$/}).count(),0);
   const effort=await modelPicker.getByRole('button',{name:'Low',exact:true}).getAttribute('aria-pressed')==='true'?'High':'Low';
   const [changed]=await Promise.all([

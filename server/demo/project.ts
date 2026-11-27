@@ -69,13 +69,30 @@ export interface Demo {
 }
 export interface DemoOptions {
   events?: (wire: DemoRequest, number: number) => unknown[] | Promise<unknown[]>;
+  models?: DemoModel[];
 }
+export interface DemoModel {
+  id:string;
+  context_window?:number;
+  input_modalities?:string[];
+  effort?:{supported_levels:string[];default_level?:string};
+}
+const demoModels:DemoModel[]=[
+  ...['fixture-text','fixture-vision','fixture-alternate'].map(id=>({id,context_window:1048576,input_modalities:['text','image'],
+    effort:{supported_levels:['low','high','max'],default_level:'high'}})),
+  {id:'catalog-image',context_window:500000,input_modalities:['text','image'],effort:{supported_levels:['high','xhigh'],default_level:'high'}},
+  {id:'catalog-config-test'},
+];
 
-export async function startDemo(binary: string, {events = demoEvents}: DemoOptions = {}): Promise<Demo> {
+export async function startDemo(binary: string, {events = demoEvents,models=demoModels}: DemoOptions = {}): Promise<Demo> {
   const directory = await mkdtemp(join(tmpdir(), 'echidna-web-demo-'));
   const project = join(directory, 'Field notes'), config = join(directory, 'provider.toml');
   let requestNumber = 0;
   const server = createServer(async (req, res) => {
+    if(req.url==='/v1/models') {
+      if(req.method!=='GET'){res.writeHead(405,{Allow:'GET'}).end();return;}
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({object:'list',data:models}));return;
+    }
     if (req.url !== '/v1/responses') { res.writeHead(404).end('Unknown offline demo route.'); return; }
     if (req.method !== 'POST') { res.writeHead(405, {Allow:'POST'}).end(); return; }
     try {

@@ -11,6 +11,11 @@ const isOpen = (locator: Locator) => locator.evaluate(el => (el as HTMLDetailsEl
 
 export async function markdownReasoningChecks(page: Page, screenshots?: string) {
   const toggle = page.locator('.composer-options .reasoning-toggle').first();
+  const writes:string[]=[];
+  const observeWrite=(request:import('playwright-core').Request)=>{
+    if(request.method()==='PUT'&&['/api/composer','/api/settings'].includes(new URL(request.url()).pathname))writes.push(request.url());
+  };
+  page.on('request',observeWrite);
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'model thinking is visible by default');
   const source = '# Result\n\n**Verified** and *ready* with `inline`.\n\n- First\n- Second\n\n| Check | Result |\n| --- | --- |\n| Product | 667 |\n\n[Safe](https://example.com) [Unsafe](javascript:alert(1))\n\n<img src="https://example.invalid/injected">\n\n![Description only](https://example.invalid/image.png)\n\n~~~js\nconst product = 23 * 29;\n~~~\n';
   await page.evaluate(async ({path, source}) => {
@@ -69,10 +74,12 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
     // The fixture overlays the real composer; exercise the real preference without moving the reader.
     await toggle.evaluate(button => (button as HTMLButtonElement).click());
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('echidna.show-reasoning')),'false');
     assert.ok(!await reasoning.first().isVisible());
     assert.ok(await fixture.locator('.tool-record').isVisible(), 'hiding thinking keeps tool activity available');
     await toggle.evaluate(button => (button as HTMLButtonElement).click());
     assert.ok(await reasoning.first().isVisible());
+    assert.equal(await page.evaluate(()=>localStorage.getItem('echidna.show-reasoning')),'true');
     await activity.locator(':scope > summary').click();
     assert.ok(!await isOpen(activity));
     await fixture.evaluate(element => {
@@ -93,7 +100,8 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
       return [...log.querySelectorAll('.reasoning-summary,.chat-entry,.tool-record')].map(row => row.classList.contains('tool-record') ? 'tool' : row.classList.contains('chat-entry') ? 'assistant' : row.querySelector('.reasoning-body')!.textContent!.trim());
     });
     assert.deepEqual(order, ['First reasoning.', 'tool', 'assistant', 'Later reasoning.', 'tool'], 'activity segments preserve observed reasoning, answer, and tool frame order');
-  } finally { await fixture.evaluate(element => element.remove()); }
+    assert.deepEqual(writes,[],'Show thinking never writes model settings');
+  } finally { page.off('request',observeWrite);await fixture.evaluate(element => element.remove()); }
 }
 
 export async function selectionChecks(page: Page) {

@@ -15,7 +15,9 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR
 
 async function fixture(t, demoOptions) {
   const wireRequests=[];
-  const demo = await startDemo(binary,{events(wire,number){wireRequests.push(wire);return (demoOptions?.events??demoEvents)(wire,number);}});
+  const demo = await startDemo(binary,{models:['fixture-text','fixture-alt','edited-model','fixture-photo','photo-revised',
+    'text-revised','next-text','next-vision','model-a','model-b','new-default-model'].map(id=>({id})),
+    events(wire,number){wireRequests.push(wire);return (demoOptions?.events??demoEvents)(wire,number);}});
   let archive, workbench, app, base;
   async function start(config) {
     archive = new Archive(join(demo.root, 'cache', 'display.sqlite3'));
@@ -116,7 +118,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   const session = await open();
   const read = async () => (await get('/api/composer?session=' + session)).json();
   const initial = await read();
-  assert.deepEqual(initial.providers, [{id:'primary',model:'fixture-text',effort:null},{id:'alternate',model:'fixture-alt',effort:null}]);
+  assert.deepEqual(initial.providers, [{id:'primary',model:'fixture-text',effort:null,catalog:true},{id:'alternate',model:'fixture-alt',effort:null,catalog:true}]);
   assert.equal(initial.pendingReopen,false);
   assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
   const firstRequests = new Set((await wait()).requests.map(row => row.id));
@@ -124,7 +126,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   assert.equal((await send('/api/composer',{...edit,session:'stale'},'PUT')).status,409);
   assert.equal((await send('/api/composer',{...edit,effort:'bad value'},'PUT')).status,400);
   const saved = await send('/api/composer',edit,'PUT');
-  const selection = await saved.json();
+  let selection = await saved.json();
   assert.equal(saved.status,200,JSON.stringify(selection));
   assert.equal(selection.session,session);
   assert.equal(selection.provider,'alternate');
@@ -133,8 +135,12 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   assert.deepEqual(selection.current,{model:'edited-model',effort:'high'});
   assert.deepEqual((await state()).composer,{model:'edited-model',effort:'high'});
   assert.equal((await send('/api/composer',edit,'PUT')).status,409);
-  const unchanged = await send('/api/composer',{...edit,revision:selection.revision},'PUT');
-  assert.equal((await unchanged.json()).revision,selection.revision);
+  const refresh = await send('/api/composer',{...edit,revision:selection.revision},'PUT');
+  assert.equal(refresh.status,200);
+  const refreshed=await refresh.json();
+  assert.notEqual(refreshed.revision,selection.revision,'an explicit catalog reselection validates and imports its current selection');
+  assert.deepEqual(refreshed.current,selection.current);assert.deepEqual(refreshed.providers,initial.providers);
+  selection=refreshed;
   assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
   const after = await wait();
   const bodies = await Promise.all(after.requests.filter(row => !firstRequests.has(row.id)).map(async row => {
@@ -169,7 +175,7 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   const settings = async () => (await get('/api/composer?session=' + session)).json();
   const initial = await settings();
   assert.deepEqual(initial.vision, {mode:'primary_direct',route:'primary_direct',model:'fixture-text',
-    current:{model:'fixture-text',effort:null},primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null}]});
+    current:{model:'fixture-text',effort:null},primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null,catalog:true}]});
   const vision = {session,role:'vision',revision:initial.revision,resourcesRevision:initial.resourcesRevision,
     mode:'secondary_tool',provider:'photo',model:'photo-revised',effort:'high'};
   for (const patch of [{provider:null},{provider:'primary'},{mode:'guessed-route'},{role:'typo'},{effort:'bad value'},{effort:3}]) {
@@ -179,7 +185,7 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   const response = await send('/api/composer',vision,'PUT');
   assert.equal(response.status,200,await response.text());
   const selected = await settings();
-  assert.deepEqual(selected.providers,[{id:'primary',model:'fixture-text',effort:null}]);
+  assert.deepEqual(selected.providers,[{id:'primary',model:'fixture-text',effort:null,catalog:true}]);
   assert.deepEqual(selected.vision.current,{model:'photo-revised',effort:'high'});
   assert.deepEqual((await state()).vision,{mode:'secondary_tool',route:'secondary_tool',model:'photo-revised'});
   const primary = await send('/api/composer',{session,role:'text',revision:selected.revision,resourcesRevision:selected.resourcesRevision,

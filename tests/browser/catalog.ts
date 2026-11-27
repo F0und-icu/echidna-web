@@ -8,9 +8,9 @@ import {ready,resourceFixture,state,screenshot} from './support.ts';
 export async function catalogChecks(workspace:Page,folder?:string) {
   const original=await state(workspace),page=await workspace.context().newPage();
   const resources=await resourceFixture(page);
-  let fail=false;
-  const models=[{slug:'fixture-text',display_name:'Current fixture',default_reasoning_level:'medium',input_modalities:['text','image'],
-    supported_reasoning_levels:[{effort:'low',description:'Fast'},{effort:'medium',description:'Balanced'}]},
+  let fail=false,companion=false,companionWorks=false,idOnly=false,legacyEffort:string|undefined;
+  const models=[{slug:'fixture-text',display_name:'Current fixture',default_reasoning_level:'high',input_modalities:['text','image'],
+    supported_reasoning_levels:[{effort:'low',description:'Fast'},{effort:'high',description:'Careful'},{effort:'max',description:'Maximum'}]},
     {slug:'catalog-image',display_name:'Advertised image model',default_reasoning_level:'high',input_modalities:['text','image'],context_window:500000,
       supported_reasoning_levels:[{effort:'high',description:'Careful'},{effort:'xhigh',description:'Deep'}]}];
   try {
@@ -19,12 +19,19 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     await page.route('**/api/composer?*',async route=>{
       const response=await route.fetch(),doc:ComposerSettings=await response.json();
       doc.providers.find(p=>p.id===doc.provider)!.catalog=true;
+      if(legacyEffort!==undefined)doc.current.effort=legacyEffort;
+      if(companion)doc.providers.push({id:'__proto__',model:'companion-only',effort:null,catalog:true});
       await route.fulfill({json:doc});
     });
     await page.route('**/api/models?*',async route=>{
       const url=new URL(route.request().url());
-      assert.equal(url.searchParams.get('session'),session);assert.equal(url.searchParams.get('provider'),'primary');
-      await route.fulfill(fail?{status:400,json:{error:'Offline catalog unavailable.'}}:{json:models});
+      assert.equal(url.searchParams.get('session'),session);
+      const provider=url.searchParams.get('provider');
+      if(provider==='__proto__')await route.fulfill(companionWorks?{json:[{slug:'companion-only',display_name:'Companion model'}]}:{status:400,json:{error:'Offline companion catalog unavailable.'}});
+      else {
+        assert.equal(provider,'primary');
+        await route.fulfill(fail?{status:400,json:{error:'Offline catalog unavailable.'}}:{json:idOnly?models.map(({slug,display_name})=>({slug,display_name})):models});
+      }
     });
     await page.goto('/');await ready(page);
     const composer=page.locator('.composer'),input=composer.getByRole('textbox',{name:'Message Echidna'});
@@ -35,11 +42,25 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     await picker.getByRole('button',{name:'catalog-image',exact:true}).waitFor();
     assert.equal(await picker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),0);
     assert.equal(await picker.getByRole('button',{name:'Ultra',exact:true}).count(),0);
+    const effortButtons=()=>picker.getByRole('group',{name:'Reasoning effort',exact:true}).getByRole('button');
+    assert.deepEqual(await effortButtons().allTextContents(),['Provider default','Low','High','Max'],'API-key catalogs advertise their exact reasoning levels');
     async function save(action:()=>Promise<void>) {
       const [response]=await Promise.all([page.waitForResponse(r=>new URL(r.url()).pathname==='/api/composer'&&r.request().method()==='PUT'),action()]);
       assert.ok(response.ok(),await response.text());await picker.waitFor({state:'hidden'});await ready(page);
       return response.request().postDataJSON();
     }
+    await page.keyboard.press('Escape');
+    for(const [value,label] of [['medium','Medium'],['xhigh','Extra high']]) {
+      legacyEffort=value;await text.click();
+      const saved=picker.getByRole('button',{name:label,exact:true,pressed:true});
+      await saved.waitFor();assert.ok(await saved.isDisabled(),'an unsupported saved effort remains visible but cannot be selected');
+      await picker.getByText('Saved effort '+label+' is not advertised for this model. Choose a supported level or provider default.',{exact:true}).waitFor();
+      assert.deepEqual(await picker.getByRole('group',{name:'Reasoning effort',exact:true}).getByRole('button',{disabled:false}).allTextContents(),['Provider default','Low','High','Max']);
+      assert.ok(await picker.getByRole('button',{name:'Low',exact:true}).isEnabled());
+      legacyEffort=undefined;
+      assert.equal((await save(()=>picker.getByRole('button',{name:'Provider default',exact:true}).click())).effort,null);
+    }
+    await text.click();
     assert.equal((await save(()=>picker.getByRole('button',{name:'catalog-image',exact:true}).click())).effort,null,'model selection preserves the operator’s provider-default effort');
     await text.click();
     await picker.getByRole('button',{name:'Provider default',exact:true,pressed:true}).waitFor();
@@ -54,9 +75,30 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     await lens.getByRole('button',{name:'High',exact:true,pressed:true}).waitFor();
     assert.equal(await lens.getByRole('button',{name:'Low',exact:true}).count(),0);
     await page.keyboard.press('Escape');
+    companion=true;await text.click();
+    await picker.getByRole('status').filter({hasText:'__proto__ · Offline companion catalog unavailable.'}).waitFor();
+    await picker.getByRole('button',{name:'catalog-image · primary',exact:true}).waitFor();
+    assert.ok(await picker.getByRole('button',{name:'High',exact:true}).isEnabled());
+    assert.equal((await save(()=>picker.getByRole('button',{name:'High',exact:true}).click())).effort,'high','a failed connection does not disable a healthy provider');
+    companionWorks=true;await text.click();
+    await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).waitFor();
+    assert.ok(await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).isEnabled(),'prototype-like provider IDs retain successful catalogs');
+    assert.equal(await picker.getByRole('status').filter({hasText:'Offline companion catalog unavailable.'}).count(),0);
+    await page.keyboard.press('Escape');companion=false;idOnly=true;await text.click();
+    await picker.getByText('This model does not advertise reasoning levels. Only the provider default can be selected here.',{exact:true}).waitFor();
+    assert.deepEqual(await effortButtons().allTextContents(),['Provider default','High'],'ID-only catalogs do not invent effort choices');
+    assert.ok(await picker.getByRole('button',{name:'High',exact:true,pressed:true}).isDisabled());
+    assert.ok(await picker.getByRole('button',{name:'Provider default',exact:true}).isEnabled());
+    await screenshot(page,folder,'composer-catalog-id-only.png');
+    assert.equal((await save(()=>picker.getByRole('button',{name:'Provider default',exact:true}).click())).effort,null);
+    await text.click();await picker.getByRole('button',{name:'Provider default',exact:true,pressed:true}).waitFor();
+    assert.deepEqual(await effortButtons().allTextContents(),['Provider default']);
+    await page.keyboard.press('Escape');idOnly=false;
+    await text.click();await save(()=>picker.getByRole('button',{name:'High',exact:true}).click());
     fail=true;await text.click();
     await picker.getByRole('status').filter({hasText:'Offline catalog unavailable.'}).waitFor();
     assert.equal(await picker.getByRole('button',{name:'catalog-image',exact:true}).count(),0,'directory failure stays visible');
+    assert.equal(await effortButtons().count(),0,'a failed current catalog cannot present selectable reasoning levels');
     await page.keyboard.press('Escape');fail=false;
     await page.setViewportSize({width:390,height:844});
     await page.getByRole('button',{name:'Expand Conversation',exact:true}).click();

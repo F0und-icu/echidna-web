@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile,readdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import test from 'node:test';
-import {parse} from 'smol-toml';
+import {parse,stringify} from 'smol-toml';
 import {providerModels} from '../dist/server/cli/model-catalog.js';
 import {startDemo} from '../dist/server/demo/project.js';
 import {composerSettings} from '../dist/server/settings/composer.js';
@@ -89,5 +89,47 @@ writeFileSync(path,stringify(config));console.log(JSON.stringify({provider,model
   await assert.rejects(saveSettings(file,edited.revision,[{path:['providers','primary','model'],value:'catalog-vision'}],runtime),
     error=>/could not select/.test(error.message)&&!error.message.includes('private-token-sentinel'));
   assert.equal(file.read().text,preserved,'failed native capability imports preserve the saved configuration');
+  assert.equal((await readdir(demo.root)).some(name=>name.startsWith('.model-catalog-')),false);
+});
+
+test('API-key catalogs enforce advertised efforts, import actual metadata and preserve ID-only mappings and other Sessions',options,async t=>{
+  const models=[{id:'fixture-text',context_window:1048576,input_modalities:['text','image'],
+    effort:{supported_levels:['low','high','max'],default_level:'high'}},{id:'id-only'}];
+  const demo=await startDemo(binary,{models});t.after(()=>demo.close());
+  const source=await readFile(demo.config,'utf8'),sessionPath=join(demo.root,'session-a.toml'),other=join(demo.root,'session-b.toml');
+  await writeFile(sessionPath,source);await writeFile(other,source);
+  const file=new ConfigurationFile(sessionPath,binary,demo.project),resources=new ConfigurationFile(demo.config,binary,demo.project);
+  const runtime={binary,project:demo.project};
+  const catalog=await providerModels(runtime,resources,'primary');
+  assert.deepEqual(catalog[0].supported_reasoning_levels.map(level=>level.effort),['low','high','max']);
+  assert.equal(catalog[0].default_reasoning_level,'high');assert.equal(catalog[0].context_window,1048576);
+  assert.equal(catalog[1].supported_reasoning_levels,undefined,'an ID-only catalog advertises no fabricated efforts');
+  let current=await composerSettings(file,'session-a',file.read().revision,undefined,runtime,resources);
+  assert.equal(current.providers[0].catalog,true);
+  const select=(model,effort)=>composerSettings(file,'session-a',current.revision,
+    {revision:current.revision,resourcesRevision:current.resourcesRevision,provider:'primary',model,effort},runtime,resources);
+  current=await select('fixture-text','high');
+  const rich=parse(file.read().text),mapping=rich.capability_mappings[rich.providers.primary.capability_mapping];
+  assert.equal(mapping.context_window,1048576);assert.equal(mapping.image_input,true);assert.equal(mapping.reasoning_effort,'high');
+  assert.equal(rich.providers.primary.codex_subscription,undefined,'API-key selection never invents a subscription variant');
+  assert.deepEqual(rich.capability_mappings.fixture,parse(source).capability_mappings.fixture);
+  const before=file.read();
+  await assert.rejects(select('fixture-text','medium'),/could not select/);
+  assert.deepEqual(file.read(),before,'an unsupported advertised effort never publishes');
+  await assert.rejects(select('unknown-model','high'),/current provider catalog/);assert.deepEqual(file.read(),before);
+  // Preserve explicit shared capability values when the model directory cannot establish replacements.
+  const explicit=parse(resources.read().text);explicit.capability_mappings.fixture.context_window=333333;
+  await writeFile(demo.config,stringify(explicit));
+  current=await composerSettings(file,'session-a',current.revision,undefined,runtime,resources);
+  current=await select('id-only',null);
+  const saved=parse(file.read().text),idOnly=saved.capability_mappings[saved.providers.primary.capability_mapping];
+  assert.equal(idOnly.context_window,333333);assert.equal(idOnly.image_input,true);assert.equal(idOnly.tool_call,true);
+  assert.equal(idOnly.reasoning_effort,undefined);
+  assert.deepEqual(saved.capability_mappings[rich.providers.primary.capability_mapping],mapping);
+  assert.equal(await readFile(other,'utf8'),source,'another Session is untouched');
+  assert.deepEqual(parse(await readFile(demo.config,'utf8')),explicit,'selection never publishes into shared resources');
+  const preserved=file.read();models.splice(0);
+  await assert.rejects(providerModels(runtime,resources,'primary'),/could not load/);
+  await assert.rejects(select('id-only',null),/could not load/);assert.deepEqual(file.read(),preserved);
   assert.equal((await readdir(demo.root)).some(name=>name.startsWith('.model-catalog-')),false);
 });

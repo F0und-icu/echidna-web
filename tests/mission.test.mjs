@@ -16,7 +16,7 @@ const response=(number,text)=>[{type:'response.output_text.delta',delta:text},{t
   usage:{input_tokens:400,output_tokens:30,input_tokens_details:{cached_tokens:100}}}}];
 
 async function fixture(t,events=(wire,n)=>wire.tools?.length?response(n,'Offline assignment observed.'):demoEvents(wire,n)) {
-  const demo=await startDemo(binary,{events});
+  const demo=await startDemo(binary,{events,models:['fixture-text','operator-model','specialist-model','operator-next-model','fixture-next'].map(id=>({id}))});
   let archive,workbench,app,origin;
   const start=async()=>{
     archive=new Archive(join(demo.root,'command-test','display.sqlite3'));

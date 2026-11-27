@@ -21,13 +21,11 @@ export async function composerChecks(workspace: Page, folder?: string) {
     // Add one shared image-capable connection; selection remains local to this disposable Session.
     const settings: SessionSettingsDoc = await (await page.request.get('/api/settings', {params:{session,scope:'resources'}})).json();
     const provider = ['providers','browser-lens'];
-    const customTextEffort = 'text-specific';
     const fields = settings.groups.find(group => group.id === 'providers')!.fields
       .filter(field => field.path[1] === 'primary' && field.value !== undefined)
       .map(field => ({path:[...provider,...field.path.slice(2)], value:field.path[2] === 'model' ? 'fixture-vision' : field.value}));
     const seeded = await page.request.put('/api/settings', {data:{session, scope:'resources', revision:settings.revision, changes:[
       {path:provider, value:{}}, ...fields, {path:[...provider,'api_key'], value:'local-offline-demo'},
-      {path:['capability_mappings','fixture','reasoning_effort'], value:customTextEffort},
     ]}});
     assert.ok(seeded.ok(), await seeded.text());
     assert.equal((await seeded.json()).pendingReopen,false);
@@ -40,7 +38,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     const visionPicker = page.getByRole('dialog', {name:'Vision model', exact:true});
     const textProvider = (doc: ComposerSettings) => doc.current;
     const lensProvider = (doc: ComposerSettings) => doc.vision.current!;
-    const defaultModel = modelPicker.getByRole('button', {name:'fixture-text', pressed:true, exact:true});
+    const defaultModel = modelPicker.getByRole('button', {name:/^fixture-text(?: · primary)?$/, pressed:true});
     let writes = 0;
     page.on('request', r => { if (r.method() === 'PUT' && new URL(r.url()).pathname === '/api/composer') writes++; });
     async function commit(picker: Locator, action: () => Promise<void>) {
@@ -66,14 +64,14 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await modelButton.press('Enter');
     await defaultModel.waitFor();
     assert.equal(await modelPicker.locator('legend').count(), 0);
-    assert.equal(await modelPicker.getByRole('button', {name:'Custom model ID…', exact:true}).count(), 1);
+    assert.equal(await modelPicker.getByRole('button', {name:'Custom model ID…', exact:true}).count(), 0);
     await modelPicker.getByRole('heading', {name:'Reasoning effort',exact:true}).waitFor();
     assert.equal(await modelPicker.getByRole('button', {name:/^(Apply|Cancel)$/}).count(), 0);
-    const preset = modelPicker.getByRole('button', {name:'fixture-vision', exact:true});
+    const preset = modelPicker.getByRole('button', {name:/^fixture-vision(?: · browser-lens)?$/});
     const selected = await commit(modelPicker, () => preset.click());
     assert.equal(selected.provider, 'browser-lens');
     await modelButton.click();
-    const textPreset = modelPicker.getByRole('button', {name:'fixture-text', exact:true});
+    const textPreset = modelPicker.getByRole('button', {name:/^fixture-text(?: · primary)?$/});
     assert.equal((await commit(modelPicker, () => textPreset.press('Enter'))).provider, 'primary');
     await visionButton.click();
     const lens = visionPicker.getByRole('button', {name:'fixture-vision', exact:true});
@@ -88,31 +86,26 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await visionPicker.getByText('Dedicated vision model · fixture-vision',{exact:true}).waitFor();
     const lensEffort = await commit(visionPicker, () => visionPicker.getByRole('button',{name:'Low',exact:true}).click());
     assert.equal(lensProvider(lensEffort).effort, 'low');
-    assert.equal(textProvider(lensEffort).effort, customTextEffort);
+    assert.equal(textProvider(lensEffort).effort, null);
 
     await modelButton.click();
-    const custom = modelPicker.getByRole('button', {name:'Custom model ID…', exact:true});
-    const customId = modelPicker.getByRole('textbox', {name:'Model ID', exact:true});
     const beforeDraft = writes;
-    await custom.click();
-    await customId.fill('discard-this-model');
     await message.click();
     await modelPicker.waitFor({state:'hidden'});
-    assert.equal(writes, beforeDraft);
+    assert.equal(writes, beforeDraft,'closing the model catalog does not save a selection');
     await modelButton.click();
     await defaultModel.waitFor();
-    await custom.click();
-    await customId.fill(modelId);
+    const alternate=modelPicker.getByRole('button',{name:/^fixture-alternate(?: · primary)?$/});
     if (folder) {
       await modelPicker.evaluate(async el => { await Promise.allSettled(el.getAnimations({subtree:true}).map(animation => animation.finished)); });
       await screenshot(page, folder, 'composer-model.png');
     }
-    const changedModel = await commit(modelPicker, () => customId.press('Enter'));
+    const changedModel = await commit(modelPicker, () => alternate.press('Enter'));
     assert.equal(textProvider(changedModel).model, modelId);
-    assert.equal(textProvider(changedModel).effort, customTextEffort);
+    assert.equal(textProvider(changedModel).effort, null);
     assert.equal(changedModel.vision.provider, 'browser-lens');
     await modelButton.click();
-    await modelPicker.getByRole('button', {name:'Text-specific',pressed:true}).waitFor();
+    await modelPicker.getByRole('button', {name:'Provider default',pressed:true,exact:true}).waitFor();
     const high = modelPicker.getByRole('button', {name:'High',exact:true});
     if (folder) {
       await modelPicker.evaluate(async el => { await Promise.allSettled(el.getAnimations({subtree:true}).map(animation => animation.finished)); });
@@ -121,7 +114,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await page.route('**/api/composer', route => route.fulfill({status:400, json:{error:'Fixture rejected this change.'}}), {times:1});
     await high.click();
     await modelPicker.getByRole('status').filter({hasText:'Fixture rejected this change.'}).waitFor();
-    await modelPicker.getByRole('button', {name:'Text-specific',pressed:true}).waitFor();
+    await modelPicker.getByRole('button', {name:'Provider default',pressed:true,exact:true}).waitFor();
     const changedEffort = await commit(modelPicker, () => high.press('Space'));
     assert.equal(textProvider(changedEffort).model, modelId, 'an effort edit retains the selected text model');
     assert.equal(textProvider(changedEffort).effort, 'high');

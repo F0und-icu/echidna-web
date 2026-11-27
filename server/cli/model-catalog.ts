@@ -11,6 +11,10 @@ import type {ConfigurationFile} from '../storage/configuration.js';
 const run=promisify(execFile);
 export interface CatalogRuntime {binary:string;project:string}
 
+export function hasModelCatalog(provider:TomlTable):boolean {
+  return provider.codex_subscription!==undefined||provider.api_key!==undefined||provider.credential_ref!==undefined;
+}
+
 function decodeCatalog(stdout:string):CatalogModel[] {
   const invalid=()=>new Error('Echidna returned an invalid model catalog.');
   let value:unknown;
@@ -42,7 +46,7 @@ async function stagedCommand(runtime:CatalogRuntime,file:ConfigurationFile,confi
     try {({stdout}=await run(runtime.binary,['--config',path,'auth',...args],{cwd:runtime.project,maxBuffer:1024*1024}));}
     catch(error) {
       // Provider errors can quote token-bearing responses. Keep those diagnostics out of the browser.
-      throw new BadRequest('Echidna could not '+(args[0]==='models'?'load the model catalog. Check subscription sign-in and the catalog client version.':
+      throw new BadRequest('Echidna could not '+(args[0]==='models'?'load the model catalog. Check the provider connection and catalog access.':
         'select this catalog model and effort. Reload the catalog and check the provider configuration.'),{cause:error});
     }
     return {stdout,config:parseConfig(await readFile(path))};
@@ -56,14 +60,25 @@ export async function providerModels(runtime:CatalogRuntime,file:ConfigurationFi
 }
 
 export async function selectCatalogModel(runtime:CatalogRuntime,file:ConfigurationFile,config:TomlTable,provider:string,model:string,effort:string|null) {
-  const args=['select-model','--provider',provider,'--model',model,'--apply-capabilities'];
+  const original=configTable(configTable(config.providers)[provider]);
+  const args=['select-model','--provider',provider,'--model',model];
+  if(original.codex_subscription!==undefined)args.push('--apply-capabilities');
+  else {
+    const catalog=decodeCatalog((await stagedCommand(runtime,file,config,['models','--provider',provider])).stdout);
+    const selected=catalog.find(entry=>entry.slug===model);
+    if(!selected)throw new BadRequest('Choose a model from the current provider catalog.');
+    // ID-only catalogs establish no capabilities. Native selection still validates the
+    // current catalog and effort; only advertised metadata opts into its import contract.
+    if(selected.context_window!==undefined||selected.input_modalities!==undefined)args.push('--apply-capabilities');
+  }
   if(effort!==null)args.push('--reasoning-effort',effort);
   const result=await stagedCommand(runtime,file,config,args);
   const selected=configTable(configTable(result.config.providers)[provider]);
-  const original=configTable(configTable(config.providers)[provider]);
   for(const key of ['model','generation','capability_mapping'])original[key]=selected[key];
-  const summary=configTable(selected.codex_subscription).supports_reasoning_summary_parameter;
-  if(summary!==undefined)configTable(original.codex_subscription).supports_reasoning_summary_parameter=summary;
+  if(selected.codex_subscription!==undefined) {
+    const summary=configTable(selected.codex_subscription).supports_reasoning_summary_parameter;
+    if(summary!==undefined)configTable(original.codex_subscription).supports_reasoning_summary_parameter=summary;
+  }
   const name=String(selected.capability_mapping);
   configTable(config.capability_mappings)[name]=configTable(result.config.capability_mappings)[name];
 }

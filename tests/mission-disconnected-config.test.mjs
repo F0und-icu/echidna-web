@@ -32,14 +32,14 @@ test('disconnected worker edits its current saved Session and resumed dispatch u
   await command({action:'worker.create',actor:'commander',id:'reader',name:'Reader',purpose:'Observe one test assignment.',persona:'Use only the assigned scope.',methods:'Read the assignment and report the observation.'});
   const initial=await command({action:'worker.settings',worker:'reader'});
   await command({action:'worker.configure',actor:'commander',worker:'reader',selection:{revision:initial.revision,resourcesRevision:initial.resourcesRevision,
-    provider:initial.provider,model:selected(initial).model,effort:'medium'}});
+    provider:initial.provider,model:selected(initial).model,effort:'high'}});
   const older=await command({action:'worker.open',actor:'commander',worker:'reader'});
   const olderBench=await control.configurationWorkbench('reader',older.session,false);
   const historical=olderBench.runtime.configuration.read();
   const current=await command({action:'worker.open',actor:'commander',worker:'reader',new_session:true});
   const currentBench=await control.configurationWorkbench('reader',current.session,false);
   const currentDocument=currentBench.runtime.configuration.read();
-  assert.notEqual(older.session,current.session);assert.equal(effort(currentDocument.text),'medium');
+  assert.notEqual(older.session,current.session);assert.equal(effort(currentDocument.text),'high');
   await stop();start();
   const beforeRequests=requests;
   const resources=parse(await readFile(demo.config,'utf8'));
@@ -47,7 +47,7 @@ test('disconnected worker edits its current saved Session and resumed dispatch u
   await writeFile(demo.config,stringify(resources));
   const disconnected=await command({action:'worker.settings',worker:'reader'});
   assert.equal(disconnected.session,current.session);assert.equal(disconnected.revision,currentDocument.revision);
-  assert.equal(selected(disconnected).effort,'medium');
+  assert.equal(selected(disconnected).effort,'high');
   assert.ok(disconnected.providers.some(provider=>provider.id==='shared-new'),'existing disconnected workers see new shared connections');
   const selection={revision:disconnected.revision,resourcesRevision:disconnected.resourcesRevision,provider:'shared-new',model:selected(disconnected).model,effort:'low'};
   await assert.rejects(command({action:'worker.configure',worker:'reader',selection}),/commander manages child Sessions/);

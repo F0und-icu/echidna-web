@@ -1,9 +1,10 @@
 import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, VisionSelection} from '../../shared/composer.js';
 import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
-import {effortLabel, effortLevels, effortScale} from '../configuration/fields.js';
+import {effortLabel, effortScale} from '../configuration/fields.js';
 import {icon, node} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision';
+interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>}
 
 /** Both conversation entrances describe the same model selection and display state. */
 export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vision:VisionSelection|null,queued:boolean) {
@@ -23,9 +24,16 @@ export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vis
   options.dataset.queued=String(queued);
 }
 
-export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>):Promise<ModelCatalogs> {
+export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>):Promise<CatalogRead> {
   const providers=role==='text'?doc.providers:[...doc.vision.providers,...doc.providers.filter(p=>p.id===doc.provider)];
-  return Object.fromEntries(await Promise.all(providers.filter(p=>p.catalog&&!p.retained).map(async p=>[p.id,await read(p.id)])));
+  const ids=[...new Set(providers.filter(p=>p.catalog&&!p.retained).map(p=>p.id))];
+  const results=await Promise.allSettled(ids.map(read));
+  const catalogs:ModelCatalogs=Object.create(null),errors:Record<string,string>=Object.create(null);
+  results.forEach((result,index)=>{
+    if(result.status==='fulfilled')catalogs[ids[index]]=result.value;
+    else errors[ids[index]]=result.reason instanceof Error?result.reason.message:String(result.reason);
+  });
+  return {catalogs,errors};
 }
 
 function option(label: string, active: boolean, click: () => void, symbol?: string) {
@@ -38,7 +46,7 @@ function option(label: string, active: boolean, click: () => void, symbol?: stri
   return button;
 }
 
-function modelList(providers: ComposerProvider[], selected: string | null, selection:ComposerSelection|null, role: ModelRole,catalogs:ModelCatalogs,choose: (item: ComposerProvider, model: string,effort:string|null) => void) {
+function modelList(providers: ComposerProvider[], selected: string | null, selection:ComposerSelection|null, role: ModelRole,{catalogs,errors}:CatalogRead,choose: (item: ComposerProvider, model: string,effort:string|null) => void) {
   const list = node('div', 'picker-models');
   for (const item of providers) {
     if(item.retained) {
@@ -47,12 +55,17 @@ function modelList(providers: ComposerProvider[], selected: string | null, selec
       list.append(row);continue;
     }
     if(item.catalog) {
+      if(Object.hasOwn(errors,item.id)) {
+        const notice=node('p','picker-note',item.id+' · '+errors[item.id]);notice.setAttribute('role','status');
+        list.append(notice);continue;
+      }
       const catalog=catalogs[item.id];
       if(!catalog.length)list.append(node('p','picker-note','No models are advertised by '+item.id+'.'));
       for(const model of catalog) {
         const supported=model.supported_reasoning_levels??[];
         const preferred=item.id===selected&&selection?.model===model.slug?selection.effort:item.effort;
-        const effort=preferred===null||supported.some(level=>level.effort===preferred)?preferred:model.default_reasoning_level??null;
+        const effort=preferred===null||supported.some(level=>level.effort===preferred)?preferred:
+          supported.some(level=>level.effort===model.default_reasoning_level)?model.default_reasoning_level!:null;
         const button=option(model.slug+(providers.length>1?' · '+item.id:''),item.id===selected&&selection?.model===model.slug,
           ()=>choose(item,model.slug,effort),role);
         button.title=[model.display_name,model.context_window?model.context_window.toLocaleString()+' token context':null,
@@ -92,17 +105,26 @@ function modelList(providers: ComposerProvider[], selected: string | null, selec
   return list;
 }
 
-function effortOptions(current: ComposerProvider,catalogs:ModelCatalogs,choose: (effort: string | null) => void) {
+function effortOptions(current: ComposerProvider,{catalogs,errors}:CatalogRead,choose: (effort: string | null) => void) {
   if(current.retained)return [node('p','picker-note','Choose a shared connection to change this Session’s model settings.')];
+  if(Object.hasOwn(errors,current.id))return [node('p','picker-note','Reopen this picker to retry the model catalog before changing reasoning effort.')];
   const catalog=current.catalog?catalogs[current.id].find(model=>model.slug===current.model):undefined;
-  const levels=current.catalog?catalog?.supported_reasoning_levels?.map(level=>level.effort)??[]:effortLevels;
-  return [...new Set([null, ...levels, current.effort])].map(level => {
+  const levels=catalog?.supported_reasoning_levels?.map(level=>level.effort)??[];
+  const notes:HTMLElement[]=[];
+  if(current.catalog&&!catalog)notes.push(node('p','picker-note','The current model is not in this catalog. Choose an available model to change reasoning effort.'));
+  else if(!catalog?.supported_reasoning_levels)notes.push(node('p','picker-note','This model does not advertise reasoning levels. Only the provider default can be selected here.'));
+  else if(!levels.length)notes.push(node('p','picker-note','This model advertises no configurable reasoning levels.'));
+  if(current.effort!==null&&!levels.includes(current.effort))notes.push(node('p','picker-note','Saved effort '+effortLabel(current.effort)+' is not advertised for this model. Choose a supported level or provider default.'));
+  if(catalog?.default_reasoning_level)notes.push(node('p','picker-note','Provider default · '+effortLabel(catalog.default_reasoning_level)));
+  return [...notes,...[...new Set([null, ...levels, current.effort])].map(level => {
     const row = option(level ? effortLabel(level) : 'Provider default', level === current.effort, () => choose(level));
-    if(current.catalog&&(!catalog||(level!==null&&!levels.includes(level))))row.disabled=true;
+    row.disabled=!!current.catalog&&!catalog||level!==null&&!levels.includes(level);
+    if(row.disabled)row.title='Not advertised by the current model catalog.';
+    else if(level)row.title=catalog?.supported_reasoning_levels?.find(item=>item.effort===level)?.description??'';
     const scale = level && effortScale(level);
     if (scale) row.append(scale);
     return row;
-  });
+  })];
 }
 
 function sections(root: HTMLElement, label: string, main: () => Node[], effort?: () => Node[]) {
@@ -116,7 +138,7 @@ function sections(root: HTMLElement, label: string, main: () => Node[], effort?:
   }
 }
 
-export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void,catalogs:ModelCatalogs,onConfigure?:()=>void) {
+export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void,catalogs:CatalogRead,onConfigure?:()=>void) {
   const current = {...doc.providers.find(provider => provider.id === doc.provider)!,...doc.current};
   const {revision,resourcesRevision} = doc;
   if (role === 'text') {
