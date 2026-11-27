@@ -127,6 +127,10 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     if (ref && field.kind === 'select') {
       const group = doc!.groups.find(g => g.id === ref)!, ids = entityNames(group);
       field = {...field, options:ids};
+      if(changes.get(key(['providers',field.path[1]]))?.value!=null) {
+        return fieldRow({...field,optional:true},changes.get(key(field.path))?.value,
+          value=>change(field,value===null?undefined:value),renderSection,new Map([['','New text defaults']]),scope);
+      }
     }
     return fieldRow(field, changes.get(key(field.path))?.value, value => change(field, value), renderSection,undefined,scope);
   }
@@ -288,7 +292,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         if (changes.get(key(path))?.value === null) changes.delete(key(path));
         else {
           changes.set(key(path), {path, value:{}});
-          // Required protocol constants are explicit defaults; model capabilities still require a choice.
+          // New entries start from the declared schema defaults; provider mappings are created on save.
           for(const field of group.template!.filter(field=>!field.optional&&field.defaultValue!==undefined)) {
             const setting=[...path,...field.path];
             changes.set(key(setting),{path:setting,value:field.defaultValue!});

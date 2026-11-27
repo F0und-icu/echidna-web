@@ -72,7 +72,7 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
     spec('api_key', 'API key', 'secret', true),
     spec('credential_ref', 'Credential reference', 'text', true),
     spec('capability_mapping', 'Capability mapping', 'select', false, {options:capabilityIds,
-      description:'Select the declared capabilities and context limit for this model. Add a mapping in Capabilities if none applies.'}),
+      description:'New connections get their own editable text defaults unless you select an existing mapping. Edit capabilities and limits in Capabilities.'}),
     spec('binding', 'Binding', 'select', false, {options:['http_sse'],defaultValue:'http_sse'}),
     spec('wire_api', 'Wire API', 'select', false, {options:['responses'],defaultValue:'responses',
       description:'This runtime requires a Responses-compatible endpoint.'}),
@@ -95,14 +95,15 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
   ]);
   profiles.fields.unshift(projectField(config, [], spec('active_agent_profile', 'Active profile', 'select', false, {options:profileIds})));
   const capabilities = collection('capabilities', 'Capabilities', 'capability_mappings', capabilityIds, [
-    spec('version', 'Mapping version', 'number'),
-    spec('context_window', 'Context window (tokens)', 'number'),
+    spec('version', 'Mapping version', 'number',false,{defaultValue:1}),
+    spec('context_window', 'Context window (tokens)', 'number',false,{defaultValue:1048576,
+      description:'New mappings start with a 1M-token context window. Adjust this declaration to the service limit.'}),
     spec('max_output_tokens', 'Maximum output tokens', 'number', true),
     spec('reasoning_effort', 'Reasoning effort', 'text', true),
-    spec('text_input', 'Text input', 'boolean'), spec('image_input', 'Image input', 'boolean'),
-    spec('streaming', 'Streaming', 'boolean'), spec('tool_call', 'Tool calls', 'boolean'),
-    spec('structured_output', 'Structured output', 'boolean'), spec('incremental_input', 'Incremental input', 'boolean'),
-    spec('usage_reporting', 'Usage reporting', 'boolean'),
+    spec('text_input', 'Text input', 'boolean',false,{defaultValue:true}), spec('image_input', 'Image input', 'boolean',false,{defaultValue:false}),
+    spec('streaming', 'Streaming', 'boolean',false,{defaultValue:true}), spec('tool_call', 'Tool calls', 'boolean',false,{defaultValue:true}),
+    spec('structured_output', 'Structured output', 'boolean',false,{defaultValue:false}), spec('incremental_input', 'Incremental input', 'boolean',false,{defaultValue:false}),
+    spec('usage_reporting', 'Usage reporting', 'boolean',false,{defaultValue:true}),
   ]);
   const runtime = group('runtime', 'Runtime', ['runtime'], [
     spec('model_request_limit_per_turn', 'Model requests per turn', 'number', true, {defaultValue:32, description:'Set to 0 for unlimited requests.'}),

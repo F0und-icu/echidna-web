@@ -262,25 +262,80 @@ export async function configurationChecks(workspace: Page, folder?: string) {
 async function providerCreationChecks(page:Page) {
   await selectCategory(page,'providers');
   const endpoint=await primary(page,'base_url').inputValue();
+  const {session,composer}=await state(page);
+  const resources=async():Promise<SessionSettingsDoc>=>{
+    const response=await page.request.get('/api/settings',{params:{session:session!,scope:'resources'}});
+    assert.ok(response.ok(),await response.text());return response.json();
+  };
+  const mappings=(doc:SessionSettingsDoc)=>[...new Set(doc.groups.find(group=>group.id==='capabilities')!.fields.map(field=>field.path[1]))].sort();
+  const mappingValues=(doc:SessionSettingsDoc,id:string)=>Object.fromEntries(doc.groups.find(group=>group.id==='capabilities')!.fields
+    .filter(field=>field.path[1]===id&&field.configured).map(field=>[field.path[2],field.value]));
+  const defaults={version:1,context_window:1048576,text_input:true,image_input:false,streaming:true,tool_call:true,
+    structured_output:false,incremental_input:false,usage_reporting:true};
   await page.getByRole('button',{name:'Add provider',exact:true}).click();
   await page.getByRole('textbox',{name:'New provider name',exact:true}).fill('browser-created');
   await page.getByRole('button',{name:'Add',exact:true}).click();
   const field=(name:string)=>setting(page,'providers','browser-created',name);
+  assert.ok(await field('capability_mapping').getByRole('radio',{name:'New text defaults',exact:true}).isChecked());
   await field('model').getByRole('textbox').fill('fixture-created');
   await field('base_url').getByRole('textbox').fill(endpoint);
   await field('api_key').locator('input').fill('private-browser-sentinel');
-  const rejected=await save(page,400),failure=await rejected.text();
-  assert.match(failure,/capability mapping/i,'a missing mapping has a specific actionable error');
-  assert.doesNotMatch(failure,/private-browser-sentinel/);
-  await field('capability_mapping').getByRole('radio',{name:'fixture',exact:true}).check();
   const accepted=await save(page),saved:SessionSettingsDoc=await accepted.json();
   const fields=saved.groups.find(group=>group.id==='providers')!.fields.filter(field=>field.path[1]==='browser-created');
   for(const [name,value] of [['binding','http_sse'],['wire_api','responses'],['generation',1]])
     assert.equal(fields.find(field=>field.path[2]===name)!.value,value);
+  const createdMapping=fields.find(field=>field.path[2]==='capability_mapping')!.value;
+  assert.equal(createdMapping,'browser-created-default');
+  assert.deepEqual(mappingValues(saved,createdMapping as string),defaults,'default provider creation saves its own complete text mapping');
   assert.doesNotMatch(await accepted.text(),/private-browser-sentinel/);
+  assert.equal(await field('api_key').locator('input').inputValue(),'','saved keys stay write-only');
   await page.getByRole('button',{name:'Remove provider',exact:true}).click();
   await page.getByRole('button',{name:'Remove provider',exact:true}).click();
   await save(page);
+
+  await selectCategory(page,'capabilities');
+  await page.getByRole('button',{name:'Add mapping',exact:true}).click();
+  await page.getByRole('textbox',{name:'New mapping name',exact:true}).fill('browser-explicit-mapping');
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  for(const [name,value] of Object.entries(defaults)) {
+    const control=setting(page,'capability_mappings','browser-explicit-mapping',name);
+    if(typeof value==='boolean')assert.ok(await control.getByRole('radio',{name:value?'Enabled':'Disabled',exact:true}).isChecked());
+    else assert.equal(await control.locator('input').inputValue(),String(value));
+  }
+  const added:SessionSettingsDoc=await(await save(page)).json();
+  assert.deepEqual(mappingValues(added,'browser-explicit-mapping'),defaults,'Add mapping uses the same declared defaults');
+  await selectCategory(page,'providers');
+  await page.getByRole('button',{name:'Add provider',exact:true}).click();
+  await page.getByRole('textbox',{name:'New provider name',exact:true}).fill('browser-explicit');
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  const explicit=(name:string)=>setting(page,'providers','browser-explicit',name);
+  await explicit('model').getByRole('textbox').fill('fixture-explicit');
+  await explicit('base_url').getByRole('textbox').fill(endpoint);
+  await explicit('api_key').locator('input').fill('private-explicit-sentinel');
+  await explicit('capability_mapping').getByRole('radio',{name:'browser-explicit-mapping',exact:true}).check();
+  const selected=await save(page),selectedDoc:SessionSettingsDoc=await selected.json();
+  assert.equal(selectedDoc.groups.find(group=>group.id==='providers')!.fields.find(field=>field.path.join('.')==='providers.browser-explicit.capability_mapping')!.value,'browser-explicit-mapping');
+  assert.deepEqual(mappings(selectedDoc),mappings(added),'an explicit mapping selection does not create a second default mapping');
+  assert.deepEqual(mappingValues(selectedDoc,'browser-explicit-mapping'),defaults);
+  assert.doesNotMatch(await selected.text(),/private-explicit-sentinel/);
+  await page.getByRole('button',{name:'Remove provider',exact:true}).click();
+  await page.getByRole('button',{name:'Remove provider',exact:true}).click();
+  await save(page);
+
+  const beforeCancel=await resources();
+  await page.getByRole('button',{name:'Add provider',exact:true}).click();
+  await page.getByRole('textbox',{name:'New provider name',exact:true}).fill('browser-canceled');
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  await setting(page,'providers','browser-canceled','api_key').locator('input').fill('private-canceled-sentinel');
+  await page.getByRole('button',{name:'Remove provider',exact:true}).click();
+  await page.getByRole('button',{name:'Remove provider',exact:true}).click();
+  assert.ok(await page.getByRole('button',{name:'Save changes',exact:true}).isDisabled());
+  const afterCancel=await resources();
+  assert.equal(afterCancel.revision,beforeCancel.revision,'canceling an unsaved provider does not write configuration');
+  assert.deepEqual(mappings(afterCancel),mappings(beforeCancel),'canceling an unsaved provider does not create an orphan mapping');
+  assert.ok(!afterCancel.groups.find(group=>group.id==='providers')!.fields.some(field=>field.path[1]==='browser-canceled'));
+  assert.doesNotMatch(JSON.stringify(afterCancel),/private-canceled-sentinel/);
+  assert.deepEqual((await state(page)).composer,composer,'editing shared defaults leaves the current Session selection unchanged');
 }
 
 async function mcpDialogChecks(page: Page, path: string) {

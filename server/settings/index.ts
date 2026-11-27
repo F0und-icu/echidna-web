@@ -100,6 +100,12 @@ function applyField(config: TomlTable, field: SettingField, value: unknown) {
   }
 }
 
+function initializeEntry(config:TomlTable,path:string[],template:SettingField[]) {
+  write(config,path,Object.create(null));
+  for(const field of template)if(!field.optional&&field.defaultValue!==undefined)
+    write(config,[...path,...field.path],field.defaultValue);
+}
+
 export function mcpTestConfig(file: ConfigurationFile, revision: string, server: string, changes: unknown): TomlTable {
   const current = file.read();
   if (revision !== current.revision) throw new Conflict('Configuration changed on disk. Reload before testing.');
@@ -119,7 +125,9 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
   const current = file.read();
   if (current.revision !== revision) throw new Conflict('Configuration changed on disk. Reload before saving.');
   const config = parseConfig(Buffer.from(current.text));
-  const collections = new Set(settingsGroups(config).flatMap(group => group.collection ? [group.collection] : []));
+  const groups=settingsGroups(config);
+  const collections = new Map(groups.filter(group=>group.collection).map(group=>[group.collection!,group]));
+  const addedProviders:string[]=[];
   const fields: Edit[] = [];
   for (const change of edits(changes)) {
     const {path, value} = change;
@@ -133,7 +141,10 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
     }
     const exists = tableAt(config, path) !== undefined;
     if (value === null && exists) write(config, path, null);
-    else if (!exists && record(value) && !Object.keys(value).length) write(config, path, Object.create(null));
+    else if (!exists && record(value) && !Object.keys(value).length) {
+      initializeEntry(config,path,collections.get(path[0])!.template!);
+      if(path[0]==='providers')addedProviders.push(path[1]);
+    }
     else throw new BadRequest('Expected a new named entry or removal of an existing entry.');
   }
   // Resolve editable paths and reference choices after applying all entity additions/removals.
@@ -142,6 +153,12 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
     const field = allowed.get(JSON.stringify(path));
     if (!field) throw new BadRequest('Unknown settings field.');
     applyField(config, field, value);
+  }
+  for(const provider of addedProviders)if(tableAt(config,['providers',provider,'capability_mapping'])===undefined) {
+    let mapping=provider+'-default',suffix=2;
+    while(tableAt(config,['capability_mappings',mapping])!==undefined)mapping=provider+'-default-'+suffix++;
+    initializeEntry(config,['capability_mappings',mapping],collections.get('capability_mappings')!.template!);
+    write(config,['providers',provider,'capability_mapping'],mapping);
   }
   for(const field of settingsGroups(config).flatMap(group=>group.fields)) {
     if(!field.optional&&(!field.configured||(typeof field.value==='string'&&!field.value.trim()))) {

@@ -166,6 +166,49 @@ test('adds and removes named entities together with referenced fields in one sav
   assert.equal(disk.mcp_servers.local.env.__proto__, 'literal-sentinel');
 });
 
+test('new providers save with independent text defaults without rewriting existing selections', async t => {
+  const {file}=fixture(t,'[providers.existing]\nmodel="existing-model"\n');
+  const before=parse(file.read().text),changes=[];
+  for(const id of ['deepseek','another'])changes.push(
+    change(['providers',id],{}),change(['providers',id,'model'],'new-model'),
+    change(['providers',id,'base_url'],'https://example.invalid'),change(['providers',id,'api_key'],'default-test-secret'));
+  const saved=await saveSettings(file,file.read().revision,changes,undefined,'resources'),disk=parse(file.read().text);
+  assert.deepEqual(disk.providers.existing,before.providers.existing);
+  assert.deepEqual(disk.agent_profiles,before.agent_profiles);
+  assert.equal(disk.active_agent_profile,before.active_agent_profile);
+  for(const id of ['deepseek','another']) {
+    assert.equal(disk.providers[id].binding,'http_sse');assert.equal(disk.providers[id].wire_api,'responses');
+    assert.equal(disk.providers[id].generation,1);
+    assert.equal(disk.providers[id].capability_mapping,id+'-default');
+    assert.deepEqual({...disk.capability_mappings[id+'-default']},{version:1,context_window:1048576,
+      text_input:true,image_input:false,streaming:true,tool_call:true,structured_output:false,incremental_input:false,usage_reporting:true});
+  }
+  assert.deepEqual(disk.capability_mappings.fixture,before.capability_mappings.fixture);
+  assert.doesNotMatch(JSON.stringify(saved),/default-test-secret/);
+});
+
+test('mapping defaults preserve explicit values and never overwrite a colliding or selected mapping', async t => {
+  const {file}=fixture(t,'[providers.existing]\nmodel="existing-model"\n[capability_mappings.api-default]\ncontext_window=272000\n');
+  const before=parse(file.read().text);
+  await saveSettings(file,file.read().revision,[
+    change(['providers','api'],{}),change(['providers','api','model'],'new-model'),change(['providers','api','base_url'],'https://example.invalid'),
+    change(['providers','explicit'],{}),change(['providers','explicit','model'],'explicit-model'),change(['providers','explicit','base_url'],'https://example.invalid'),
+    change(['providers','explicit','capability_mapping'],'custom'),change(['capability_mappings','custom'],{}),
+    change(['capability_mappings','custom','context_window'],524288),change(['capability_mappings','custom','image_input'],true),
+  ],undefined,'resources');
+  const disk=parse(file.read().text);
+  assert.deepEqual(disk.capability_mappings['api-default'],before.capability_mappings['api-default']);
+  assert.equal(disk.providers.api.capability_mapping,'api-default-2');
+  assert.equal(disk.providers.explicit.capability_mapping,'custom');
+  assert.equal(disk.capability_mappings['explicit-default'],undefined);
+  assert.equal(disk.capability_mappings.custom.context_window,524288);
+  assert.equal(disk.capability_mappings.custom.image_input,true);
+  assert.equal(disk.capability_mappings.custom.version,1);assert.equal(disk.capability_mappings.custom.tool_call,true);
+  const current=file.read();
+  await assert.rejects(saveSettings(file,current.revision,[change(['providers','explicit','capability_mapping'],'missing')]),/Invalid value for Capability mapping/);
+  assert.equal(file.read().text,current.text);
+});
+
 test('rejects stale, unknown or incorrectly typed edits without writing, leaking values or traversing arbitrary keys', async t => {
   const {file} = fixture(t, '[providers.a]\nmodel = "one"\n');
   const doc = readSettings(file), before = file.read();

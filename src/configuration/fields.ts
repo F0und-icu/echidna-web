@@ -294,7 +294,7 @@ export function fieldRow(field: SettingField, draft: DraftValue | undefined, upd
   } else if (field.kind === 'select' || field.kind === 'boolean') {
     const options: [string,string][] = field.kind === 'boolean' ? [['true','Enabled'], ['false','Disabled']]
       : field.options!.map(value => [value, optionLabels?.get(value) ?? value]);
-    if (field.optional) options.unshift(['', placeholder]);
+    if (field.optional) options.unshift(['', optionLabels?.get('') ?? placeholder]);
     label.removeAttribute('for');
     control = segments(id, field.label, options, current == null ? '' : String(current),
       value => update(value === '' ? null : field.kind === 'boolean' ? value === 'true' : value));
