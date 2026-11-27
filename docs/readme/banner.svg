@@ -1,58 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" fill="none" role="img" aria-labelledby="title description">
-  <title id="title">Echidna Web</title>
-  <desc id="description">A local workspace for agent work. Echidna's butterfly mark beside a schematic of a commander, two Sessions and their tasks.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="600" viewBox="0 0 1280 600" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Echidna Web — Follow the work.</title>
+  <desc id="desc">An illustrated local agent workspace. A commander connects Sessions, tasks and reports. Moving lights are a workflow illustration, not live activity.</desc>
   <defs>
-    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#ece6db" opacity=".09"/></pattern>
-    <linearGradient id="wash" x1="760" y1="0" x2="1280" y2="320" gradientUnits="userSpaceOnUse"><stop stop-color="#19171f"/><stop offset="1" stop-color="#333a31"/></linearGradient>
+    <radialGradient id="light"><stop stop-color="#706681" stop-opacity=".28"/><stop offset="1" stop-color="#17171d" stop-opacity="0"/></radialGradient>
+    <linearGradient id="surface" x1="0" y1="0" x2="1280" y2="600" gradientUnits="userSpaceOnUse"><stop stop-color="#131318"/><stop offset="1" stop-color="#202125"/></linearGradient>
+    <linearGradient id="rim" x1="620" y1="50" x2="1190" y2="470" gradientUnits="userSpaceOnUse"><stop stop-color="#cbbbe6" stop-opacity=".65"/><stop offset=".5" stop-color="#b7c6af" stop-opacity=".16"/><stop offset="1" stop-color="#c9b889" stop-opacity=".5"/></linearGradient>
+    <pattern id="grain" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="#eee9dd" opacity=".07"/></pattern>
+    <filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="5"/></filter>
+    <path id="branch-a" d="M904 246C859 246 842 159 794 159"/>
+    <path id="branch-b" d="M960 248C1003 248 1020 151 1075 151"/>
+    <path id="branch-c" d="M959 273C1005 285 1015 364 1082 364"/>
+    <path id="return" d="M1081 385C1014 443 835 450 784 341"/>
   </defs>
-  <rect width="1280" height="320" rx="24" fill="#19171f"/>
-  <rect x="720" width="560" height="320" rx="24" fill="url(#wash)"/>
-  <rect width="1280" height="320" rx="24" fill="url(#dots)"/>
-  <rect x=".5" y=".5" width="1279" height="319" rx="23.5" stroke="#ece6db" stroke-opacity=".13"/>
-  <!-- The existing Echidna mark, drawn from public/mark.svg. -->
-  <g transform="translate(42 54) scale(.64)">
-    <rect width="160" height="160" rx="32" fill="#ece6db"/>
-    <path d="M84 46H71C29 46 29 83 68 83H94M68 83C27 83 31 124 73 124H112" stroke="#19171f" stroke-width="11" stroke-linecap="round"/>
-    <g transform="rotate(-12 113 44)" fill="#19171f">
-      <path d="M109 42C96 39 89 27 91 17C104 18 110 27 109 42Z"/>
-      <path d="M117 42C119 26 128 16 141 14C141 29 131 40 117 42Z"/>
-      <path d="M108 49C97 47 89 52 88 65C100 68 109 60 108 49Z"/>
-      <path d="M119 49C130 45 141 51 139 65C127 69 120 61 119 49Z"/>
-      <path d="M113 38C117 43 117 51 114 58C111 53 110 44 113 38Z" fill="#69577f"/>
-    </g>
+  <rect width="1280" height="600" rx="28" fill="url(#surface)"/>
+  <ellipse cx="980" cy="245" rx="430" ry="370" fill="url(#light)"/>
+  <rect width="1280" height="600" rx="28" fill="url(#grain)"/>
+  <rect x=".5" y=".5" width="1279" height="599" rx="27.5" stroke="#d5cedd" stroke-opacity=".18"/>
+  <path d="M58 112V58h54M1168 58h54v54M58 438v28h28M1222 438v28h-28" stroke="#aaa1b8" stroke-opacity=".35"/>
+  <g font-family="Menlo, Consolas, monospace" fill="#aaa4b3" font-size="12" letter-spacing="2.5">
+    <text x="83" y="87">ECHIDNA / WEB</text>
+    <text x="922" y="87">LOCAL AGENT WORKSPACE</text>
   </g>
-  <g font-family="Georgia, 'Times New Roman', serif" fill="#ece6db">
-    <text x="172" y="124" font-size="64" letter-spacing="-2">Echidna Web</text>
-    <text x="48" y="208" font-size="29">A local workspace for agent work.</text>
+  <g font-family="Georgia, 'Times New Roman', serif">
+    <text x="66" y="239" fill="#eee9dd" font-size="122" letter-spacing="-5">Echidna</text>
+    <text x="72" y="314" fill="#bcb0cc" font-size="56" font-style="italic" letter-spacing="-1">Follow the work.</text>
   </g>
-  <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" letter-spacing="2" fill="#c5cbb7">
-    <text x="48" y="263">CHAT</text><text x="127" y="263">/</text>
-    <text x="157" y="263">COMMAND MAP</text><text x="302" y="263">/</text>
-    <text x="332" y="263">REQUESTS</text><text x="446" y="263">/</text>
-    <text x="477" y="263">MEMORY</text>
+  <text x="76" y="372" fill="#c3c0b9" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" letter-spacing="7">对话 · 调度 · 观察 · 验收</text>
+  <g font-family="Menlo, Consolas, monospace" font-size="10" letter-spacing="2" fill="#a5b39f">
+    <path d="M76 408h22" stroke="#a5b39f"/><text x="108" y="412">CLI NATIVE</text>
+    <path d="M260 408h22" stroke="#c4b18b"/><text x="292" y="412" fill="#c4b18b">LOCAL STATE</text>
   </g>
-  <path d="M736 42V278" stroke="#ece6db" stroke-opacity=".14"/>
-  <g stroke="#a6b292" stroke-width="1.5">
-    <path d="M870 160C920 160 908 91 971 91M870 160C920 160 908 229 971 229"/>
-    <path d="M1029 91H1145M1029 229H1145" stroke-dasharray="4 5"/>
-    <path d="m958 86 13 5-13 5m0 133 13 5-13 5" fill="#a6b292" stroke="none"/>
-    <rect x="941" y="40" width="286" height="102" rx="18" stroke-opacity=".23" stroke-dasharray="3 6"/>
-    <rect x="941" y="178" width="286" height="102" rx="18" stroke-opacity=".23" stroke-dasharray="3 6"/>
-    <path d="m836 119 35 20v42l-35 20-35-20v-42z" fill="#465e47"/>
-    <circle cx="1000" cy="91" r="29" fill="#292d28"/>
-    <circle cx="1000" cy="229" r="29" fill="#292d28"/>
-    <path d="m1166 70 21 21-21 21-21-21zm0 138 21 21-21 21-21-21z" fill="#35322b" stroke="#b8a56b"/>
+  <!-- Orbit and links are a conceptual illustration, not a product screenshot. -->
+  <g transform="rotate(-17 932 260)" stroke="url(#rim)">
+    <ellipse cx="932" cy="260" rx="246" ry="153" stroke-opacity=".38"/>
+    <ellipse cx="932" cy="260" rx="203" ry="193" stroke-opacity=".23" stroke-dasharray="2 12"/>
+    <ellipse cx="932" cy="260" rx="139" ry="139" stroke-opacity=".18"/>
   </g>
-  <g stroke="#ece6db" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M829 174v-27h17l-5 6 5 6h-17"/>
-    <circle cx="1000" cy="85" r="5"/><path d="M990 104v-4a10 10 0 0 1 20 0v4"/>
-    <circle cx="1000" cy="223" r="5"/><path d="M990 242v-4a10 10 0 0 1 20 0v4"/>
-    <path d="m1159 91 5 5 9-10m-14 143 5 5 9-10"/>
+  <g stroke-width="1.3" stroke-linecap="round">
+    <use href="#branch-a" stroke="#b8a7d1" stroke-opacity=".55"/>
+    <use href="#branch-b" stroke="#a7b89e" stroke-opacity=".6"/>
+    <use href="#branch-c" stroke="#c9b688" stroke-opacity=".6"/>
+    <use href="#return" stroke="#a7b89e" stroke-opacity=".22" stroke-dasharray="4 7"/>
   </g>
-  <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.5" fill="#b8c0ad" text-anchor="middle">
-    <text x="836" y="225">COMMANDER</text>
-    <text x="1000" y="134">SESSION 01</text>
-    <text x="1000" y="272">SESSION 02</text>
-    <text x="1084" y="62">DISPATCH</text><text x="1084" y="200">REVIEW</text>
+  <circle cx="932" cy="260" r="76" stroke="#c3b5d7" opacity=".12">
+    <animate attributeName="r" values="73;82;73" dur="8s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values=".12;.28;.12" dur="8s" repeatCount="indefinite"/>
+  </circle>
+  <path d="m932 202 50 29v58l-50 29-50-29v-58z" fill="#24232c" stroke="url(#rim)" stroke-width="1.5"/>
+  <g transform="translate(902 229) scale(.44)" stroke="#eee9dd" stroke-width="7" stroke-linecap="round">
+    <path d="M84 46H71C29 46 29 83 68 83H94M68 83C27 83 31 124 73 124H112" transform="translate(-15 -40)"/>
   </g>
+  <path d="M946 234c-2-10 0-15 7-19 5 8 4 14-3 19m-6 4c-9 0-14 3-15 10 8 3 14 0 17-7" fill="#c5b6d8"/>
+  <g stroke-width="1.2">
+    <circle cx="777" cy="159" r="32" fill="#23222b" stroke="#b8a7d1"/>
+    <circle cx="1097" cy="151" r="28" fill="#242b25" stroke="#a7b89e"/>
+    <path d="m1107 334 30 30-30 30-30-30z" fill="#2a2823" stroke="#c9b688"/>
+    <path d="M762 310h36l12 12v42h-48zM798 310v13h12" fill="#22272d" stroke="#9bb4c6"/>
+  </g>
+  <g stroke="#ddd8d1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="777" cy="151" r="6"/><path d="M766 171v-3a11 11 0 0 1 22 0v3"/>
+    <circle cx="1097" cy="145" r="5"/><path d="M1087 163v-3a10 10 0 0 1 20 0v3"/>
+    <path d="m1097 365 7 7 14-16M773 336h22m-22 9h17"/>
+  </g>
+  <g font-family="Menlo, Consolas, monospace" font-size="11" letter-spacing="1.5" text-anchor="middle" fill="#b5b0be">
+    <text x="777" y="212">SESSION</text><text x="1097" y="202" fill="#b6c2af">SESSION</text>
+    <text x="1107" y="418" fill="#c9b688">TASK</text><text x="786" y="387" fill="#9bb4c6">REPORT</text>
+    <text x="932" y="349">COMMAND</text>
+  </g>
+  <g class="motion" fill="#d6c6ed">
+    <g><circle r="8" filter="url(#glow)" opacity=".45"/><circle r="2.7"/><animateMotion dur="8s" repeatCount="indefinite" path="M904 246C859 246 842 159 794 159"/></g>
+    <g fill="#cedcc4"><circle r="8" filter="url(#glow)" opacity=".4"/><circle r="2.7"/><animateMotion dur="8s" begin="-2s" repeatCount="indefinite" path="M960 248C1003 248 1020 151 1075 151"/></g>
+    <g fill="#e4d2a6"><circle r="8" filter="url(#glow)" opacity=".4"/><circle r="2.7"/><animateMotion dur="8s" begin="-4s" repeatCount="indefinite" path="M959 273C1005 285 1015 364 1082 364"/></g>
+    <g fill="#c2d4b6"><circle r="2"/><animateMotion dur="8s" begin="-6s" repeatCount="indefinite" path="M1081 385C1014 443 835 450 784 341"/></g>
+  </g>
+  <path d="M58 484h1164" stroke="#d5cedd" stroke-opacity=".16"/>
+  <g font-family="Menlo, Consolas, monospace" font-size="11" letter-spacing="2" fill="#99939f">
+    <text x="76" y="546">01 / BRIEF</text><text x="370" y="546">02 / DISPATCH</text>
+    <text x="692" y="546">03 / OBSERVE</text><text x="1006" y="546">04 / REVIEW</text>
+  </g>
+  <g stroke="#d0c0e4" stroke-opacity=".25"><path d="M210 542h120m208 0h116m185 0h125"/></g>
 </svg>
