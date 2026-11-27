@@ -104,6 +104,7 @@ export async function requestChecks(page: Page) {
 }
 
 export async function memoryChecks(page: Page) {
+  await page.locator('#overview-link').click();
   const doc = async (): Promise<MemoryDoc> => (await page.request.get('/api/memory?scope=project')).json();
   const file = await doc(), draft = file.text + '\n## Browser edit\n\nKeep **Friday** on the calendar.';
   const editor = page.locator('.memory-page textarea'), status = page.locator('.memory-status');
@@ -164,6 +165,7 @@ export async function memoryChecks(page: Page) {
   await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
   assert.equal(await page.locator('.subcommand').count(), 2);
+  await page.locator('#overview-link').click();
   await editor.fill(draft);
   await mode.click();
 }

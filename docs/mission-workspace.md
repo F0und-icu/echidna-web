@@ -645,3 +645,23 @@ show `Reconnecting`, and Overview retains its standalone Session status.
 Independent review, focused presentation checks, type checks and a final complete
 desktop/mobile browser run passed. This last change affects only the compiled
 client entrypoint and needs no server restart or additional model task.
+
+## Sidebar Session navigation
+
+Selecting a standalone Session in the sidebar opens its focused Conversation
+view. The currently connected Session remains clickable even while working;
+opening its conversation does not reopen the native runtime. Another Session is
+shown only after the switch and matching state read succeed. Failed switching
+or state reads keep the existing page and show the error. Existing busy and
+in-flight switch restrictions still prevent replacing a running Session.
+The shared layout owner handles focus, page history and closing the mobile
+drawer. Mission worker/history controls and New Session behavior are unchanged.
+
+Independent production review and focused browser checks passed for current and
+historical selection, restored message content, busy controls, rejected switches,
+failed state reads and mobile drawer navigation. These checks use the local
+deterministic Provider and do not send new subscription requests.
+The affected Mission fixture now waits for its final report and idle commander
+before inspecting final-report panels; child acceptance alone does not establish
+mission completion. Its existing assertions and timeout limits are retained.
+Build, all type checks and the complete desktop/mobile browser suite passed.

@@ -108,6 +108,11 @@ export async function billingNavigation(page: Page, folder?: string) {
     await viewport(direct, device, 'desktop');
     await device.detach();
     await direct.locator('.recent-session[data-id="' + after.session + '"]').click();
+    await direct.locator('#workspace-title').filter({hasText:'Conversation'}).waitFor();
+    assert.equal(await direct.locator('#session-label').textContent(),after.session);
+    assert.equal(new URL(direct.url()).pathname,'/');
+    await direct.locator('#billing-link').click();
+    await direct.getByRole('link',{name:'Session receipt',exact:true}).click();
     await checkStatement(direct, after.usage);
     assert.equal(new URL(direct.url()).pathname, '/billing');
   } finally { await direct.close(); }

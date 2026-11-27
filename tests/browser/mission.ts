@@ -45,6 +45,8 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await thinking.click();
   await page.getByRole('button',{name:'Task map',exact:true}).click();
   await page.locator('.mission-task[data-state=accepted]').nth(1).waitFor({timeout:90000});
+  await page.getByText('Final mission report',{exact:true}).waitFor({state:'attached'});
+  await page.locator('.mission-session-status[data-state=ready]').waitFor();
   const readerHeight=(await page.locator('[data-mission-window=reader]').boundingBox())!.height;
   const transcriptHeight=(await page.locator('.mission-transcript').boundingBox())!.height;
   assert.ok(transcriptHeight>=readerHeight*.6,'the normal Session reader devotes most of its height to conversation output');

@@ -23,6 +23,7 @@ import {missionWindowChecks} from './mission-windows.ts';
 import {missionNavigationChecks} from './mission-navigation.ts';
 import {missionPresentationChecks} from './mission-presentation.ts';
 import {missionPickerChecks} from './mission-picker.ts';
+import {sessionNavigationChecks} from './session-navigation.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -84,6 +85,7 @@ try {
   await missionRequestChecks(page,values.screenshots);
   await missionWindowChecks(page,values.screenshots);
   await missionPickerChecks(page,values.screenshots);
+  await sessionNavigationChecks(page);
   await desktopLayout(page);
   await viewport(page, cdp, 'mobile');
   await mobileLayout(page, cdp);

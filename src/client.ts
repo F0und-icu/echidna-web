@@ -8,6 +8,7 @@ import {setupMemory} from './memory/editor.js';
 import {setupConfiguration} from './configuration/editor.js';
 import {setupGuidance} from './guidance/editor.js';
 import {setupMissions} from './mission/page.js';
+import {showConversation} from './layout.js';
 
 const errorBar = node('div', 'client-error'), errorText = node('span');
 const retryRead = node('button', 'small-button', 'Retry connection');
@@ -91,7 +92,10 @@ function controls() {
   const online = !!state && realtime && !stateFailed;
   const switching = !online || acting || (!!state?.connected && !state.ready);
   start.disabled = switching;
-  for (const btn of recent.querySelectorAll('button')) btn.disabled = switching || (!!state?.connected && btn.dataset.id === state.session);
+  for (const btn of recent.querySelectorAll('button')) {
+    const current = !!state?.connected && btn.dataset.id === state.session;
+    btn.disabled = acting || (!current && switching);
+  }
   conversation.availability(online, acting);
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
     !state ? ['connecting', 'Connecting'] : !missionPage.hidden ? ['connected', 'Workspace connected'] : !state.connected ? ['offline', 'Disconnected'] :
@@ -107,10 +111,15 @@ function setBusy(value:boolean) {
 }
 async function changeSession(id: string | null) {
   if (acting) return;
+  if (id !== null && state?.connected && state.session === id) {
+    showConversation();
+    return;
+  }
   setBusy(true);
   try {
     await api('/api/session', 'POST', {id});
     await refresh();
+    if (id !== null && !stateFailed && state?.session === id) showConversation();
   } catch (error) { showError(error); }
   finally { setBusy(false); }
 }

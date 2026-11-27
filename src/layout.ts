@@ -171,6 +171,8 @@ function view(id: string | null, origin?: HTMLElement, fromHistory = false, dest
   else if (!id) (drawer.matches ? byId("show-sidebar") : byId("overview-link")).focus();
 }
 
+export function showConversation() { view('conversation'); }
+
 for (const [id, panel] of panels) {
   const head = panel.querySelector<HTMLElement>(".panel-head")!;
   const move = iconButton("move-panel", null, "Move " + title(id));
@@ -263,7 +265,7 @@ byId("drawer-scrim").addEventListener("click", () => {
 byId("sidebar").addEventListener("click", event => {
   const control = event.target instanceof Element && event.target.closest("#new-session, .recent-session");
   if (control) {
-    if ((focusView && !pageFor(focusView)) || (focusView === "billing" && control.id === "new-session")) view(null);
+    if (control.id === "new-session" && ((focusView && !pageFor(focusView)) || focusView === "billing")) view(null);
     setDrawer(false);
   }
 });

@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import type {Page} from 'playwright-core';
+import {state,waitText} from './support.ts';
+
+export async function sessionNavigationChecks(workspace:Page) {
+  const original=await state(workspace),message=original.messages.find(row=>row.role==='user'&&row.text.trim());
+  assert.ok(original.session&&message,'the offline workspace supplies a populated standalone Session');
+  const page=await workspace.context().newPage(),posts:(string|null)[]=[],errors:string[]=[];
+  page.on('request',request=>{
+    if(new URL(request.url()).pathname==='/api/session'&&request.method()==='POST')posts.push(request.postDataJSON().id);
+  });
+  page.on('pageerror',error=>errors.push(error.message));
+  const recent=(id:string)=>page.locator(`.recent-session[data-id="${id}"]`);
+  async function conversation(id:string) {
+    await waitText(page.locator('#workspace-title'),'Conversation');
+    await waitText(page.locator('#session-label'),id);
+    assert.equal(new URL(page.url()).pathname,'/');
+    assert.equal(await page.evaluate(()=>history.state.panel),'conversation');
+    assert.deepEqual(await page.locator('#panel-grid>[data-panel]:visible').evaluateAll(rows=>rows.map(row=>(row as HTMLElement).dataset.panel)),['conversation']);
+    assert.ok(await page.locator('#mission-page').isHidden());
+  }
+  try {
+    await page.goto('/missions');
+    await page.locator('#new-session:enabled').waitFor();
+    assert.ok(await recent(original.session).isEnabled(),'the current Session remains a navigation target');
+    await recent(original.session).click();await conversation(original.session);
+    await page.locator('.workspace-nav [data-view=requests]').click();
+    await page.locator('[data-panel=requests]').waitFor();
+    await recent(original.session).click();await conversation(original.session);
+    assert.deepEqual(posts,[],'opening the connected current Session never reopens its runtime');
+
+    assert.ok((await page.request.post('/api/session',{data:{id:null}})).ok());
+    const empty=await state(page);assert.ok(empty.session&&empty.session!==original.session);
+    await waitText(page.locator('#session-label'),empty.session);
+    await page.locator('#new-session:enabled').waitFor();
+    await page.locator('#conversation-content .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
+    await page.getByRole('link',{name:'Command map',exact:true}).click();
+    await recent(original.session).click();await conversation(original.session);
+    await page.locator('#conversation-content .chat-entry.user').filter({hasText:message.text}).first().waitFor();
+    assert.deepEqual(posts,[original.session],'a different Session is restored once before showing its own dialogue');
+
+    const ready=await state(page);
+    await page.route('**/api/state',route=>route.fulfill({json:{...ready,ready:false,revision:ready.revision+1}}));
+    await page.locator('.workspace-nav [data-view=requests]').click();
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await page.locator('#connection-status[data-state=busy]').waitFor();
+    assert.ok(await recent(original.session).isEnabled(),'a running current Session can still be viewed');
+    assert.ok(await recent(empty.session).isDisabled(),'a running Session cannot be replaced');
+    assert.ok(await page.locator('#new-session').isDisabled());
+    await recent(original.session).click();await conversation(original.session);
+    assert.deepEqual(posts,[original.session],'viewing a busy Session sends no switch request');
+    await page.unroute('**/api/state');
+
+    await page.goto('/billing?view=session');
+    await page.locator('#new-session:enabled').waitFor();
+    await page.route('**/api/session',route=>route.fulfill({status:409,json:{error:'Session switch rejected by the navigation fixture.'}}));
+    await recent(empty.session).click();
+    await page.locator('.client-error').filter({hasText:'Session switch rejected by the navigation fixture.'}).waitFor();
+    assert.equal(new URL(page.url()).pathname,'/billing');
+    assert.ok(await page.locator('#billing-page').isVisible());
+    assert.equal(await page.locator('#session-label').textContent(),original.session);
+    await page.unroute('**/api/session');
+
+    let failState=false;
+    await page.route('**/api/state',route=>failState
+      ?route.fulfill({status:503,json:{error:'Session state unavailable after the switch.'}}):route.continue());
+    await page.route('**/api/session',async route=>{
+      const response=await route.fetch();failState=true;await route.fulfill({response});
+    });
+    await recent(empty.session).click();
+    await page.locator('.client-error').filter({hasText:'Session state unavailable after the switch.'}).waitFor();
+    assert.equal(new URL(page.url()).pathname,'/billing','a successful POST followed by a failed state read does not navigate');
+    assert.ok(await page.locator('#billing-page').isVisible());
+    assert.ok(await page.locator('[data-panel=conversation]').isHidden());
+    assert.ok(await page.getByRole('button',{name:'Retry connection',exact:true}).isVisible());
+    assert.ok(await page.locator('#new-session').isDisabled());
+    assert.deepEqual(posts,[original.session,empty.session,empty.session],'failed reads do not retry the Session mutation');
+    await page.unroute('**/api/state');await page.unroute('**/api/session');
+
+    await page.setViewportSize({width:390,height:844});
+    await page.goto('/missions');await page.locator('#new-session:enabled').waitFor({state:'attached'});
+    await page.locator('#show-sidebar').click();
+    await recent(empty.session).click();await conversation(empty.session);
+    assert.equal(await page.locator('#show-sidebar').getAttribute('aria-expanded'),'false');
+    assert.equal(await page.locator('main').evaluate(element=>(element as HTMLElement).inert),false);
+    assert.deepEqual(posts,[original.session,empty.session,empty.session]);
+    assert.deepEqual(errors,[],'standalone Session navigation produces no browser errors');
+  } finally {
+    await page.close();
+    assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok(),'restore the original offline Session');
+  }
+}
