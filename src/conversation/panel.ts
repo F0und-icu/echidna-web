@@ -4,7 +4,7 @@ import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, updateSelectionProgress} from './timeline.js';
 import {api} from '../api.js';
 import {at, icon} from '../dom.js';
-import {renderModelLabels} from './model-labels.js';
+import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 
 export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {

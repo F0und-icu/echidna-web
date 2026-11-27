@@ -679,3 +679,7 @@ Build, all type checks, independent review and the complete browser suite passed
 Separate presentation checks covered both entrances at desktop, 390px mobile
 and 300px reader widths, including long model IDs, shared/unavailable vision,
 and synchronized display toggling with no model/configuration mutations.
+The running server registers static JavaScript routes at startup. Deployment
+verification caught an unregistered new asset; the formatter now lives in the
+existing model-options module, so the presentation update needs no restart.
+Served module responses were checked against the tested build bytes.

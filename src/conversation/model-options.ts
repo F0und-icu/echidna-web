@@ -1,9 +1,27 @@
-import type {ComposerEdit, ComposerProvider, ComposerSettings} from '../../shared/composer.js';
+import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, VisionSelection} from '../../shared/composer.js';
 import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
 import {effortLabel, effortLevels, effortScale} from '../configuration/fields.js';
 import {icon, node} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision';
+
+/** Both conversation entrances describe the same model selection and display state. */
+export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vision:VisionSelection|null,queued:boolean) {
+  const prefix=queued?'Next message · ':'';
+  function label(role:ModelRole,name:string,detail:string,title:string) {
+    const button=options.querySelector<HTMLButtonElement>(`[data-role=${role}]`)!;
+    button.querySelector('.composer-option-label')!.textContent=name;
+    button.querySelector('.composer-option-detail')!.textContent=detail;
+    button.title=prefix+title;
+  }
+  const effort=text.effort?effortLabel(text.effort):'Default effort';
+  label('text',text.model,effort,'Text model · '+text.model+' · '+effort);
+  const shared=vision?.route==='primary_direct';
+  const detail=shared?'Text model':vision?.route==='unavailable'?'Unavailable':vision?.model?'Vision':'Off';
+  label('vision',shared?'Vision':vision?.model??'Vision',detail,
+    shared?'Vision · Shared with text model · '+text.model+' · '+effort:'Vision model · '+(vision?.model??detail));
+  options.dataset.queued=String(queued);
+}
 
 export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>):Promise<ModelCatalogs> {
   const providers=role==='text'?doc.providers:[...doc.vision.providers,...doc.providers.filter(p=>p.id===doc.provider)];
