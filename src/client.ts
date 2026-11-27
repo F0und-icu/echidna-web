@@ -1,6 +1,7 @@
 import type {MemoryDoc, WorkspaceState} from '../shared/workbench.js';
 import {api} from './api.js';
-import {at, node} from './dom.js';
+import {at, icon, node} from './dom.js';
+import {sessionManagement} from './session-management.js';
 import {setupConversation} from './conversation/panel.js';
 import {setupRequests} from './requests/inspector.js';
 import {setupStatement} from './usage/statement.js';
@@ -27,6 +28,14 @@ function showError(error: unknown, connection = false) {
 
 let state: WorkspaceState | undefined, realtime = false, stateFailed = false, acting = false;
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
+const sessionManager=sessionManagement(document.body,async()=>{
+  const current=await api<WorkspaceState>('/api/state');
+  return current.sessions.map(row=>({...row,group:'chat',groupTitle:'Chat Sessions',symbol:'requests',current:row.id===current.session}));
+},async(session,action,confirm)=>{
+  await api('/api/session/lifecycle','POST',{id:session.id,action,confirm});await refresh();
+});
+const manageSessions=node('button','session-manager-action session-manage-trigger');manageSessions.type='button';
+manageSessions.append(icon('archive'),node('span','','Manage Sessions'));manageSessions.onclick=()=>void sessionManager.open();recent.before(manageSessions);
 const billingPage = at('#billing-page');
 const configurationPage = at('#configuration-page'), workspacePanels = at('#workspace-panels');
 const configuration = setupConfiguration(configurationPage);
@@ -137,7 +146,8 @@ function relative(value: string | null) {
 }
 function renderSessions(next: WorkspaceState) {
   const fragment = document.createDocumentFragment();
-  for (const item of next.sessions) {
+  const active=next.sessions.filter(item=>item.status==='active');
+  for (const item of active) {
     const btn = node('button', 'recent-session');
     btn.dataset.id = item.id;
     btn.type = 'button';
@@ -148,7 +158,7 @@ function renderSessions(next: WorkspaceState) {
     btn.append(node('span', 'recent-name', item.title || item.id), time);
     fragment.append(btn);
   }
-  if (!next.sessions.length) fragment.append(node('p', 'recents-empty', 'No recent sessions'));
+  if (!active.length) fragment.append(node('p', 'recents-empty', 'No recent sessions'));
   recent.replaceChildren(fragment);
 }
 setInterval(() => {
@@ -188,7 +198,7 @@ function applyState(next: WorkspaceState) {
   at('#session-label').textContent = at('#session-label').title = next.session || '';
   configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title, !next.connected || next.ready);
   guidance.setSession(next.session);
-  if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated'])) renderSessions(next);
+  if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status'])) renderSessions(next);
   if (!workspacePanels.hidden) refreshPanels(next);
   else conversation.selection(next, realtime);
   const reportsChanged = switched || next.project !== old.project
@@ -196,7 +206,7 @@ function applyState(next: WorkspaceState) {
   const usageChanged = reportsChanged || rowsChanged(old.requests, next.requests, ['id','detail_revision']);
   if (bill === 'task' && (reportsChanged || (next.ready && !old?.ready))) void taskBills?.update(next);
   if (bill === 'session' && usageChanged) renderStatement(next);
-  if (bill === 'daily' && old && usageChanged) void daily?.refresh();
+  if (bill === 'daily' && old && (usageChanged||rowsChanged(old.sessions,next.sessions,['id','status']))) void daily?.refresh();
 }
 
 let needsRefresh = false, pendingRead: Promise<void> | null = null;

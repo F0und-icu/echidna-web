@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MissionSnapshot,WorkerView} from '../../shared/mission.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
-import {screenshot,state as workspaceState} from './support.ts';
+import type {ComposerSettings} from '../../shared/composer.js';
+import {resourceFixture,screenshot,state as workspaceState} from './support.ts';
 
 const sections=['requests','configuration','instructions','memory','billing'] as const;
 type Section=typeof sections[number];
@@ -139,6 +140,7 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
   await reader.getByRole('button',{name:'Save changes',exact:true,disabled:true}).waitFor();
   assert.equal(await limit.inputValue(),original);
   await reopenNavigationCheck(page,commander,child,previous,mission.id);
+  await sharedModelsNavigationCheck(page,commander,child,overview);
 
   const viewport=page.viewportSize()!;await page.setViewportSize({width:390,height:844});
   try {
@@ -153,6 +155,43 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
     await screenshot(page,screenshots,'mission-navigation-mobile.png');
   } finally {await page.setViewportSize(viewport);}
   await page.locator('#overview-link').click();
+}
+
+async function sharedModelsNavigationCheck(page:Page,commander:WorkerView,child:WorkerView,overview:string) {
+  const resources=await resourceFixture(page);
+  const readWorker=async(worker:string):Promise<ComposerSettings>=>{
+    const response=await page.request.post('/api/missions/command',{data:{operation_id:crypto.randomUUID(),action:'worker.settings',worker}});
+    assert.ok(response.ok(),await response.text());return response.json();
+  };
+  const commanderBefore=await readWorker(commander.id),childBefore=await readWorker(child.id),chatBefore=(await workspaceState(page)).composer;
+  const reader=page.locator('.mission-reader-page');
+  try {
+    await page.locator('#mission-navigation [data-mission-view=configuration]').click();
+    await reader.locator('[data-category=providers]').click();
+    await reader.getByText('Shared models & connections',{exact:true}).waitFor();
+    const model=reader.getByRole('textbox',{name:'Model',exact:true});
+    await model.fill('shared-map-preset');
+    const [saved]=await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/configuration/settings'&&r.request().method()==='PUT'),
+      reader.getByRole('button',{name:'Save changes',exact:true}).click(),
+    ]);
+    assert.ok(saved.ok(),await saved.text());
+    const shared:SessionSettingsDoc=await saved.json();
+    assert.equal(shared.scope,'resources');assert.equal(shared.pendingReopen,false);
+    assert.equal(shared.path,resources.doc.path,'Chat and Command Map edit the same shared configuration');
+    const chat:SessionSettingsDoc=await(await page.request.get('/api/settings',{params:{session:overview,scope:'resources'}})).json();
+    assert.equal(chat.revision,shared.revision);
+    assert.equal(chat.groups.find(group=>group.id==='providers')!.fields.find(field=>field.path.join('.')==='providers.primary.model')!.value,'shared-map-preset');
+    const main=await readWorker(commander.id),worker=await readWorker(child.id);
+    assert.equal(main.providers.find(provider=>provider.id==='primary')!.model,'shared-map-preset');
+    assert.equal(worker.providers.find(provider=>provider.id==='primary')!.model,'shared-map-preset','existing child discovers the shared preset without configuration copies');
+    assert.deepEqual(main.current,commanderBefore.current);assert.deepEqual(worker.current,childBefore.current);
+    assert.deepEqual((await workspaceState(page)).composer,chatBefore);
+    assert.ok(await reader.getByRole('button',{name:'Reopen to apply',exact:true}).isHidden());
+  } finally {
+    await resources.restore();
+    await reader.getByRole('button',{name:'Reload from disk',exact:true}).click();
+  }
 }
 
 async function reopenNavigationCheck(workspace:Page,commander:WorkerView,child:WorkerView,session:string,mission:string) {

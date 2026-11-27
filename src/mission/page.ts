@@ -22,6 +22,7 @@ import type {TaskUsage} from '../../shared/usage.js';
 import {setupMissionWindows} from './windows.js';
 import {createMissionRequests} from './requests.js';
 import {setupMissionSessionPicker} from './session-picker.js';
+import {sessionManagement} from '../session-management.js';
 
 const views=[['map','Task map','grid'],['conversation','Conversation','persona'],['sessions','All sessions','phases'],
   ['requests','Requests','requests'],['configuration','Configuration','settings'],['instructions','Instructions','guidance'],
@@ -66,9 +67,20 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }).observe(header);
   readerPage.hidden=requestPage.hidden=true;
   const requests=createMissionRequests(requestPage,onError);
+  const sessionManager=sessionManagement(root,async()=>{
+    const snapshot=await api<MissionSnapshot>('/api/missions');
+    const main=snapshot.workers.find(worker=>worker.commander)?.name??'Main Session';
+    return snapshot.workers.flatMap(worker=>worker.sessions.map((id,index)=>({id,title:worker.name+' · Session '+(index+1),
+      status:worker.sessionStates[id],group:worker.id,groupTitle:worker.commander?'Main · '+worker.name:'Child of '+main+' · '+worker.name,
+      symbol:worker.commander?'home':'persona',current:worker.session===id})));
+  },async(session,action,confirm)=>{
+    await api('/api/missions/session/lifecycle','POST',{worker:session.group,id:session.id,action,confirm});
+    await refresh();
+    if(action!=='restore'&&selectedWorker===session.group&&selectedSession===session.id)navigate('sessions',session.group,null);
+  });
   const sessionPicker=setupMissionSessionPicker(root,(worker,session)=>{
     sessionTab='conversation';selectedReport=null;navigate(view,worker,session);
-  });
+  },()=>void sessionManager.open());
   const navigation=at('#mission-navigation');
   for(const [id,title,symbol] of views){const link=node('a');link.dataset.view='missions';link.dataset.missionView=id;link.title=title;
     link.href=id==='map'?'/missions':'/missions/'+id;link.append(icon(symbol),node('span','',title));navigation.append(link);}
@@ -114,13 +126,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       // This picker is opened only for the text role; edits stay in the new-mission draft.
       const selection=edit as Extract<ComposerEdit,{role?:'text'}>;
       missionDraft.provider=selection.provider;
-      Object.assign(missionDraft.providers.find(provider=>provider.id===selection.provider)!,{model:selection.model,effort:selection.effort});
+      missionDraft.current={model:selection.model,effort:selection.effort};
       describeMissionModel();
     },
   });
   missionModelChoice.onclick=()=>{void missionPicker.open(missionModelChoice,'new-mission','text').catch(onError);};
   dialog.addEventListener('close',()=>{if(missionModelHost.isConnected)missionPicker.close();});
-  function describeMissionModel(){const provider=missionDraft.providers.find(provider=>provider.id===missionDraft.provider)!;
+  function describeMissionModel(){const provider=missionDraft.current;
     missionModelChoice.replaceChildren(icon('text'),node('span','',provider.model+' · '+(provider.effort?effortLabel(provider.effort):'Provider default')));}
   content.append(windowHost);summary.append(overview,finalReport);timeline.open=true;
   detail.setAttribute('aria-label','Task and Session details');
@@ -155,7 +167,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   function renderSidebar(){
     if(!state)return;
-    const revision=JSON.stringify([root.hidden,view,selectedWorker,selectedSession,treeExpanded,state.workers.map(w=>[w.id,w.name,w.session,w.sessions,w.connected,w.ready])]);
+    const revision=JSON.stringify([root.hidden,view,selectedWorker,selectedSession,treeExpanded,state.workers.map(w=>[w.id,w.name,w.session,w.sessions,w.sessionStates,w.connected,w.ready])]);
     if(sidebar.dataset.revision===revision)return;sidebar.dataset.revision=revision;sidebar.replaceChildren();
     const commander=state.workers.find(w=>w.commander);if(!commander)return;
     const parent=node('div','mission-tree-parent'),children=node('div','mission-tree-children');children.hidden=!treeExpanded;
@@ -169,7 +181,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       if(!root.hidden&&selectedWorker===worker.id&&(selectedSession??worker.session)===session)link.setAttribute('aria-current','page');return link;
     };
     parent.append(toggle,entry(commander,commander.session));
-    for(const worker of state.workers.filter(w=>!w.commander))for(const session of [...worker.sessions].reverse())children.append(entry(worker,session,true));
+    for(const worker of state.workers.filter(w=>!w.commander))for(const session of [...worker.sessions].reverse().filter(id=>worker.sessionStates[id]==='active'))children.append(entry(worker,session,true));
     sidebar.append(parent,children);
   }
 
@@ -230,9 +242,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       field('acceptance','Acceptance criteria · one per line',true),
       model,parallel,
       ...(!commander?[improvement]:[])],async get=>{
-      const provider=missionDraft.providers.find(provider=>provider.id===missionDraft.provider)!;
+      const provider=missionDraft.current;
       await command({action:'mission.create',title:get('title'),goal:get('goal'),acceptance:lines(get('acceptance')),parallelism:Number(get('parallelism')),
-        selection:{provider:provider.id,model:provider.model,effort:provider.effort},rsi:get('rsi')==='true'});
+        selection:{provider:missionDraft.provider,model:provider.model,effort:provider.effort,resourcesRevision:missionDraft.resourcesRevision},rsi:get('rsi')==='true'});
       selectedMission=state!.missions.at(-1)!.id;selectedTask=null;mapSelection=null;sessionTab='conversation';navigate('conversation','commander',null);
     },'Start commander');
     dialog.append(missionModelHost);
@@ -308,8 +320,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       api<GuidanceCatalog>('/api/missions/guidance?worker='+encodeURIComponent(worker.id)),
     ]));
     if(!result)return;const [settings,catalog]=result.value,dialog=result.surface;
-    const text=settings.providers.find(p=>p.id===settings.provider)!,vision=settings.vision;
-    const image=vision.route==='primary_direct'?text:vision.route==='secondary_tool'?vision.providers.find(p=>p.id===vision.provider):undefined;
+    const text=settings.current,vision=settings.vision;
+    const image=vision.current;
     const route={primary_direct:'Use text model',secondary_tool:'Dedicated vision model',disabled:'Off',unavailable:'Unavailable'}[vision.route];
     dialog.replaceChildren();dialog.classList.remove('mission-dialog-configuration','mission-dialog-billing');dialog.classList.add('mission-dialog-reader');
     const heading=node('header'),body=node('div','mission-configuration-content');
@@ -436,6 +448,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const tab=button('',()=>navigate(key,context?.worker.id,context?.session));tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);
     }
     const controls=node('div','mission-actions mission-toolbar-tools');
+    const manage=button('Manage Sessions',()=>sessionManager.open());manage.prepend(icon('archive'));controls.append(manage);
     if(context){
       const {worker,session}=context,caption=node('span','mission-toolbar-context',worker.name+' · '+(session?'Session '+(worker.sessions.indexOf(session)+1):'Not started'));
       caption.title=worker.id+' · '+(session??'Not started');
@@ -564,7 +577,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const top=node('header');top.append(node('h3','',worker.name),badge(worker.connected?(worker.ready?'ready':'working'):'disconnected'));
       card.append(top,node('p','',worker.purpose),node('small','',worker.id+' · '+worker.sessions.length+' Sessions'));
       const choose=button(worker.session?'Current Session':'View identity',()=>chooseSession(worker));card.append(choose);
-      for(const session of [...worker.sessions].reverse()){const link=button(short(session),()=>chooseSession(worker,session),'mission-session-link');link.title=session;card.append(link);}surface.append(card);
+      for(const session of [...worker.sessions].reverse().filter(id=>worker.sessionStates[id]==='active')){const link=button(short(session),()=>chooseSession(worker,session),'mission-session-link');link.title=session;card.append(link);}surface.append(card);
     }
     const selected=state!.workers.find(w=>w.id===selectedWorker)??state!.workers[0];
     if(selected){selectedWorker=selected.id;void renderSessionDetail(selected).catch(onError);}else detail.hidden=true;
@@ -617,6 +630,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     syncSessionView(worker,session);
     if(!session)return;
+    const status=worker.sessionStates[session];
+    if(status==='deleted'||status==='deleting') {
+      const notice=detail.querySelector<HTMLElement>('.mission-session-read-error')!;notice.hidden=false;
+      notice.textContent=status==='deleted'?'This Session’s conversation was permanently deleted. Independent task reports remain in Results.'
+        :'Session deletion is incomplete. Open Manage Sessions → Archived to finish cleanup.';
+      detail.querySelector('.mission-transcript')!.replaceChildren();return;
+    }
     const request=++inspection;
     let result:{messages:Message[]};
     try{result=await api<{messages:Message[]}>('/api/missions/inspect?worker='+encodeURIComponent(worker.id)+'&session='+encodeURIComponent(session));}
@@ -642,7 +662,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   function syncSessionView(worker:WorkerView,session:string|null){
     const current=session===worker.session,status=detail.querySelector<HTMLElement>('.mission-session-status')!;
-    status.textContent=!current?'Saved history':worker.connected?(worker.ready?'Ready':'Working'):'Disconnected';status.dataset.state=current&&worker.connected?(worker.ready?'ready':'working'):'history';
+    const stored=session&&worker.sessionStates[session];
+    status.textContent=stored&&stored!=='active'?label(stored):!current?'Saved history':worker.connected?(worker.ready?'Ready':'Working'):'Disconnected';status.dataset.state=current&&worker.connected?(worker.ready?'ready':'working'):'history';
     detail.querySelector('.mission-history-picker')!.append(sessionPicker.button);
     sessionPicker.update(state!.workers,worker.id,session);
     const conversation=detail.querySelector<HTMLElement>('.mission-session-conversation')!,results=detail.querySelector<HTMLElement>('.mission-session-results')!;
@@ -656,7 +677,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       note.textContent=queued?queued+' message(s) queued for the next input boundary':worker.ready?'':'Working · new messages wait for the next input boundary';}
     const options=detail.querySelector<HTMLElement>('.mission-model-controls');
     if(options)options.hidden=!worker.settings;
-    if(options&&worker.settings){const settings=worker.settings,text=settings.providers.find(p=>p.id===settings.provider)!;
+    if(options&&worker.settings){const settings=worker.settings,text=settings.current;
       renderModelLabels(options,text,settings.vision,settings.queued);
     }
   }

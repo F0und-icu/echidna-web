@@ -8,8 +8,8 @@ import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
 
 const descriptions: Record<string,string> = {
-  providers:'Set the model, endpoint and credentials for each provider.',
-  capabilities:'Declare the input types, features and limits supported by each model.',
+  providers:'Shared by Chat and Command Map. Configure each connection once, then choose a model separately in each Session.',
+  capabilities:'Shared model capabilities and limits. Each Session keeps its own model and reasoning selection.',
   runtime:'Adjust request limits and compaction for this session.',
   rsi:'RSI switches belong to the Agent definition. This view shows the source file, not the saved binding of an existing session.',
   context:'Drag a slider or enter a percentage to two decimal places.',
@@ -27,6 +27,7 @@ const authLabels: Record<string,string> = {
   codex_subscription:'Codex subscription',
 };
 const key = (path: string[]) => JSON.stringify(path);
+const settingsScope = (section:string):SessionSettingsDoc['scope'] => ['providers','capabilities'].includes(section)?'resources':'session';
 
 export function createSessionConfiguration(session: string, source?: {endpoint:(path:string)=>string; onAuthorized:()=>void}) {
   const endpoint=source?.endpoint??((path:string)=>path);
@@ -35,7 +36,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   root.innerHTML = `
       <header class="config-filebar">
         <div class="config-file-icon" aria-hidden="true"><svg class="icon"><use href="#i-settings"/></svg></div>
-        <div><p>Session configuration</p><strong id="config-session-title"></strong> <span id="config-session-id"></span></div>
+        <div><p id="config-scope">Shared models & connections</p><strong id="config-session-title"></strong> <span id="config-session-id"></span></div>
         <button type="button" id="config-reload">Reload from disk</button>
       </header>
       <div class="config-layout">
@@ -64,10 +65,13 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   const nav = find('#config-category'), layout = find('.config-layout');
   const requestedSection = new URL(location.href).searchParams.get('section');
   let section = requestedSection && Object.hasOwn(descriptions, requestedSection) ? requestedSection : 'providers';
+  let documentScope=settingsScope(section);
   let doc: SessionSettingsDoc | undefined, busy = '', message = '', error = '', stale = false, ready = false;
   const selected = new Map<string,string>(), auth = new Map<string,string>(), expanded = new Set<string>();
   const changes = new Map<string,SettingChange>();
+  const drafts = new Map<SessionSettingsDoc['scope'],{doc:SessionSettingsDoc;changes:SettingChange[];stale:boolean}>();
   const scrollBySection = new Map<string, number>();
+  let restoreTop:number|undefined;
   const logins = new Map<string, SubscriptionAttempt>();
 
   function updateStatus() {
@@ -75,9 +79,9 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     // Valid percentage drafts contain integer bps. Keep unfinished text local, even when its row is hidden.
     const invalid = count && doc?.groups.find(group => group.id === 'context')?.fields.find(field =>
       field.unit === 'bps' && typeof changes.get(key(field.path))?.value === 'string');
-    save.disabled = !count || !!invalid || !!busy || stale || !confirm.hidden;
+    save.disabled = !doc || !count || !!invalid || !!busy || stale || !confirm.hidden;
     reload.disabled = !!busy || !confirm.hidden;
-    apply.hidden = !doc?.pendingReopen;
+    apply.hidden = doc?.scope!=='session'||!doc.pendingReopen;
     apply.disabled = !ready || !!busy || !confirm.hidden;
     layout.inert = !!busy || !confirm.hidden;
     const label = busy || error || (invalid ? 'Check ' + invalid.label + ' in Context budget.' : '') || message
@@ -162,7 +166,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
           throw new Error('Save the catalog client version before refreshing models.');
         const models=await api<CatalogModel[]>(endpoint('/api/models?'+new URLSearchParams({session,provider})));
         options(models);picker.disabled=!models.length;
-        notice.textContent=models.length?'Save and reopen this Session to apply the selected model and its capabilities.':'This account advertises no models.';
+        notice.textContent=models.length?'Save this shared preset, then select it in a Session to apply it.':'This account advertises no models.';
       } catch(cause) {
         notice.textContent=cause instanceof Error?cause.message:String(cause);
       } finally {refresh.disabled=false;}
@@ -172,7 +176,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   }
 
   function providerFields(name: string, fields: SettingField[]) {
-    const connection = fields.filter(f => f.path[2] === 'model' || f.path[2] === 'base_url');
+    const connection = fields.filter(f => ['model','base_url','capability_mapping'].includes(f.path[2]));
     connection.sort((a, b) => Number(b.path[2] === 'model') - Number(a.path[2] === 'model'));
     const credentials = fields.filter(f => Object.hasOwn(authLabels, f.path[2]));
     const others = fields.filter(f => !connection.includes(f) && !credentials.includes(f));
@@ -186,7 +190,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     const subscription = mode === 'codex_subscription' || mode === 'chatgpt_subscription';
     const bound = credentials.some(f => f.path[2] === mode && f.path[3] === 'account' && f.configured);
     const connectionBlock=subsection('Connection',[]);
-    for(const field of subscription?connection.filter(f=>f.path[2]==='model'):connection)
+    for(const field of subscription?connection.filter(f=>f.path[2]!=='base_url'):connection)
       connectionBlock.append(mode==='codex_subscription'&&bound&&field.path[2]==='model'?catalogModel(field,name):row(field));
     body.append(connectionBlock);
     const wrap = node('div', 'config-row'), label = node('div', 'config-caption', 'Credential source');
@@ -282,7 +286,14 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
           return;
         }
         if (changes.get(key(path))?.value === null) changes.delete(key(path));
-        else changes.set(key(path), {path, value:{}});
+        else {
+          changes.set(key(path), {path, value:{}});
+          // Required protocol constants are explicit defaults; model capabilities still require a choice.
+          for(const field of group.template!.filter(field=>!field.optional&&field.defaultValue!==undefined)) {
+            const setting=[...path,...field.path];
+            changes.set(key(setting),{path:setting,value:field.defaultValue!});
+          }
+        }
         selected.set(group.id, id);
         changed();
         renderSection();
@@ -370,7 +381,17 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     const switched = id !== section;
     if (switched) scrollBySection.set(section, pane.scrollTop);
     const top = switched ? scrollBySection.get(id) ?? 0 : pane.scrollTop;
+    const nextScope=settingsScope(id);
+    if(documentScope!==nextScope) {
+      if(doc)drafts.set(documentScope,{doc,changes:[...changes.values()],stale});
+      const draft=drafts.get(nextScope);
+      changes.clear();message=error='';stale=draft?.stale??false;
+      doc=draft?.changes.length?draft.doc:undefined;
+      for(const change of draft?.changes??[])changes.set(key(change.path),change);
+      documentScope=nextScope;
+    }
     section = id;
+    find('#config-scope').textContent=nextScope==='resources'?'Shared models & connections':'Session configuration';
     if (location.pathname === '/configuration' && root.isConnected) {
       const url = new URL(location.href);
       if (id === 'providers') url.searchParams.delete('section');
@@ -385,8 +406,9 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       }
       else button.removeAttribute('aria-current');
     }
-    renderSection();
-    pane.scrollTop = top;
+    if(!doc){restoreTop=top;void load();return;}
+    renderSection();updateStatus();
+    pane.scrollTop = restoreTop??top;restoreTop=undefined;
     if (switched) revealPaperContent(body);
   }
 
@@ -396,6 +418,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     for (const group of [...next.groups.filter(group => group.id !== 'profiles'), {id:'rsi',title:'Self-improvement (RSI)'}]) {
       const button = action(group.title, () => { if (group.id !== section) choose(group.id); }, 'config-nav-item');
       button.dataset.category = group.id;
+      button.title=settingsScope(group.id)==='resources'?'Shared by Chat and Command Map':'Applies to this Session';
       button.prepend(icon(categoryIcons[group.id]));
       nav.append(button);
     }
@@ -404,12 +427,13 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
 
   async function load(mode: 'discard' | 'rebase' | 'reopened' = 'discard') {
     busy = 'Reading settings…';
+    if(!doc)body.replaceChildren(node('p','',busy));
     status.classList.remove('editor-saved');
     message = error = '';
     confirm.hidden = true;
     updateStatus();
     try {
-      const next = await api<SessionSettingsDoc>(endpoint('/api/settings?session=' + encodeURIComponent(session)));
+      const next = await api<SessionSettingsDoc>(endpoint('/api/settings?' + new URLSearchParams({session,scope:settingsScope(section)})));
       if (mode === 'reopened' && changes.size) {
         // Applying the saved file does not also rebase an unrelated writer's changes.
         stale = next.revision !== doc!.revision;
@@ -432,7 +456,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         message = 'Latest file loaded. Review your edits before saving.';
       } else {
         changes.clear();
-        auth.clear();
+        if(next.scope==='resources')auth.clear();
       }
       showDocument(next);
       stale = false;
@@ -453,11 +477,12 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     message = error = '';
     updateStatus();
     try {
-      const next = await api<SessionSettingsDoc>(endpoint('/api/settings'), 'PUT', {session, revision:doc!.revision, changes:[...changes.values()]});
+      const next = await api<SessionSettingsDoc>(endpoint('/api/settings'), 'PUT', {session, scope:doc!.scope, revision:doc!.revision, changes:[...changes.values()]});
       changes.clear();
-      auth.clear();
+      if(next.scope==='resources')auth.clear();
       showDocument(next);
-      message = next.pendingReopen ? 'Saved. Reopen this session to apply settings.' : 'Settings saved for this session.';
+      message = next.scope==='resources'?'Shared configuration saved. Select a model in any Session to use it.'
+        :next.pendingReopen ? 'Saved. Reopen this session to apply settings.' : 'Settings saved for this session.';
       status.classList.add('editor-saved');
       revealPaperContent(status);
     } catch (cause) {
@@ -515,7 +540,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   };
   return {
     root,
-    get dirty() { return changes.size > 0; },
+    get dirty() { return changes.size > 0||[...drafts].some(([scope,draft])=>scope!==doc?.scope&&draft.changes.length>0); },
     get signingIn() { return logins.size > 0; },
     show() { if (!busy && !changes.size && !logins.size) void load(); },
     describe(title: string | undefined, sessionReady: boolean) {

@@ -3,12 +3,13 @@ import type {Locator, Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
 import type {RequestDetail} from '../../shared/workbench.js';
-import {ready, screenshot, state} from './support.ts';
+import {ready, resourceFixture, screenshot, state} from './support.ts';
 
 export async function composerChecks(workspace: Page, folder?: string) {
   const original = await state(workspace);
   assert.ok(original.demo && original.session);
   const page = await workspace.context().newPage();
+  const resources=await resourceFixture(page);
   const activate = async (id: string | null) => {
     const response = await page.request.post('/api/session', {data:{id}});
     assert.ok(response.ok());
@@ -17,20 +18,19 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await activate(null);
     const session = (await state(page)).session;
     assert.ok(session && session !== original.session);
-    // Add a second image-capable provider only to this disposable session, using the offline endpoint.
-    const settings: SessionSettingsDoc = await (await page.request.get('/api/settings', {params:{session}})).json();
+    // Add one shared image-capable connection; selection remains local to this disposable Session.
+    const settings: SessionSettingsDoc = await (await page.request.get('/api/settings', {params:{session,scope:'resources'}})).json();
     const provider = ['providers','browser-lens'];
     const customTextEffort = 'text-specific';
     const fields = settings.groups.find(group => group.id === 'providers')!.fields
       .filter(field => field.path[1] === 'primary' && field.value !== undefined)
       .map(field => ({path:[...provider,...field.path.slice(2)], value:field.path[2] === 'model' ? 'fixture-vision' : field.value}));
-    const seeded = await page.request.put('/api/settings', {data:{session, revision:settings.revision, changes:[
+    const seeded = await page.request.put('/api/settings', {data:{session, scope:'resources', revision:settings.revision, changes:[
       {path:provider, value:{}}, ...fields, {path:[...provider,'api_key'], value:'local-offline-demo'},
       {path:['capability_mappings','fixture','reasoning_effort'], value:customTextEffort},
     ]}});
     assert.ok(seeded.ok(), await seeded.text());
-    const reopened = await page.request.post('/api/session', {data:{id:session, reopen:true}});
-    assert.ok(reopened.ok(), await reopened.text());
+    assert.equal((await seeded.json()).pendingReopen,false);
     await page.goto('/');
     await ready(page);
     const composer = page.locator('.composer'), message = composer.getByRole('textbox', {name:'Message Echidna'});
@@ -38,8 +38,8 @@ export async function composerChecks(workspace: Page, folder?: string) {
     const visionButton = composer.getByRole('button', {name:'Vision model', exact:true});
     const modelPicker = page.getByRole('dialog', {name:'Text model', exact:true});
     const visionPicker = page.getByRole('dialog', {name:'Vision model', exact:true});
-    const textProvider = (doc: ComposerSettings) => doc.providers.find(item => item.id === doc.provider)!;
-    const lensProvider = (doc: ComposerSettings) => doc.vision.providers.find(item => item.id === 'browser-lens')!;
+    const textProvider = (doc: ComposerSettings) => doc.current;
+    const lensProvider = (doc: ComposerSettings) => doc.vision.current!;
     const defaultModel = modelPicker.getByRole('button', {name:'fixture-text', pressed:true, exact:true});
     let writes = 0;
     page.on('request', r => { if (r.method() === 'PUT' && new URL(r.url()).pathname === '/api/composer') writes++; });
@@ -52,6 +52,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
       assert.ok(response.ok(), await response.text());
       const saved: ComposerSettings = await response.json();
       assert.equal(saved.session, session);
+      assert.equal(typeof response.request().postDataJSON().resourcesRevision,'string');
       await picker.waitFor({state:'hidden'});
       await ready(page);
       assert.equal(writes, before + 1);
@@ -187,6 +188,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844);
     await modelButton.tap();
     await defaultModel.waitFor();
+    assert.deepEqual((await state(page)).composer,original.composer,'another Session keeps its current model and effort after shared selection changes');
     assert.equal(await visionButton.getAttribute('aria-expanded'), 'false');
     assert.equal(await modelButton.getAttribute('aria-expanded'), 'true');
     await page.keyboard.press('Escape');
@@ -194,6 +196,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await page.locator('[data-panel=conversation]').getByRole('button', {name:'Restore overview'}).waitFor();
   } finally {
     await page.close();
+    await resources.restore();
     if ((await state(workspace)).session !== original.session) {
       const response = await workspace.request.post('/api/session', {data:{id:original.session}});
       assert.ok(response.ok());

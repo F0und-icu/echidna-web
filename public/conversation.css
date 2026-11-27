@@ -141,3 +141,6 @@ html[data-show-reasoning=false] .reasoning-summary { display: none; }
     background: repeating-linear-gradient(120deg, #798876 0 3px, transparent 3px 7px);
   }
 }
+.chat-model-context { margin-top: .7rem; font-size: .82rem; }
+.chat-model-context summary { cursor: pointer; color: var(--muted); }
+.chat-model-context pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }

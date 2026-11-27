@@ -7,6 +7,7 @@ import {Archive} from '../dist/server/storage/archive.js';
 import {CHECK_TASK, CORE, demoEvents, IMAGE_ANSWER, startDemo} from '../dist/server/demo/project.js';
 import {application} from '../dist/server/http/routes.js';
 import {Workbench} from '../dist/server/workbench.js';
+import {MODEL_CONTEXT_MARKER,withoutModelContext} from '../dist/server/settings/model-context.js';
 
 const binary = process.env.ECHIDNA_BIN;
 const options = {skip:!binary && 'Set ECHIDNA_BIN to exercise the real CLI', timeout:60_000};
@@ -91,6 +92,7 @@ test('task bills follow native adoption, continue and return across turns and re
     return rows.map(r => r.audit_id);
   };
   const a = [...await audits(first), ...await audits('Continue the field notes.')];
+  assert.equal((await state()).sessions.find(row=>row.id===session).title,first,'the Session title excludes host guidance');
   const b = await audits(second);
   assert.deepEqual((await bills()).map(t => [t.title,t.audit_ids]), [[first,a], [second,b]]);
   a.push(...await audits('Return to the field notes.'));
@@ -101,6 +103,7 @@ test('task bills follow native adoption, continue and return across turns and re
   assert.equal((await get('/api/usage/tasks?session=' + session)).status,409);
   await open(session);
   assert.deepEqual(await bills(),result);
+  assert.equal((await state()).sessions.find(row=>row.id===session).title,first);
 });
 
 test('composer applies an isolated primary selection to the same real CLI session and rejects pending settings', options, async t => {
@@ -117,7 +120,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   assert.equal(initial.pendingReopen,false);
   assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
   const firstRequests = new Set((await wait()).requests.map(row => row.id));
-  const edit = {session,revision:initial.revision,provider:'alternate',model:'edited-model',effort:'high'};
+  const edit = {session,revision:initial.revision,resourcesRevision:initial.resourcesRevision,provider:'alternate',model:'edited-model',effort:'high'};
   assert.equal((await send('/api/composer',{...edit,session:'stale'},'PUT')).status,409);
   assert.equal((await send('/api/composer',{...edit,effort:'bad value'},'PUT')).status,400);
   const saved = await send('/api/composer',edit,'PUT');
@@ -126,7 +129,8 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   assert.equal(selection.session,session);
   assert.equal(selection.provider,'alternate');
   assert.equal(selection.pendingReopen,false);
-  assert.deepEqual(selection.providers,[initial.providers[0],{id:'alternate',model:'edited-model',effort:'high'}]);
+  assert.deepEqual(selection.providers,initial.providers,'Session selection does not overwrite shared presets');
+  assert.deepEqual(selection.current,{model:'edited-model',effort:'high'});
   assert.deepEqual((await state()).composer,{model:'edited-model',effort:'high'});
   assert.equal((await send('/api/composer',edit,'PUT')).status,409);
   const unchanged = await send('/api/composer',{...edit,revision:selection.revision},'PUT');
@@ -165,8 +169,9 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   const settings = async () => (await get('/api/composer?session=' + session)).json();
   const initial = await settings();
   assert.deepEqual(initial.vision, {mode:'primary_direct',route:'primary_direct',model:'fixture-text',
-    primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null}]});
-  const vision = {session,role:'vision',revision:initial.revision,mode:'secondary_tool',provider:'photo',model:'photo-revised',effort:'high'};
+    current:{model:'fixture-text',effort:null},primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null}]});
+  const vision = {session,role:'vision',revision:initial.revision,resourcesRevision:initial.resourcesRevision,
+    mode:'secondary_tool',provider:'photo',model:'photo-revised',effort:'high'};
   for (const patch of [{provider:null},{provider:'primary'},{mode:'guessed-route'},{role:'typo'},{effort:'bad value'},{effort:3}]) {
     assert.equal((await send('/api/composer',{...vision,...patch},'PUT')).status,400);
   }
@@ -175,8 +180,9 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   assert.equal(response.status,200,await response.text());
   const selected = await settings();
   assert.deepEqual(selected.providers,[{id:'primary',model:'fixture-text',effort:null}]);
+  assert.deepEqual(selected.vision.current,{model:'photo-revised',effort:'high'});
   assert.deepEqual((await state()).vision,{mode:'secondary_tool',route:'secondary_tool',model:'photo-revised'});
-  const primary = await send('/api/composer',{session,role:'text',revision:selected.revision,
+  const primary = await send('/api/composer',{session,role:'text',revision:selected.revision,resourcesRevision:selected.resourcesRevision,
     provider:'primary',model:'text-revised',effort:'medium'},'PUT');
   assert.equal(primary.status,200,await primary.text());
   const sent = await upload(session,'Read these field notes and the attached image.');
@@ -207,17 +213,24 @@ test('dedicated vision uses a separate physical model and keeps text selection i
     ['data:image/png;base64,'+png.toString('base64')]);
   assert.ok(textRequests.some(wire => JSON.stringify(wire.input).includes(IMAGE_ANSWER)), 'text model received the vision observation');
   assert.ok(done.messages.some(row => row.role === 'assistant' && row.text.includes('The next review is on Friday.')));
-  const auto = await send('/api/composer',{session,revision:(await settings()).revision,
+  const beforeAuto=await settings();
+  const auto = await send('/api/composer',{session,revision:beforeAuto.revision,resourcesRevision:beforeAuto.resourcesRevision,
     role:'vision',mode:'auto',provider:'photo'},'PUT');
   assert.equal(auto.status,200,await auto.text());
   assert.deepEqual((await state()).vision,{mode:'auto',route:'primary_direct',model:'text-revised'});
   const saved = await settings();
   assert.equal(saved.vision.provider,'photo');
-  assert.equal(saved.vision.providers[0].effort,'high');
-  const reset = await send('/api/composer',{session,revision:saved.revision,
+  assert.deepEqual(saved.vision.current,{model:'text-revised',effort:'medium'});
+  assert.deepEqual(saved.vision.providers,initial.vision.providers,'dedicated Session edits preserve the shared image preset');
+  const reset = await send('/api/composer',{session,revision:saved.revision,resourcesRevision:saved.resourcesRevision,
     role:'vision',mode:'auto',provider:'photo',effort:null},'PUT');
   assert.equal(reset.status,200,await reset.text());
-  assert.deepEqual((await settings()).vision.providers,[{id:'photo',model:'photo-revised',effort:null}]);
+  const cleared=await settings();
+  assert.deepEqual(cleared.vision.providers,initial.vision.providers);
+  const dedicated=await send('/api/composer',{session,revision:cleared.revision,resourcesRevision:cleared.resourcesRevision,
+    role:'vision',mode:'secondary_tool',provider:'photo'},'PUT');
+  assert.equal(dedicated.status,200,await dedicated.text());
+  assert.deepEqual((await settings()).vision.current,{model:'photo-revised',effort:null},'effort-only edits preserve the dedicated Session model');
   assert.deepEqual((await state()).composer,{model:'text-revised',effort:'medium'});
 });
 
@@ -240,7 +253,8 @@ test('model and effort changes during a task wait for the next message and never
   await started;
   assert.equal((await state()).ready,false);
   const update = async edit => {
-    const response = await send('/api/composer',{session,revision:(await read()).revision,...edit},'PUT');
+    const current=await read();
+    const response = await send('/api/composer',{session,revision:current.revision,resourcesRevision:current.resourcesRevision,...edit},'PUT');
     assert.equal(response.status,200,await response.text());
     const doc = await read();
     assert.equal(doc.queued,true);
@@ -249,7 +263,8 @@ test('model and effort changes during a task wait for the next message and never
   };
   await update({provider:'primary',model:'next-text',effort:'high'});
   const queued = await update({role:'vision',mode:'secondary_tool',provider:'photo',model:'next-vision',effort:'low'});
-  assert.equal(queued.providers[0].effort,'high');
+  assert.equal(queued.current.effort,'high');
+  assert.deepEqual(queued.providers,initial.providers.filter(provider=>provider.id!=='photo'));
   assert.deepEqual((await state()).composer,{model:'fixture-text',effort:null});
   assert.equal((await state()).queuedComposer.revision,queued.revision);
   assert.equal((await send('/api/message',{session,text:'Do not send while busy.'})).status,409);
@@ -332,7 +347,7 @@ test('uploaded image is confirmed by the CLI and arrives byte-for-byte alongside
   assert.equal(sent.status,200, await sent.text());
   const settled = await wait();
   const user = settled.messages.find(m => m.role === 'user');
-  assert.deepEqual([user.text, user.image_name], [text, '现场笔记.png']);
+  assert.deepEqual([withoutModelContext(user.text), user.image_name], [text, '现场笔记.png']);
   assert.ok(settled.messages.some(m => m.role === 'assistant' && m.text === IMAGE_ANSWER));
   let imageObserved=false;
   for (const request of settled.requests) {
@@ -343,6 +358,9 @@ test('uploaded image is confirmed by the CLI and arrives byte-for-byte alongside
   assert.ok(imageObserved);
   const urls=wireRequests.flatMap(wire=>wire.input.flatMap(item=>(item.content??[]).filter(part=>part.type==='input_image').map(part=>part.image_url)));
   assert.ok(urls.includes('data:image/png;base64,' + png.toString('base64')));
+  const taskTexts=wireRequests.flatMap(wire=>wire.input.flatMap(item=>item.content??[])).map(part=>part.text)
+    .filter(value=>typeof value==='string'&&value.includes(MODEL_CONTEXT_MARKER));
+  assert.ok(taskTexts.some(value=>withoutModelContext(value)===text),'the physical task preserves the complete user text before host context');
 });
 
 test('disabled vision and oversized upload fields leave the task unsent', options, async t => {
@@ -415,7 +433,11 @@ test('session settings survive switches and workbench restarts and isolate physi
   const settings = async id => json(await get('/api/settings?session=' + id));
   const save = async (doc, changes) => json(await send('/api/settings',
     {session:doc.session,revision:doc.revision,changes}, 'PUT'));
-  const changeModel = value => ({path:['providers','primary','model'],value});
+  const selectModel = async (session,model) => {
+    const current=await json(await get('/api/composer?session='+session));
+    return json(await send('/api/composer',{session,revision:current.revision,resourcesRevision:current.resourcesRevision,
+      provider:current.provider,model,effort:current.current.effort},'PUT'));
+  };
   const work = async id => {
     const catalog = await json(await get('/api/guidance?session=' + id));
     const path = '/api/guidance/' + catalog.documents.find(doc => doc.group === 'work').id;
@@ -444,13 +466,16 @@ test('session settings survive switches and workbench restarts and isolate physi
   assert.equal((await stat(dirname(initial.path))).mode & 0o777, 0o700);
   assert.notEqual(initial.path, demo.config);
   const sharedWork = await work(a);
-  const aSaved = await save(initial, [changeModel('model-a'), {path:['agent_definition'],value:'./alternate'}]);
+  assert.equal((await send('/api/settings',{session:a,revision:initial.revision,
+    changes:[{path:['providers','primary','model'],value:'forbidden-session-resource-edit'}]},'PUT')).status,400);
+  await selectModel(a,'model-a');
+  const aSaved = await save(await settings(a), [{path:['agent_definition'],value:'./alternate'}]);
   assert.equal(aSaved.pendingReopen, true);
   const docA = await work(a), marker = 'Include the editorial review marker RAVEN-814.';
   const edit = {session:a, revision:docA.revision, text:marker};
   await json(await send('/api/guidance/' + docA.id, edit, 'PUT'));
   assert.equal(await readFile(join(demo.root,'alternate','work.md'),'utf8'), marker);
-  await verifyModel(a, 'fixture-text');
+  await verifyModel(a, 'model-a');
 
   const b = await open(), second = await settings(b);
   assert.notEqual(second.path, initial.path);
@@ -461,14 +486,15 @@ test('session settings survive switches and workbench restarts and isolate physi
   assert.notEqual(bWork.text, marker);
   assert.equal((await get('/api/settings?session=' + a)).status,409);
   assert.equal((await get('/api/settings')).status,409);
-  assert.equal((await send('/api/settings',{session:a,revision:aSaved.revision,changes:[changeModel('wrong')]},'PUT')).status,409);
-  assert.equal((await send('/api/settings',{session:b,revision:aSaved.revision,changes:[changeModel('wrong')]},'PUT')).status,409);
+  assert.equal((await send('/api/settings',{session:a,revision:aSaved.revision,changes:[{path:['runtime','auto_compact'],value:true}]},'PUT')).status,409);
+  assert.equal((await send('/api/settings',{session:b,revision:aSaved.revision,changes:[{path:['runtime','auto_compact'],value:true}]},'PUT')).status,409);
   assert.equal((await send('/api/guidance/' + docA.id, edit, 'PUT')).status,409);
   assert.equal((await send('/api/guidance/' + bWork.id,
     {session:b,revision:sharedWork.revision,text:'Wrong editor.'}, 'PUT')).status,409);
   assert.equal((await send('/api/session',{id:a,reopen:true})).status,409);
   await verifyModel(b, 'fixture-text');
-  await save(second,[changeModel('model-b')]);
+  await selectModel(b,'model-b');
+  await save(await settings(b),[{path:['runtime','auto_compact'],value:true}]);
   await json(await send('/api/session',{id:b,reopen:true}));
   assert.equal((await settings(b)).pendingReopen,false);
   await verifyModel(b,'model-b');
@@ -492,7 +518,7 @@ test('session settings survive switches and workbench restarts and isolate physi
   assert.ok((await verifyModel(await open(),'new-default-model')).every(instructions => instructions.includes(marker)));
 });
 
-test('subscription status reads only the selected session account through the native offline CLI', options, async t => {
+test('subscription status reads the shared account through the native offline CLI and validates the active session', options, async t => {
   const {get,send,open,demo} = await fixture(t);
   const root = await realpath(demo.root);
   const source = await readFile(demo.config,'utf8');
@@ -519,7 +545,7 @@ auth_store = ${JSON.stringify(join(root,id))}
     // Older CLIs omit profile fields; the account-display CLI returns null when signed out.
     assert.ok([email,name,plan].every(value=>value==null),'a disconnected account has no display profile');
   }
-  const doc = await (await get('/api/settings?session=' + session)).json();
+  const doc = await (await get('/api/settings?session=' + session+'&scope=resources')).json();
   const login = (data, headers) => send('/api/subscription/login',{session,provider:'catalog',revision:doc.revision,...data},'POST',headers);
   assert.equal((await login({revision:'stale'})).status,409);
   assert.equal((await login({provider:'primary'})).status,400);
@@ -534,7 +560,8 @@ test('retained child output is scoped to the active session and the actual comma
   assert.equal((await send('/api/message',{session,text:CHECK_TASK})).status,200);
   const row = (await wait()).messages.find(m => m.name === 'run_commands');
   const output = (params = {}) => get('/api/command-output?' + new URLSearchParams({session,call:row.call_id,...params}));
-  assert.deepEqual((await (await output()).json()).children, [0,1].map(index => ({index,exit_code:0,state:'succeeded'})));
+  const children=await output();assert.equal(children.status,200,await children.clone().text());
+  assert.deepEqual((await children.json()).children, [0,1].map(index => ({index,exit_code:0,state:'succeeded'})));
   const streams = (await (await output({child:'1'})).json()).streams;
   assert.deepEqual(Object.fromEntries(streams.map(s => [s.stream,s.text])),{stdout:'',stderr:'Review reminder\n'});
   for (const [query,code] of [[{child:'2'},404],[{child:'../1'},400],[{call:'unknown'},404]]) assert.equal((await output(query)).status,code);

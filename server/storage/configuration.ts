@@ -46,7 +46,7 @@ export class ConfigurationFile {
     return current.mode;
   }
 
-  async save(text: string, revision: string): Promise<ConfigDocument> {
+  async save(text: string, revision: string, beforeCommit?: () => void): Promise<ConfigDocument> {
     this.currentMode(revision);
     const bytes = Buffer.from(text, 'utf8');
     if (bytes.toString('utf8') !== text) throw new BadRequest('Expected valid UTF-8 configuration text.');
@@ -79,6 +79,7 @@ export class ConfigurationFile {
       fsyncSync(fd);
       // Recheck after doctor, then publish without yielding to another request.
       const mode = this.currentMode(revision);
+      beforeCommit?.();
       fchmodSync(fd, mode & 0o7777);
       renameSync(candidate, this.path);
     } catch (error) {

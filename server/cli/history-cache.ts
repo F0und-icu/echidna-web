@@ -16,6 +16,8 @@ export class HistoryCache {
   private readonly entries=new Map<string,{version:string;messages:Promise<Message[]>}>();
   constructor(private readonly binary:string,private readonly project:string) {}
 
+  forget(session:string) {this.entries.delete(session);}
+
   private version(session:string) {
     const files=new ProjectFiles();
     try {

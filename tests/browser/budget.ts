@@ -19,7 +19,7 @@ export async function budgetChecks(workspace: Page, folder?: string) {
     assert.ok(session && session !== original.session);
     const [settings] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === '/api/settings' && new URL(r.url()).searchParams.get('session') === session),
-      page.goto('/configuration'),
+      page.goto('/configuration?section=context'),
     ]);
     assert.ok(settings.ok());
     const doc: SessionSettingsDoc = await settings.json();
@@ -79,12 +79,13 @@ export async function budgetChecks(workspace: Page, folder?: string) {
     const top = await pane.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
     assert.ok(top > 0);
     await page.getByRole('button', {name:'Providers', exact:true}).click();
+    await page.getByRole('textbox',{name:'Model',exact:true}).waitFor();
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.waitForFunction(() => !document.querySelector('#config-fields')!.getAnimations().length);
-    const motions = await page.getByRole('button', {name:'Context budget', exact:true}).evaluate(el => {
-      (el as HTMLButtonElement).click();
-      return document.querySelector('#config-fields')!.getAnimations().length;
-    });
+    await page.getByRole('button', {name:'Context budget', exact:true}).click();
+    await reserve.waitFor();
+    await page.getByRole('button',{name:'Reload from disk',exact:true,disabled:false}).waitFor();
+    const motions=await page.locator('#config-fields').evaluate(el=>el.getAnimations().length);
     assert.equal(motions, 0);
     assert.equal(await pane.evaluate(el => el.scrollTop), top);
     await page.emulateMedia({reducedMotion:null});

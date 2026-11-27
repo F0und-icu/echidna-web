@@ -54,11 +54,11 @@ writeFileSync(path,stringify(config));console.log(JSON.stringify({provider,model
   assert.equal(await readFile(demo.config,'utf8'),before,'reading the directory does not change configuration');
   const {revision}=file.read(),initial=await composerSettings(file,'session',revision);
   assert.equal(initial.providers[0].catalog,true);
-  const imported=await composerSettings(file,'session',revision,{revision,provider:'primary',model:'catalog-vision',effort:null},runtime);
+  const imported=await composerSettings(file,'session',revision,{revision,resourcesRevision:revision,provider:'primary',model:'catalog-vision',effort:null},runtime);
   const importedConfig=parse(file.read().text),importedProvider=importedConfig.providers.primary;
   assert.equal(importedConfig.capability_mappings[importedProvider.capability_mapping].context_window,500000,
     'selecting the same catalog model imports its current advertised capabilities');
-  const next=await composerSettings(file,'session',imported.revision,{revision:imported.revision,provider:'primary',model:'catalog-vision',effort:'low'},runtime);
+  const next=await composerSettings(file,'session',imported.revision,{revision:imported.revision,resourcesRevision:imported.resourcesRevision,provider:'primary',model:'catalog-vision',effort:'low'},runtime);
   assert.equal(next.pendingReopen,true);
   const selected=parse(await readFile(demo.config,'utf8')),original=parse(before),entry=selected.providers.primary;
   assert.equal(selected.agent_definition,'./writer','temporary rebasing never changes source-relative paths');
@@ -68,9 +68,9 @@ writeFileSync(path,stringify(config));console.log(JSON.stringify({provider,model
   assert.deepEqual(selected.capability_mappings.fixture,original.capability_mappings.fixture);
   assert.equal((await readdir(demo.root)).some(name=>name.startsWith('.model-catalog-')),false,'private staging is removed');
   const saved=file.read();
-  await assert.rejects(composerSettings(file,'session',saved.revision,{revision:saved.revision,provider:'primary',model:'catalog-vision',effort:'ultra'},runtime),/could not select/);
+  await assert.rejects(composerSettings(file,'session',saved.revision,{revision:saved.revision,resourcesRevision:saved.revision,provider:'primary',model:'catalog-vision',effort:'ultra'},runtime),/could not select/);
   assert.equal(file.read().text,saved.text,'a rejected selection leaves the source untouched');
-  await assert.rejects(composerSettings(file,'session',saved.revision,{revision,provider:'primary',model:'catalog-vision',effort:'medium'},runtime),/Settings changed/);
+  await assert.rejects(composerSettings(file,'session',saved.revision,{revision,resourcesRevision:saved.revision,provider:'primary',model:'catalog-vision',effort:'medium'},runtime),/Settings changed/);
   const edited=await saveSettings(file,saved.revision,[
     {path:['providers','primary','model'],value:'catalog-vision'},
     {path:['runtime','auto_compact'],value:true},

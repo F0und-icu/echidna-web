@@ -8,6 +8,7 @@ import {Archive} from '../dist/server/storage/archive.js';
 import {startDemo,demoEvents} from '../dist/server/demo/project.js';
 import {application} from '../dist/server/http/routes.js';
 import {Workbench} from '../dist/server/workbench.js';
+import {withoutModelContext} from '../dist/server/settings/model-context.js';
 
 const binary=process.env.ECHIDNA_BIN;
 const options={skip:!binary&&'Set ECHIDNA_BIN to exercise native mission Sessions',timeout:120_000};
@@ -58,18 +59,19 @@ async function fixture(t,events=(wire,n)=>wire.tools?.length?response(n,'Offline
   return {demo,get,attachment,board,send,request,wait,mission,worker,item,submit,restart:async()=>{await stop();await start();}};
 }
 
-test('mission inherits saved Overview configuration and keeps model selection with the operator or commander',options,async t=>{
+test('mission shares available resources and keeps each Session selection with its operator or commander',options,async t=>{
   const f=await fixture(t),startup=await readFile(f.demo.config,'utf8');
   await f.request('/api/session',{id:null});
   const {session}=await f.get('/api/state'),overview=await f.get('/api/composer?session='+session);
-  const selected=await f.request('/api/composer',{session,revision:overview.revision,provider:overview.provider,model:'operator-model',effort:'high'},'PUT');
+  const selected=await f.request('/api/composer',{session,revision:overview.revision,resourcesRevision:overview.resourcesRevision,provider:overview.provider,model:'operator-model',effort:'high'},'PUT');
   assert.equal(selected.pendingReopen,false);
   assert.equal(await readFile(f.demo.config,'utf8'),startup,'Overview changes stay in the current Session configuration');
   const defaults=(await f.board()).defaults;
-  assert.equal(defaults.providers.find(p=>p.id===defaults.provider).model,'operator-model');
+  assert.equal(defaults.current.model,'fixture-text');
   await f.mission();
   const commander=await f.send({action:'worker.settings',worker:'commander'});
-  assert.deepEqual(commander.providers.find(p=>p.id===commander.provider),{id:overview.provider,model:'operator-model',effort:'high'});
+  assert.deepEqual(commander.current,{model:'fixture-text',effort:null});
+  assert.deepEqual(commander.providers,selected.providers,'the same available presets serve both entrances');
   await f.send({action:'worker.create',actor:'commander',id:'incomplete',name:'Incomplete',purpose:'Review.'},400);
   assert.equal((await f.board()).workers.some(w=>w.id==='incomplete'),false);
   const specialist=await f.send({action:'worker.create',actor:'commander',id:'specialist',name:'Specialist',purpose:'Review the assigned evidence.',persona:'Use concise source-linked reviews.',methods:'Read sources, run focused checks, then submit a sourced report.'});
@@ -78,8 +80,8 @@ test('mission inherits saved Overview configuration and keeps model selection wi
   assert.match(persona,/Submit the report using the local control command/);
   assert.match(persona,/## Specialist role\nUse concise source-linked reviews\./);
   let child=await f.send({action:'worker.settings',worker:specialist.id});
-  assert.deepEqual(child.providers.find(p=>p.id===child.provider),{id:overview.provider,model:'operator-model',effort:'high'});
-  const mainSelection={revision:commander.revision,provider:commander.provider,model:'forbidden-main-model',effort:'low'};
+  assert.deepEqual(child.current,{model:'fixture-text',effort:null});
+  const mainSelection={revision:commander.revision,resourcesRevision:commander.resourcesRevision,provider:commander.provider,model:'forbidden-main-model',effort:'low'};
   await f.send({action:'worker.configure',worker:specialist.id,selection:{revision:child.revision,provider:child.provider,model:'forbidden-operator-edit',effort:'low'}},409);
   for(const action of ['worker.open','worker.stop','worker.send'])await f.send({action,worker:specialist.id,text:'Bypass the main Session'},409);
   const childCatalog=await f.get('/api/missions/guidance?worker='+specialist.id);
@@ -97,10 +99,11 @@ test('mission inherits saved Overview configuration and keeps model selection wi
   await f.send({action:'worker.configure',worker:specialist.id,actor:specialist.id,selection:{revision:child.revision,provider:child.provider,model:'forbidden-child-model',effort:'low'}},409);
   assert.equal((await f.send({action:'worker.settings',worker:'commander'})).revision,commander.revision);
   assert.equal((await f.send({action:'worker.settings',worker:specialist.id})).revision,child.revision);
-  child=await f.send({action:'worker.configure',worker:specialist.id,actor:'commander',selection:{revision:child.revision,provider:child.provider,model:'specialist-model',effort:'medium'}});
-  assert.deepEqual(child.providers.find(p=>p.id===child.provider),{id:overview.provider,model:'specialist-model',effort:'medium'});
+  await f.send({action:'worker.configure',worker:specialist.id,actor:'commander',selection:{revision:child.revision,provider:child.provider,model:'specialist-model',effort:'medium'}},400);
+  child=await f.send({action:'worker.configure',worker:specialist.id,actor:'commander',selection:{revision:child.revision,resourcesRevision:child.resourcesRevision,provider:child.provider,model:'specialist-model',effort:'medium'}});
+  assert.deepEqual(child.current,{model:'specialist-model',effort:'medium'});
   const main=await f.send({action:'worker.configure',worker:'commander',selection:{...mainSelection,model:'operator-next-model'}});
-  assert.deepEqual(main.providers.find(p=>p.id===main.provider),{id:overview.provider,model:'operator-next-model',effort:'low'});
+  assert.deepEqual(main.current,{model:'operator-next-model',effort:'low'});
   const agentMessage=await f.send({action:'worker.send',worker:'commander',actor:specialist.id,text:'The bounded check passed.'});
   const operatorMessage=await f.send({action:'worker.send',worker:'commander',text:'Read the report before accepting it.'});
   const slashMessage=await f.send({action:'worker.send',worker:'commander',actor:specialist.id,text:'/Please prioritize this finding'});
@@ -188,7 +191,7 @@ ${body}`;
     const latest=wire.input.findLast(item=>item.type==='function_call_output'||(item.role==='user'&&item.content?.some(part=>
       /Echidna (?:mission|work) assignment\n|\[Echidna host event/.test(part.text??''))));
     if(latest?.type==='function_call_output')return response(n,'Control command completed.');
-    const source=latest?.content?.map(p=>p.text??'').join('\n')??'';
+    const source=withoutModelContext(latest?.content?.map(p=>p.text??'').join('\n')??'');
     let script;
     if(source.includes('Echidna mission assignment\n')) {
       const {mission}=JSON.parse(source.slice(source.indexOf('Echidna mission assignment\n')+'Echidna mission assignment\n'.length));
@@ -244,7 +247,7 @@ test('independent workers run concurrently; resource ownership and queued config
   let board=await f.board();assert.equal(board.attempts.length,2);assert.equal(board.items.find(i=>i.id===three.id).state,'queued');
   assert.notEqual(board.workers.find(w=>w.id==='left').project,board.workers.find(w=>w.id==='right').project);
   const settings=await f.send({action:'worker.settings',worker:'left'});
-  const queued=await f.send({action:'worker.configure',actor:'commander',worker:'left',selection:{revision:settings.revision,provider:settings.provider,model:'fixture-next',effort:'high'}});
+  const queued=await f.send({action:'worker.configure',actor:'commander',worker:'left',selection:{revision:settings.revision,resourcesRevision:settings.resourcesRevision,provider:settings.provider,model:'fixture-next',effort:'high'}});
   assert.equal(queued.queued,true);assert.equal(board.attempts.find(a=>a.worker==='left').model,'fixture-text');
   release();const a=await f.submit(one),b=await f.submit(two);
   assert.equal((await f.board()).attempts.length,2,'the reported artifact retains its exclusive resource until review');
@@ -262,7 +265,7 @@ test('independent workers run concurrently; resource ownership and queued config
   const result=await f.submit(next);await f.send({action:'report.review',report:result.report.id,decision:'accepted',review:'Checked the follow-up output.'});
   await f.send({action:'worker.open',actor:'commander',worker:'left',new_session:true});
   const inherited=await f.send({action:'worker.settings',worker:'left'});
-  assert.equal(inherited.providers.find(p=>p.id===inherited.provider).model,'fixture-next');
+  assert.equal(inherited.current.model,'fixture-next');
 });
 
 test('shutdown during execution preserves unknown state and does not redispatch on restart',options,async t=>{

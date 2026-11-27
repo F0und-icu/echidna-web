@@ -41,7 +41,7 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     const restored=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await restored;
     await modelControls.waitFor({state:'visible'});
-    const provider=settings.providers.find(provider=>provider.id===settings.provider)!;
+    const provider=settings.current;
     assert.ok((await modelControls.locator('[data-role=text]').textContent())!.includes(provider.model),'the loaded Session model replaces the pending state');
     await page.locator('#overview-link').click();
     await connection.filter({hasText:/Disconnected$/}).waitFor();

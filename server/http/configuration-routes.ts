@@ -3,6 +3,7 @@ import {Readable} from 'node:stream';
 import type {Workbench} from '../workbench.js';
 import {BadRequest,errorMessage} from '../errors.js';
 import {deferred} from '../cli/process.js';
+import type {SettingsScope} from '../../shared/settings.js';
 
 export function payload(input:unknown):Record<string,unknown> {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new BadRequest('Expected a JSON object.');
@@ -10,6 +11,11 @@ export function payload(input:unknown):Record<string,unknown> {
 }
 type Query={Querystring:Record<string,string|string[]|undefined>};
 const first=(value:string|string[]|undefined)=>Array.isArray(value)?value[0]:value;
+function settingsScope(value:unknown):SettingsScope {
+  if(value===undefined||value==='session')return 'session';
+  if(value==='resources')return 'resources';
+  throw new BadRequest('Choose Session settings or Shared resources.');
+}
 
 // Both the Overview and the commander editor use the same configuration and OAuth owners.
 export function configurationRoutes(app:FastifyInstance,prefix:string,
@@ -44,11 +50,11 @@ export function configurationRoutes(app:FastifyInstance,prefix:string,
     if(typeof provider!=='string'||!provider||typeof revision!=='string')throw new BadRequest('Expected the provider and settings revision.');
     return (await select(request,true)).logout(session,provider,revision,shutdown);
   });
-  app.get<Query>(prefix+'/settings',async request=>(await select(request,false)).settings(first(request.query.session)));
+  app.get<Query>(prefix+'/settings',async request=>(await select(request,false)).settings(first(request.query.session),undefined,settingsScope(first(request.query.scope))));
   app.put(prefix+'/settings',async request=>{
-    const {session,revision,changes}=payload(request.body);
+    const {session,revision,changes,scope}=payload(request.body);
     if(typeof revision!=='string')throw new BadRequest('Expected the settings revision.');
-    return (await select(request,true)).settings(session,{revision,changes});
+    return (await select(request,true)).settings(session,{revision,changes},settingsScope(scope));
   });
   app.post(prefix+'/mcp/test',async request=>{
     const {session,revision,server,changes}=payload(request.body);

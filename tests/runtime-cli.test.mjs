@@ -156,13 +156,14 @@ test('failed native resume leaves that session editable until an explicit retry'
     assert.equal(failed.revision,before.revision);
     assert.equal(failed.pendingReopen,true);
     const saved = await workbench.settings(id,{revision:failed.revision,changes:[
-      {path:['providers','primary','model'],value:'edited-while-disconnected'},
+      {path:['runtime','auto_compact'],value:true},
     ]});
     await runtime.close();
     await workbench.switch(id,true);
     const reopened = await workbench.settings(id);
     assert.equal(reopened.revision,saved.revision);
     assert.equal(reopened.pendingReopen,false);
+    assert.equal(parse(workbench.runtime.configuration.read().text).runtime.auto_compact,true);
     assert.deepEqual(workbench.state().requests,[]);
   } finally { await workbench.runtime.close(); }
 });

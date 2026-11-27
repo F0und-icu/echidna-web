@@ -36,7 +36,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     await page.locator('#conversation-content .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
     await page.getByRole('link',{name:'Command map',exact:true}).click();
     await recent(original.session).click();await conversation(original.session);
-    await page.locator('#conversation-content .chat-entry.user').filter({hasText:message.text}).first().waitFor();
+    await page.locator('#conversation-content .chat-entry.user').filter({hasText:message.text.split('\n')[0]}).first().waitFor();
     assert.deepEqual(posts,[original.session],'a different Session is restored once before showing its own dialogue');
 
     const ready=await state(page);

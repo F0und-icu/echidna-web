@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import type {Page} from 'playwright-core';
+import type {SessionStatus} from '../../shared/workbench.js';
 import {screenshot} from './support.ts';
 
-type Worker={id:string;name:string;commander:boolean;session:string|null;sessions:string[];connected:boolean;ready:boolean;activity:string};
+type Worker={id:string;name:string;commander:boolean;session:string|null;sessions:string[];sessionStates:Record<string,SessionStatus>;connected:boolean;ready:boolean;activity:string};
 type Fixture={
   picker:{button:HTMLButtonElement;update:(workers:Worker[],workerId:string,session:string|null)=>void;close:()=>void};
   workers:Worker[];selected:{workerId:string;session:string|null};selections:number;escapes:number;
@@ -24,9 +25,10 @@ export async function missionPickerChecks(workspace:Page,folder?:string){
       const module='/assets/mission/session-picker.js',target=window as unknown as Fixture;
       const {setupMissionSessionPicker}=await import(module);
       target.workers=[
-        {id:'main',name:'Mission commander',commander:true,session:'main-18',sessions:Array.from({length:18},(_,i)=>'main-'+(i+1)),connected:true,ready:true,activity:''},
-        {id:'research',name:'Research analyst',commander:false,session:'research-2',sessions:['research-1','research-2'],connected:true,ready:false,activity:''},
-        {id:'review',name:'Independent reviewer',commander:false,session:null,sessions:[],connected:false,ready:false,activity:''},
+        {id:'main',name:'Mission commander',commander:true,session:'main-18',sessions:Array.from({length:18},(_,i)=>'main-'+(i+1)),
+          sessionStates:Object.fromEntries(Array.from({length:18},(_,i)=>['main-'+(i+1),'active' as const])),connected:true,ready:true,activity:''},
+        {id:'research',name:'Research analyst',commander:false,session:'research-2',sessions:['research-1','research-2'],sessionStates:{'research-1':'active','research-2':'active'},connected:true,ready:false,activity:''},
+        {id:'review',name:'Independent reviewer',commander:false,session:null,sessions:[],sessionStates:{},connected:false,ready:false,activity:''},
       ];
       target.selected={workerId:'main',session:'main-18'};target.selections=0;target.escapes=0;
       const root=document.querySelector<HTMLElement>('#picker-test')!;
@@ -94,6 +96,12 @@ export async function missionPickerChecks(workspace:Page,folder?:string){
     assert.ok(bounds.x>=8&&bounds.y>=8&&bounds.x+bounds.width<=382&&bounds.y+bounds.height<=632,'popover remains within mobile viewport');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await screenshot(page,folder,'mission-picker-mobile.png');
+    await page.evaluate(()=>{
+      const target=window as unknown as Fixture;target.workers[0].sessionStates['main-15']='archived';
+      target.picker.update(target.workers,target.selected.workerId,target.selected.session);
+    });
+    assert.equal(await panel.locator('button[data-session=main-15]').count(),0,'archived history is omitted without changing the identity tree');
+    assert.equal(await panel.locator('.mission-session-children>.mission-session-worker').count(),2);
     await page.evaluate(()=>{const target=window as unknown as Fixture;target.picker.update([], '',null);});
     assert.equal(await trigger.isDisabled(),true);assert.equal(await panel.isVisible(),false);
   }catch(error){await screenshot(page,folder,'mission-picker-failure.png');throw error;}

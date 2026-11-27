@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
+import {parse,stringify} from 'smol-toml';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import test from 'node:test';
@@ -11,6 +12,32 @@ import {Workbench} from '../dist/server/workbench.js';
 import {MissionControl} from '../dist/server/mission/controller.js';
 
 const binary=process.env.ECHIDNA_BIN;
+test('task context uses applied model facts and preparation failures precede the input checkpoint',{
+  skip:!binary&&'Set ECHIDNA_BIN for native configuration verification',timeout:60000,
+},async t=>{
+  const demo=await startDemo(binary),archive=new Archive(join(demo.root,'model-context','display.sqlite3'));
+  const bench=new Workbench(binary,demo.project,demo.config,archive,true);
+  t.after(async()=>{try{await bench.runtime.close();}finally{archive.close();await demo.close();}});
+  await bench.switch(null);
+  const session=bench.runtime.session,applied=bench.runtime.appliedRevision,file=bench.runtime.configuration;
+  const saved=parse(file.read().text);saved.providers.primary.model='saved-not-applied';
+  await writeFile(file.info().path,stringify(saved));
+  let checkpoint=0,sent;
+  bench.runtime.send=async text=>{sent=text;};
+  const read=bench.sharedResources.read.bind(bench.sharedResources);
+  bench.sharedResources.read=()=>{throw new Error('resource read unavailable');};
+  await assert.rejects(bench.send(session,'A new task',undefined,async()=>{checkpoint++;}),/resource read unavailable/);
+  assert.equal(checkpoint,0);assert.equal(sent,undefined);
+  await bench.send(session,'  /context',undefined,async()=>{checkpoint++;});
+  assert.equal(checkpoint,1);assert.equal(sent,'  /context','native commands bypass host context reads unchanged');
+  bench.sharedResources.read=read;
+  await bench.send(session,'A new task',undefined,async()=>{checkpoint++;});
+  const context=JSON.parse(sent.slice(sent.lastIndexOf('\n')+1));
+  assert.equal(context.revision,applied);
+  assert.deepEqual(context.current.text,{provider:'primary',model:'fixture-text',effort:null});
+  assert.equal(checkpoint,2);
+  assert.notEqual(file.read().revision,applied,'pending saved settings remain unapplied');
+});
 test('map configuration targets its commander and historical bills never open a Session',{
   skip:!binary&&'Set ECHIDNA_BIN for native configuration verification',timeout:120000,
 },async t=>{

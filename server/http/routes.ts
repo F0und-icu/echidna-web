@@ -11,6 +11,7 @@ import {uploadLimit, withImage} from './image-upload.js';
 import type {Workbench} from '../workbench.js';
 import {missionRoutes} from '../mission/routes.js';
 import {commandChild} from '../storage/command-output.js';
+import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 
 const headers = {
   'Cache-Control':'no-store',
@@ -75,6 +76,7 @@ export function application(workbench: Workbench) {
   const shutdown = new AbortController();
   missionRoutes(app,workbench,shutdown.signal);
   configurationRoutes(app,'/api',()=>workbench,shutdown.signal);
+  app.post('/api/session/lifecycle',request=>workbench.manageSession(sessionLifecycleInput(payload(request.body))));
   app.get<Query>('/api/composer', async request => workbench.composer(first(request.query.session)));
   app.put('/api/composer', async request => {
     const input=payload(request.body);

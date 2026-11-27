@@ -1,5 +1,6 @@
 import type {MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
 import type {ComposerEdit, ComposerSettings} from '../shared/composer.js';
+import type {SettingsScope} from '../shared/settings.js';
 import type {Archive} from './storage/archive.js';
 import {configTable, parseConfig} from './config.js';
 import {CommandOutput} from './storage/command-output.js';
@@ -12,10 +13,16 @@ import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from
 import {WorkspaceEvents} from './http/events.js';
 import {Memory,configuredMemory} from './storage/memory.js';
 import {mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
-import {composerSettings} from './settings/composer.js';
+import {composerSettings,configuredVision,providerSelection} from './settings/composer.js';
+import {withModelContext} from './settings/model-context.js';
+import {ConfigurationFile} from './storage/configuration.js';
 import {GuidanceFiles} from './storage/guidance.js';
 import {Runtime} from './cli/runtime.js';
 import type {HistoryCache} from './cli/history-cache.js';
+import type {SessionLifecycleInput} from './storage/session-lifecycle.js';
+import type {ProjectFiles} from './storage/project-files.js';
+
+const signingIn = new WeakSet<ConfigurationFile>();
 
 export class Workbench {
   readonly events: WorkspaceEvents;
@@ -24,15 +31,17 @@ export class Workbench {
   private readonly outputs: CommandOutput;
   private ledger?: TaskLedger;
   private memory: Memory;
-  private signingIn = false;
+  readonly sharedResources: ConfigurationFile;
   private testingMcp = false;
   private queuedComposer: ComposerSettings | null = null;
   private control: Promise<unknown> = Promise.resolve();
 
-  constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache) {
+  constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
+      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory) {
     this.events=new WorkspaceEvents(onChange);
     this.runtime = new Runtime(binary, project, config, archive, this.events.changed,history);
-    this.outputs = new CommandOutput(project);
+    this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
+    this.outputs = new CommandOutput(this.runtime.project);
     this.memory = this.configuredMemory(this.runtime.config);
   }
 
@@ -76,12 +85,23 @@ export class Workbench {
     });
   }
 
-  settings(id: unknown, edit?: {revision:string; changes:unknown}) {
+  manageSession(input:SessionLifecycleInput,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
+    return this.exclusive(async()=>{
+      const selected=this.runtime.session===input.id;
+      await this.runtime.manageSession(input,prepareAttemptRemoval);
+      if(selected&&input.action!=='restore'){this.queuedComposer=null;this.guidance=undefined;}
+      if(this.ledger?.session===input.id&&input.action==='delete')this.ledger=undefined;
+      this.events.changed();
+      return {id:input.id,status:this.archive.status(input.id)};
+    });
+  }
+
+  settings(id: unknown, edit?: {revision:string; changes:unknown},scope:SettingsScope='session') {
     return this.exclusive(async () => {
-      const session = this.active(id), file = this.runtime.configuration;
-      const doc = edit ? await saveSettings(file, edit.revision, edit.changes,{binary:this.runtime.binary,project:this.runtime.project}) : readSettings(file);
-      if (edit) { this.queuedComposer = null; this.events.changed(); }
-      return {...doc, session, pendingReopen:doc.revision !== this.runtime.appliedRevision};
+      const session = this.active(id), file = scope==='resources'?this.sharedResources:this.runtime.configuration;
+      const doc = edit ? await saveSettings(file, edit.revision, edit.changes,{binary:this.runtime.binary,project:this.runtime.project},scope) : readSettings(file);
+      if (edit) { if(scope==='session')this.queuedComposer = null; this.events.changed(); }
+      return {...doc, session, scope, pendingReopen:scope==='session'&&doc.revision !== this.runtime.appliedRevision};
     });
   }
 
@@ -99,7 +119,7 @@ export class Workbench {
 
   private subscriptionConfig(id: unknown, provider: string) {
     this.active(id);
-    const doc = this.runtime.configuration.read();
+    const doc = this.sharedResources.read();
     const providers = configTable(parseConfig(Buffer.from(doc.text)).providers);
     const entry = Object.hasOwn(providers,provider) && configTable(providers[provider]);
     if (!entry || !(entry.chatgpt_subscription || entry.codex_subscription)) throw new BadRequest('Select a saved subscription provider.');
@@ -116,7 +136,7 @@ export class Workbench {
   logout(id: unknown, provider: string, revision: string, signal: AbortSignal) {
     return this.exclusive(async () => {
       const doc = this.subscriptionConfig(id,provider);
-      if (this.signingIn) throw new Conflict('Wait for subscription sign-in to finish.');
+      if (signingIn.has(this.sharedResources)) throw new Conflict('Wait for subscription sign-in to finish.');
       if (doc.revision !== revision) throw new Conflict('The settings changed. Refresh before signing out.');
       const outcome = await subscriptionLogout(this.runtime.binary,this.runtime.project,doc.path,provider,signal);
       this.events.changed();
@@ -126,32 +146,26 @@ export class Workbench {
 
   async login(id: unknown, input: SubscriptionLogin, signal: AbortSignal, authorize: (url: string) => void) {
     const selection = await this.exclusive(async () => {
-      const session = this.active(id), file = this.runtime.configuration;
-      if (this.signingIn) throw new Conflict('A subscription sign-in is already in progress.');
-      const selection = await prepareSubscription(file,this.archive.directory,input);
-      this.signingIn = true;
-      return {...selection,session,file};
+      const session = this.active(id), file = this.sharedResources;
+      if (signingIn.has(file)) throw new Conflict('A subscription sign-in is already in progress.');
+      signingIn.add(file);
+      try { return {...await prepareSubscription(file,this.resourceArchive,input),session,file}; }
+      catch(error) { signingIn.delete(file);throw error; }
     });
     const {config,current,session,file,changed} = selection;
     try {
-      const status = await authorizeSubscription(this.runtime.binary,this.runtime.project,this.archive.directory,file.origin,
+      const status = await authorizeSubscription(this.runtime.binary,this.runtime.project,this.resourceArchive,file.origin,
         config,input.provider,signal,authorize);
       if (changed) await this.exclusive(async () => {
         if (signal.aborted) throw new Conflict('Subscription request interrupted.');
         if (this.runtime.session !== session || file.read().revision !== current.revision) {
           throw new Conflict('Signed in. The session or settings changed, so the connection was not applied.');
         }
-        const reopen = this.runtime.ready && this.runtime.appliedRevision === current.revision;
-        const saved = await savePatchedConfig(file,current,config);
-        this.queuedComposer = null;
+        await savePatchedConfig(file,current,config);
         this.events.changed();
-        if (reopen) {
-          try { await this.runtime.switch(session,true,saved.revision); }
-          catch { throw new Conflict('Signed in and settings saved. Reopen the session to apply the connection.'); }
-        }
       });
       return status;
-    } finally { this.signingIn = false; }
+    } finally { signingIn.delete(file); }
   }
 
   composer(id: unknown, edit?: ComposerEdit) {
@@ -159,13 +173,13 @@ export class Workbench {
       const session = this.active(id);
       const queued = this.queuedComposer?.session === session ? this.queuedComposer : null;
       const selection = await composerSettings(this.runtime.configuration, session, queued?.revision ?? this.runtime.appliedRevision, edit,
-        {binary:this.runtime.binary,project:this.runtime.project});
+        {binary:this.runtime.binary,project:this.runtime.project},this.sharedResources);
       if (!edit || !selection.pendingReopen) return {...selection, queued:!!queued && !selection.pendingReopen};
       this.queuedComposer = {...selection, pendingReopen:false, queued:true};
       this.events.changed();
       if (!this.runtime.ready) return this.queuedComposer;
       await this.applyComposer(session);
-      return composerSettings(this.runtime.configuration, session, this.runtime.appliedRevision);
+      return composerSettings(this.runtime.configuration, session, this.runtime.appliedRevision,undefined,undefined,this.sharedResources);
     };
     return edit ? this.exclusive(readOrEdit) : readOrEdit();
   }
@@ -173,7 +187,7 @@ export class Workbench {
   models(id: unknown, provider: string) {
     return this.exclusive(() => {
       this.active(id);
-      return providerModels({binary:this.runtime.binary,project:this.runtime.project},this.runtime.configuration,provider);
+      return providerModels({binary:this.runtime.binary,project:this.runtime.project},this.sharedResources,provider);
     });
   }
 
@@ -213,6 +227,18 @@ export class Workbench {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
       await this.applyComposer(session);
+      if(!text.trimStart().startsWith('/')) {
+        const settings=await this.composer(session),applied=parseConfig(this.runtime.appliedConfiguration.bytes);
+        const profile=configTable(configTable(applied.agent_profiles)[String(applied.active_agent_profile)]),providers=configTable(applied.providers);
+        const current=providerSelection(applied,configTable(providers[String(profile.primary)]));
+        if(!current)throw new Error('The applied Session provider requires a model.');
+        const {primaryImage,selection}=configuredVision(applied,profile);
+        const visionProvider=typeof profile.vision==='string'?profile.vision:null;
+        const dedicated=visionProvider===null?null:providerSelection(applied,configTable(providers[visionProvider]));
+        text=withModelContext(text,{...settings,revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
+          vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
+            current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}},this.modelRole);
+      }
       await beforeInput?.();
       return this.runtime.send(text, image);
     });

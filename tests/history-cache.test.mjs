@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,renameSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -8,7 +8,7 @@ import {HistoryCache} from '../dist/server/cli/history-cache.js';
 
 async function until(predicate) {for(let i=0;i<200;i++){if(predicate())return;await delay(10);}throw Error('Fixture did not reach its boundary.');}
 function fixture(t,legacy=false) {
-  const project=mkdtempSync(join(tmpdir(),'echidna-history-')),control=join(project,legacy?'.cyber-agent':'.echidna');
+  const project=realpathSync(mkdtempSync(join(tmpdir(),'echidna-history-'))),control=join(project,legacy?'.cyber-agent':'.echidna');
   mkdirSync(control);writeFileSync(join(control,'project.toml'),'fixture');writeFileSync(join(control,'research.jsonl'),'');
   const add=id=>{const dir=join(control,'sessions',id);mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'events.jsonl'),'initial\n');};
   for(const id of ['one','two','three','four','five'])add(id);

@@ -4,17 +4,30 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {parse} from 'smol-toml';
+import {patch} from '@decimalturn/toml-patch';
 import {startDemo} from '../dist/server/demo/project.js';
 import {BadRequest, Conflict} from '../dist/server/errors.js';
 import {readSettings, saveSettings} from '../dist/server/settings/index.js';
 import {composerSettings} from '../dist/server/settings/composer.js';
 import {ConfigurationFile} from '../dist/server/storage/configuration.js';
 
+const providerDefaults={model:'fixture',base_url:'https://example.invalid',binding:'http_sse',wire_api:'responses',generation:1,capability_mapping:'fixture'};
+const mappingDefaults={version:1,context_window:100000,text_input:true,image_input:false,streaming:true,tool_call:true,
+  structured_output:true,incremental_input:false,usage_reporting:true};
 function fixture(t, text) {
   const dir = mkdtempSync(join(tmpdir(), 'echidna-settings-'));
   t.after(() => rmSync(dir, {recursive:true, force:true}));
   const path = join(dir, 'provider.toml');
-  writeFileSync(path, text);
+  const config=parse(text.replace(/^\ufeff/,''),{integersAsBigInt:'asNeeded'});
+  config.capability_mappings??={fixture:{}};
+  for(const [name,value] of Object.entries(config.capability_mappings))config.capability_mappings[name]={...mappingDefaults,...value};
+  config.providers??={fixture:{}};
+  for(const [name,value] of Object.entries(config.providers))config.providers[name]={...providerDefaults,capability_mapping:Object.keys(config.capability_mappings)[0],...value};
+  config.agent_profiles??={fixture:{}};
+  for(const [name,value] of Object.entries(config.agent_profiles))config.agent_profiles[name]={primary:Object.keys(config.providers)[0],vision_mode:'disabled',generation:1,...value};
+  config.active_agent_profile??=Object.keys(config.agent_profiles)[0];
+  for(const server of Object.values(config.mcp_servers??{}))server.protocol_version??='2026-07-28';
+  writeFileSync(path, patch(text,config));
   return {path, file:new ConfigurationFile(path, '/usr/bin/true', dir)};
 }
 function field(doc, path) {
@@ -32,11 +45,11 @@ test('composer choices respect primary capabilities and native integer limits be
     '[capability_mappings.m]','version=1','text_input=true','streaming=true','tool_call=true','image_input=true'].join('\n');
   for (const text of [document.replace('capability_mapping="m"\ngeneration=1','capability_mapping="m"\ngeneration=9223372036854775807'),
     document.replace('[capability_mappings.m]\nversion=1','[capability_mappings.m]\nversion=65535')]) {
-    const {file,path} = fixture(t,text), {revision} = file.read();
+    const {file,path} = fixture(t,text), {revision,text:before} = file.read();
     const choices = await composerSettings(file,'session',revision);
     assert.deepEqual(choices.providers,[{id:'p',model:'one',effort:null}]);
-    await assert.rejects(composerSettings(file,'session',revision,{revision,provider:'p',model:'three',effort:null}), /cannot be advanced/);
-    assert.equal(readFileSync(path,'utf8'),text);
+    await assert.rejects(composerSettings(file,'session',revision,{revision,resourcesRevision:revision,provider:'p',model:'three',effort:null}), /cannot be advanced/);
+    assert.equal(readFileSync(path,'utf8'),before);
   }
 });
 
@@ -51,12 +64,12 @@ test('auto selects the secondary only when the text model lacks image input; cho
   const {file} = fixture(t,doc), {revision} = file.read();
   const initial = await composerSettings(file,'session',revision);
   assert.deepEqual(initial.vision,{mode:'auto',route:'secondary_tool',model:'image',primaryImage:false,
-    provider:'v',providers:[{id:'v',model:'image',effort:null}]});
-  const edit = {role:'vision',revision,mode:'auto',provider:null};
+    provider:'v',current:{model:'image',effort:null},providers:[{id:'v',model:'image',effort:null}]});
+  const edit = {role:'vision',revision,resourcesRevision:revision,mode:'auto',provider:null};
   await assert.rejects(composerSettings(file,'session',revision,{...edit,mode:'primary_direct'}),/does not declare image input/);
   await assert.rejects(composerSettings(file,'session',revision,{...edit,provider:'partial'}),/compatible with the vision role/);
   const clear = await composerSettings(file,'session',revision,edit);
-  assert.deepEqual(clear.vision,{...initial.vision,route:'unavailable',provider:null,model:null});
+  assert.deepEqual(clear.vision,{...initial.vision,route:'unavailable',provider:null,model:null,current:null});
   const stored = parse(file.read().text).agent_profiles.one;
   assert.equal(stored.generation,2);
   assert.equal(stored.vision,undefined);
@@ -74,6 +87,7 @@ test('projects absent overrides, nested subscriptions and every context budget; 
     '[future]', 'data = """', '[providers.fake]', 'multiline value', '"""', '',
   ].join('\r\n');
   const {file, path} = fixture(t, '\ufeff' + text);
+  const before=readFileSync(path,'utf8');
   const initial = readSettings(file);
   const model = ['providers', 'a.b', 'model'], key = ['providers', 'a.b', 'api_key'];
   const args = ['mcp_servers', 'local', 'args'], env = ['mcp_servers', 'local', 'env'];
@@ -91,7 +105,7 @@ test('projects absent overrides, nested subscriptions and every context budget; 
   const updated = await saveSettings(file, initial.revision, [change(model, 'after')]);
   assert.doesNotMatch(JSON.stringify(updated), /sentinel|multiline value/);
   assert.equal(field(updated, model).value, 'after');
-  assert.equal(readFileSync(path, 'utf8').replace(/"after"|'after'/, "'before'"), '\ufeff' + text);
+  assert.equal(readFileSync(path, 'utf8').replace(/"after"|'after'/, "'before'"), before);
   const rotated = await saveSettings(file, updated.revision, [
     change(key, 'rotated-sentinel'), change(env, {'odd.name':null, EXTRA:'new-sentinel'}), change(args, ['arg-sentinel']),
     change(['runtime', 'auto_compact'], false), change(['runtime', 'context_budget', 'max_content_bytes'], 8192),
@@ -120,7 +134,9 @@ test('edits and removes credentials atomically for dotted and inline TOML layout
   ]);
   assert.doesNotMatch(JSON.stringify(saved), /secret-sentinel/);
   const disk = parse(file.read().text);
-  assert.deepEqual({...disk.providers['model.with.dots']}, {model:'keep', api_key:'secret-sentinel'});
+  assert.equal(disk.providers['model.with.dots'].model,'keep');
+  assert.equal(disk.providers['model.with.dots'].api_key,'secret-sentinel');
+  assert.equal(disk.providers['model.with.dots'].codex_subscription,undefined);
   assert.equal(disk.prompts.project_file, './项目.md');
 });
 
@@ -133,9 +149,13 @@ test('adds and removes named entities together with referenced fields in one sav
   const resp = await saveSettings(file, doc.revision, [
     change(['active_agent_profile'], 'new'), change(['agent_profiles', 'new', 'primary'], 'api'),
     change(['agent_profiles', 'before'], null), change(['agent_profiles', 'new'], {}),
+    change(['agent_profiles','new','vision_mode'],'disabled'),change(['agent_profiles','new','generation'],1),
     change(['providers', 'api', 'capability_mapping'], 'text'), change(['providers', 'api'], {}),
     change(['capability_mappings', 'text'], {}), change(['capability_mappings', 'text', 'context_window'], 2048),
+    ...Object.entries(providerDefaults).filter(([key])=>key!=='capability_mapping').map(([key,value])=>change(['providers','api',key],value)),
+    ...Object.entries(mappingDefaults).filter(([key])=>key!=='context_window').map(([key,value])=>change(['capability_mappings','text',key],value)),
     change(['mcp_servers', 'local'], {}), change(['mcp_servers', 'local', 'env'], JSON.parse('{"__proto__":"literal-sentinel"}')),
+    change(['mcp_servers','local','protocol_version'],'2026-07-28'),
   ]);
   assert.equal(field(resp, ['active_agent_profile']).value, 'new');
   assert.deepEqual(field(resp, ['mcp_servers', 'local', 'env']).keys, ['__proto__']);

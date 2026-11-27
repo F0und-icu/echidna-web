@@ -26,8 +26,10 @@ export interface SettingsDoc {
   revision: string;
   groups: SettingGroup[];
 }
+export type SettingsScope = 'session' | 'resources';
 export interface SessionSettingsDoc extends SettingsDoc {
   session: string;
+  scope: SettingsScope;
   pendingReopen: boolean;
 }
 export interface SettingChange {

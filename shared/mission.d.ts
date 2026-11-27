@@ -1,5 +1,5 @@
 import type {ComposerSettings} from './composer.js';
-import type {Usage} from './workbench.js';
+import type {SessionStatus,Usage} from './workbench.js';
 
 export type WorkState = 'queued' | 'running' | 'awaiting_report' | 'review' | 'accepted' | 'failed' | 'cancelled' | 'unknown';
 export interface Mission {
@@ -44,6 +44,7 @@ export interface MissionData {
   lessons:Lesson[]; evaluations:Evaluation[]; inbox:InboxMessage[];
 }
 export interface WorkerView extends Worker {
+  sessionStates:Record<string,SessionStatus>;
   connected:boolean; ready:boolean; recoveryRequired:boolean; activity:string; activityTime:string|null; settings:ComposerSettings | null;
 }
 export interface MissionSnapshot extends Omit<MissionData, 'workers'> {

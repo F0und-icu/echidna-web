@@ -322,3 +322,25 @@ h1 { margin: 0; font: 500 2.42rem/1.06 var(--serif); letter-spacing: -.008em; wh
 @keyframes menu-reveal { from { opacity: .5; transform: translateY(-4px); } }
 @keyframes workspace-reveal { from { opacity: .82; } }
 @keyframes drawer-backdrop { from { opacity: 0; } }
+.session-manager { width: min(760px,calc(100vw - 24px)); max-height: 85vh; padding: 22px; border: 1px solid #b9ae9b; border-radius: 8px; background: #faf7ef; color: #35332c; }
+.session-manager::backdrop { background: #332d2455; }
+.session-manager header,.session-manager-tabs,.session-manager-actions { display: flex; align-items: center; gap: 10px; }
+.session-manager header { justify-content: space-between; }
+.session-manager h2 { margin: 0; font: 400 26px Georgia,serif; }
+.session-manager-tabs { margin: 18px 0; }
+.session-manager-action { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid #d4cdbf; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.session-manager-action:disabled { opacity: .45; cursor: default; }
+.session-manager-action[aria-pressed=true] { background: #e1e8d5; border-color: #8b9c7d; }
+.session-manager-action .icon,.session-manager-group h3 .icon { width: 16px; height: 16px; }
+.session-manager-group h3 { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.session-manager-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid #e1dacd; }
+.session-manager-label { min-width: 0; }
+.session-manager-label strong,.session-manager-label small { display: block; overflow-wrap: anywhere; }
+.session-manager-label small,.session-manager-status { color: #756b5c; font-size: 12px; line-height: 1.6; }
+.session-manager-actions { flex-shrink: 0; flex-wrap: wrap; }
+.session-manager-danger { color: #963d2d; }
+.session-manager-confirm { display: grid; gap: 7px; margin: 20px 0; font-size: 13px; }
+.session-manager-confirm input { min-width: 0; padding: 10px; border: 1px solid #b9ae9b; border-radius: 5px; font: 12px ui-monospace,monospace; }
+.session-manager code { overflow-wrap: anywhere; }
+.session-manage-trigger { margin: 5px 10px 10px; }
+@media(max-width:600px) { .session-manager { padding: 16px; }.session-manager-row { align-items: flex-start; flex-direction: column; }.session-manager-actions { width: 100%; } }

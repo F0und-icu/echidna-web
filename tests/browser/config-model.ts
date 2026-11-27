@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
-import {screenshot,state} from './support.ts';
+import {resourceFixture,screenshot,state} from './support.ts';
 
 export async function configModelChecks(workspace:Page,folder?:string) {
   const original=await state(workspace),page=await workspace.context().newPage();
+  const resources=await resourceFixture(page);
   const models=[{slug:'fixture-text',display_name:'Current fixture'},
     {slug:'catalog-config-test',display_name:'Configuration model',input_modalities:['text','image']}];
   let fail=false;
@@ -21,7 +22,7 @@ export async function configModelChecks(workspace:Page,folder?:string) {
   try {
     assert.ok((await page.request.post('/api/session',{data:{id:null}})).ok());
     const session=(await state(page)).session!;
-    const read=async()=>await(await page.request.get('/api/settings',{params:{session}})).json() as SessionSettingsDoc;
+    const read=async()=>await(await page.request.get('/api/settings',{params:{session,scope:'resources'}})).json() as SessionSettingsDoc;
     const before=await read();
     await page.route('**/api/settings?*',async route=>{
       const response=await route.fetch();await route.fulfill({json:catalogSettings(await response.json())});
@@ -48,10 +49,20 @@ export async function configModelChecks(workspace:Page,folder?:string) {
       editor.getByRole('button',{name:'Save changes',exact:true}).click(),
     ]);
     assert.ok(saved.ok(),await saved.text());
-    assert.deepEqual(saved.request().postDataJSON(),{session,revision:before.revision,changes:[
+    assert.deepEqual(saved.request().postDataJSON(),{session,scope:'resources',revision:before.revision,changes:[
       {path:['providers','primary','model'],value:'catalog-config-test'},
-      {path:['runtime','model_request_limit_per_turn'],value:19},
     ]});
+    assert.equal((await saved.json()).pendingReopen,false,'shared edits do not reopen the selected Session');
+    await editor.getByRole('button',{name:'Runtime',exact:true}).click();
+    assert.equal(await editor.getByLabel('Model requests per turn',{exact:true}).inputValue(),'19','a resource save preserves the separate Session draft');
+    const [sessionSaved]=await Promise.all([
+      page.waitForResponse(r=>new URL(r.url()).pathname==='/api/settings'&&r.request().method()==='PUT'),
+      editor.getByRole('button',{name:'Save changes',exact:true}).click(),
+    ]);
+    assert.ok(sessionSaved.ok(),await sessionSaved.text());
+    assert.equal(sessionSaved.request().postDataJSON().scope,'session');
+    assert.deepEqual(sessionSaved.request().postDataJSON().changes,[{path:['runtime','model_request_limit_per_turn'],value:19}]);
+    await editor.getByRole('button',{name:'Providers',exact:true}).click();
     // The UI catalog boundary is synthetic; native capability imports are exercised by model-catalog.test.mjs.
     await editor.getByRole('button',{name:'Reload from disk',exact:true}).click();
     await model.locator('option[value=catalog-config-test]').waitFor({state:'attached'});
@@ -73,7 +84,7 @@ export async function configModelChecks(workspace:Page,folder?:string) {
       if(url.pathname.endsWith('/subscription')){await route.fulfill({json:{account:'fixture',state:'connected'}});return;}
       assert.ok(url.pathname.endsWith('/settings'));
       if(request.method()==='PUT'){
-        assert.deepEqual(request.postDataJSON(),{session:scopedSession,revision:scoped.revision,
+        assert.deepEqual(request.postDataJSON(),{session:scopedSession,scope:'resources',revision:scoped.revision,
           changes:[{path:['providers','primary','model'],value:'fixture-text'}]});
         scopedSaved=true;scoped.revision='scoped-saved-revision';
         scoped.groups.find(group=>group.id==='providers')!.fields.find(field=>field.path.join('.')==='providers.primary.model')!.value='fixture-text';
@@ -92,12 +103,13 @@ export async function configModelChecks(workspace:Page,folder?:string) {
     await model.locator('option[value=fixture-text]').waitFor({state:'attached'});
     await model.selectOption('fixture-text');
     await editor.getByRole('button',{name:'Save changes',exact:true}).click();
-    await editor.locator('.config-status').filter({hasText:'Saved. Reopen this session to apply settings.'}).waitFor();
+    await editor.locator('.config-status').filter({hasText:/Shared.*saved|saved.*shared/i}).waitFor();
     assert.ok(scopedSaved);
     assert.equal((await read()).groups.find(group=>group.id==='providers')!.fields.find(field=>field.path.join('.')==='providers.primary.model')!.value,
-      'catalog-config-test','scoped edits never change the Overview Session');
+      'catalog-config-test','synthetic scoped routing does not mutate the real shared fixture');
   } finally {
     await page.close({runBeforeUnload:false});
+    await resources.restore();
     if(original.session)assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok());
   }
 }

@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
-import {parse} from 'smol-toml';
+import {parse,stringify} from 'smol-toml';
 import {Archive} from '../dist/server/storage/archive.js';
 import {startDemo,demoEvents} from '../dist/server/demo/project.js';
 import {Workbench} from '../dist/server/workbench.js';
 import {MissionControl} from '../dist/server/mission/controller.js';
 
 const binary=process.env.ECHIDNA_BIN;
-const selected=doc=>doc.providers.find(provider=>provider.id===doc.provider);
+const selected=doc=>doc.current;
 const effort=bytes=>{const config=parse(bytes);return config.capability_mappings[config.providers[config.agent_profiles[config.active_agent_profile].primary].capability_mapping].reasoning_effort;};
 
 test('disconnected worker edits its current saved Session and resumed dispatch uses that exact selection',{
@@ -31,7 +31,7 @@ test('disconnected worker edits its current saved Session and resumed dispatch u
   await until(board=>board.workers.find(worker=>worker.id==='commander').ready);
   await command({action:'worker.create',actor:'commander',id:'reader',name:'Reader',purpose:'Observe one test assignment.',persona:'Use only the assigned scope.',methods:'Read the assignment and report the observation.'});
   const initial=await command({action:'worker.settings',worker:'reader'});
-  await command({action:'worker.configure',actor:'commander',worker:'reader',selection:{revision:initial.revision,
+  await command({action:'worker.configure',actor:'commander',worker:'reader',selection:{revision:initial.revision,resourcesRevision:initial.resourcesRevision,
     provider:initial.provider,model:selected(initial).model,effort:'medium'}});
   const older=await command({action:'worker.open',actor:'commander',worker:'reader'});
   const olderBench=await control.configurationWorkbench('reader',older.session,false);
@@ -42,12 +42,17 @@ test('disconnected worker edits its current saved Session and resumed dispatch u
   assert.notEqual(older.session,current.session);assert.equal(effort(currentDocument.text),'medium');
   await stop();start();
   const beforeRequests=requests;
+  const resources=parse(await readFile(demo.config,'utf8'));
+  resources.providers['shared-new']={...resources.providers.primary};
+  await writeFile(demo.config,stringify(resources));
   const disconnected=await command({action:'worker.settings',worker:'reader'});
   assert.equal(disconnected.session,current.session);assert.equal(disconnected.revision,currentDocument.revision);
   assert.equal(selected(disconnected).effort,'medium');
-  const selection={revision:disconnected.revision,provider:disconnected.provider,model:selected(disconnected).model,effort:'low'};
+  assert.ok(disconnected.providers.some(provider=>provider.id==='shared-new'),'existing disconnected workers see new shared connections');
+  const selection={revision:disconnected.revision,resourcesRevision:disconnected.resourcesRevision,provider:'shared-new',model:selected(disconnected).model,effort:'low'};
   await assert.rejects(command({action:'worker.configure',worker:'reader',selection}),/commander manages child Sessions/);
   const saved=await command({action:'worker.configure',actor:'commander',worker:'reader',selection});
+  assert.equal(saved.provider,'shared-new');
   assert.equal(selected(saved).effort,'low');assert.notEqual(saved.revision,disconnected.revision);
   await assert.rejects(command({action:'worker.configure',actor:'commander',worker:'reader',selection}),/Settings changed/);
   assert.equal(selected(await command({action:'worker.settings',worker:'reader'})).effort,'low');

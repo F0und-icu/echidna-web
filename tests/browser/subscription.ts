@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import type {Page} from 'playwright-core';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
 import type {SubscriptionLoginEvent} from '../../shared/subscription.js';
-import {state} from './support.ts';
+import {resourceFixture,state} from './support.ts';
 
 declare global {
   interface Window {
@@ -20,6 +20,7 @@ export async function subscriptionChecks(workspace: Page) {
   const context = workspace.context();
   const store = await realpath(await mkdtemp(join(tmpdir(), 'echidna-signin-browser-')));
   const page = await context.newPage();
+  const resources=await resourceFixture(page);
   const address = 'https://auth.openai.com/oauth/authorize?state=offline-fixture';
   const protect = 'https://auth.openai.com/**';
   await context.route(protect, route => route.fulfill({contentType:'text/html', body:'Offline authorization page'}));
@@ -42,7 +43,7 @@ export async function subscriptionChecks(workspace: Page) {
     assert.ok((await workspace.request.post('/api/session', {data:{id:null}})).ok());
     const session = (await state(workspace)).session;
     assert.ok(session && session !== original.session);
-    const settings = async (): Promise<SessionSettingsDoc> => (await page.request.get('/api/settings', {params:{session}})).json();
+    const settings = async (): Promise<SessionSettingsDoc> => (await page.request.get('/api/settings', {params:{session,scope:'resources'}})).json();
     const before = await settings(), status = page.locator('.subscription-state');
     await page.goto('/configuration');
     const modes = page.getByRole('radiogroup', {name:'Credential source'});
@@ -78,9 +79,9 @@ export async function subscriptionChecks(workspace: Page) {
         await status.getByText('Authorization declined.').waitFor();
         assert.equal((await settings()).revision, before.revision);
       } else {
-        // Model the server's successful install in the isolated session, then read the empty store with the real CLI.
+        // Model the shared binding install, then read the empty store with the real CLI.
         const prefix = ['providers','primary'];
-        const configured = await page.request.put('/api/settings', {data:{session,revision:before.revision, changes:[
+        const configured = await page.request.put('/api/settings', {data:{session,scope:'resources',revision:before.revision, changes:[
           {path:[...prefix,'api_key'],value:null}, {path:[...prefix,'base_url'],value:'https://api.openai.com/v1'},
           {path:[...prefix,kind,'account'],value:'offline'}, {path:[...prefix,kind,'auth_store'],value:store},
         ]}});
@@ -147,6 +148,7 @@ export async function subscriptionChecks(workspace: Page) {
     assert.equal(logoutCalls,3,'status reconciliation does not retry sign-out');
   } finally {
     await page.close();
+    await resources.restore();
     await context.unroute(protect);
     try { assert.ok((await workspace.request.post('/api/session', {data:{id:original.session}})).ok()); }
     finally { await rm(store,{recursive:true,force:true}); }

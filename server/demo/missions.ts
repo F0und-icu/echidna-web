@@ -1,4 +1,5 @@
 import type {DemoEvent,DemoRequest} from './responses.js';
+import {withoutModelContext} from '../settings/model-context.js';
 
 // Deterministic offline provider responses. The resulting CLI tools and control
 // commands really execute; these scripts do not represent autonomous model judgment.
@@ -6,7 +7,7 @@ export function missionEvents(wire:DemoRequest,number:number):DemoEvent[]|null {
   if(!wire.tools?.length)return null;
   const relevant=wire.input.findLast(item=>item.type==='function_call_output'||(item.role==='user'&&item.content?.some(part=>
     /Echidna (?:mission|work) assignment\n|\[Echidna host event/.test(part.text??''))));
-  const source=relevant?.content?.map(p=>p.text??'').join('\n')??'';
+  const source=relevant?.content?.map(p=>withoutModelContext(p.text??'')).join('\n')??'';
   const hasMission=wire.input.some(item=>item.content?.some(part=>/Echidna (?:mission|work) assignment\n/.test(part.text??'')));
   if(!hasMission)return null;
   const finish:DemoEvent={type:'response.completed',response:{id:'mission-demo-'+number,usage:{input_tokens:820,output_tokens:45,input_tokens_details:{cached_tokens:400}}}};

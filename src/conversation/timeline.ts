@@ -17,7 +17,16 @@ function chatRow(item: ChatMessage, onError: OnError) {
   }
   const body = el('div', 'message-body');
   if (item.role === 'system') body.textContent = item.text;
-  else richText(body, item.text, onError);
+  else {
+    const marker='\n\n[Echidna Web model context; host-supplied configuration data and usage guidance]\n';
+    const boundary=item.role==='user'?item.text.lastIndexOf(marker):-1;
+    richText(body,boundary<0?item.text:item.text.slice(0,boundary),onError);
+    if(boundary>=0) {
+      const context=el('details','chat-model-context');
+      context.append(el('summary','','Model context · sent with this task'),el('pre','',item.text.slice(boundary+marker.length)));
+      body.append(context);
+    }
+  }
   row.append(head);
   if (item.image_name || item.image_artifact) row.append(el('span', 'chat-image-name', item.image_name || 'Image attachment'));
   row.append(body);

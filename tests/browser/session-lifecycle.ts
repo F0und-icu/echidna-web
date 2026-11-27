@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import type {Page} from 'playwright-core';
+import type {SessionSettingsDoc} from '../../shared/settings.js';
+import type {MissionSnapshot} from '../../shared/mission.js';
+import {ready,screenshot,state,submit} from './support.ts';
+
+async function lifecycle(page:Page,endpoint:string,action:string,click:()=>Promise<void>,status=200) {
+  const [response]=await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).pathname===endpoint&&response.request().method()==='POST'&&response.request().postDataJSON().action===action),
+    click(),
+  ]);
+  assert.equal(response.status(),status,await response.text());
+  return response;
+}
+
+export async function sessionResearchRetentionChecks(workspace:Page) {
+  const original=await state(workspace),page=await workspace.context().newPage();
+  assert.ok(original.demo&&original.session);
+  const manager=page.getByRole('dialog',{name:'Manage Sessions',exact:true});
+  try {
+    assert.ok((await page.request.post('/api/session',{data:{id:null}})).ok());
+    const id=(await state(page)).session!;
+    await page.goto('/');await ready(page);
+    await submit(page,'Preserve this note when permanent deletion is blocked by Research history.');
+    await page.locator('.chat-entry.assistant').filter({hasText:'The next review is on Friday.'}).waitFor();await ready(page);
+    const before=await state(page);
+    await page.locator('.session-manage-trigger').click();
+    const row=manager.locator(`.session-manager-row[data-session="${id}"]`);
+    await row.getByRole('button',{name:'Delete permanently',exact:true}).click();
+    await manager.getByRole('textbox',{name:'Type the Session ID to confirm',exact:true}).fill(id);
+    const rejected=await lifecycle(page,'/api/session/lifecycle','delete',()=>manager.getByRole('button',{name:'Delete permanently',exact:true}).click(),409);
+    assert.match((await rejected.json()).error,/Research history/,'the complete suite has retained native Research records');
+    await manager.getByRole('status').filter({hasText:'Permanent deletion requires native reference validation'}).waitFor();
+    const retained=await state(page);
+    assert.equal(retained.sessions.find(session=>session.id===id)!.status,'active');assert.equal(retained.session,id);
+    await manager.getByRole('button',{name:'Back to Sessions',exact:true}).click();
+    await lifecycle(page,'/api/session/lifecycle','archive',()=>row.getByRole('button',{name:'Archive',exact:true}).click());
+    await manager.getByRole('button',{name:'Archived',exact:true}).click();
+    await lifecycle(page,'/api/session/lifecycle','restore',()=>row.getByRole('button',{name:'Restore',exact:true}).click());
+    await manager.getByRole('button',{name:'Close',exact:true}).click();
+    await page.locator(`.recent-session[data-id="${id}"]`).click();await ready(page);
+    const restored=await state(page);
+    assert.deepEqual(restored.requests.map(request=>request.id),before.requests.map(request=>request.id));
+    assert.ok(restored.messages.some(message=>message.role==='user'&&message.text.startsWith('Preserve this note when permanent deletion is blocked by Research history.')));
+  } finally {
+    await page.close();assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok());
+  }
+}
+
+export async function sessionLifecycleChecks(workspace:Page,folder?:string) {
+  const original=await state(workspace),page=await workspace.context().newPage();
+  assert.ok(original.demo&&original.session);
+  const mutations:unknown[]=[];
+  page.on('request',request=>{
+    if(new URL(request.url()).pathname==='/api/session/lifecycle'&&request.method()==='POST')mutations.push(request.postDataJSON());
+  });
+  const manager=page.getByRole('dialog',{name:'Manage Sessions',exact:true});
+  try {
+    assert.ok((await page.request.post('/api/session',{data:{id:null}})).ok());
+    const id=(await state(page)).session!;
+    await page.goto('/');await ready(page);
+    await submit(page,'Archive and restore this offline verification note.');
+    await page.locator('.chat-entry.assistant').filter({hasText:'The next review is on Friday.'}).waitFor();
+    await ready(page);
+    const before=await state(page);
+    assert.ok(before.requests.length>0);
+    const resources:SessionSettingsDoc=await(await page.request.get('/api/settings',{params:{session:id,scope:'resources'}})).json();
+    await page.locator('.session-manage-trigger').click();
+    const row=manager.locator(`.session-manager-row[data-session="${id}"]`);
+    await lifecycle(page,'/api/session/lifecycle','archive',()=>row.getByRole('button',{name:'Archive',exact:true}).click());
+    await manager.getByRole('status').filter({hasText:'Session archived.'}).waitFor();
+    assert.equal(await page.locator(`.recent-session[data-id="${id}"]`).count(),0);
+    assert.equal((await state(page)).sessions.find(session=>session.id===id)!.status,'archived');
+    assert.equal((await state(page)).connected,false,'archiving an idle current Session disconnects it');
+    await manager.getByRole('button',{name:'Archived',exact:true}).click();
+    await lifecycle(page,'/api/session/lifecycle','restore',()=>row.getByRole('button',{name:'Restore',exact:true}).click());
+    await manager.getByRole('status').filter({hasText:'Session restored.'}).waitFor();
+    assert.equal((await state(page)).connected,false,'restore makes history visible without starting an execution');
+    await manager.getByRole('button',{name:'Close',exact:true}).click();
+    await page.locator(`.recent-session[data-id="${id}"]`).click();await ready(page);
+    await page.locator('.chat-entry.assistant').filter({hasText:'The next review is on Friday.'}).waitFor();
+    const restored=await state(page);
+    assert.equal(restored.session,id);
+    assert.deepEqual(restored.requests.map(request=>request.id),before.requests.map(request=>request.id));
+    assert.ok(restored.messages.some(message=>message.role==='user'&&message.text.startsWith('Archive and restore this offline verification note.')));
+
+    await page.locator('.session-manage-trigger').click();
+    const count=mutations.length;
+    await row.getByRole('button',{name:'Delete permanently',exact:true}).click();
+    const confirmation=manager.getByRole('textbox',{name:'Type the Session ID to confirm',exact:true});
+    const remove=manager.getByRole('button',{name:'Delete permanently',exact:true});
+    assert.ok(await remove.isDisabled());
+    await confirmation.fill('another-session');assert.ok(await remove.isDisabled());
+    await manager.getByRole('button',{name:'Back to Sessions',exact:true}).click();
+    assert.equal(mutations.length,count,'canceling the confirmation does not send a deletion');
+    assert.equal((await state(page)).sessions.find(session=>session.id===id)!.status,'active');
+    await row.getByRole('button',{name:'Delete permanently',exact:true}).click();
+    await confirmation.fill(id);assert.ok(await remove.isEnabled());
+    await screenshot(page,folder,'session-delete-confirmation.png');
+    await page.setViewportSize({width:390,height:844});
+    await confirmation.scrollIntoViewIfNeeded();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    const confirmationBounds=(await confirmation.boundingBox())!;
+    assert.ok(confirmationBounds.x>=0&&confirmationBounds.x+confirmationBounds.width<=390);
+    await screenshot(page,folder,'session-delete-confirmation-mobile.png');
+    await lifecycle(page,'/api/session/lifecycle','delete',()=>remove.click());
+    await manager.getByRole('status').filter({hasText:'Session permanently deleted.'}).waitFor();
+    assert.equal((await state(page)).sessions.find(session=>session.id===id)!.status,'deleted');
+    assert.equal(await row.count(),0);
+    await manager.getByRole('button',{name:'Archived',exact:true}).click();assert.equal(await row.count(),0);
+    const reopen=await page.request.post('/api/session',{data:{id}});
+    assert.equal(reopen.status(),410,'a deleted Session cannot be reopened from a stale link');
+    assert.deepEqual(mutations,[{id,action:'archive'},{id,action:'restore'},{id,action:'delete',confirm:id}]);
+    await manager.getByRole('button',{name:'Close',exact:true}).click();
+    assert.ok((await page.request.post('/api/session',{data:{id:original.session}})).ok());
+    const after:SessionSettingsDoc=await(await page.request.get('/api/settings',{params:{session:original.session,scope:'resources'}})).json();
+    assert.equal(after.revision,resources.revision,'Session lifecycle leaves shared provider configuration unchanged');
+  } finally {
+    await page.close();
+    assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok());
+  }
+}
+
+export async function missionSessionLifecycleChecks(workspace:Page,folder?:string) {
+  const page=await workspace.context().newPage();
+  const read=async():Promise<MissionSnapshot>=>await(await page.request.get('/api/missions')).json();
+  const before=await read(),attempt=before.attempts.find(attempt=>{
+    const worker=before.workers.find(worker=>worker.id===attempt.worker)!;
+    const item=before.items.find(item=>item.id===attempt.item)!;
+    return !worker.commander&&attempt.session!==worker.session&&attempt.session!==null&&worker.sessionStates[attempt.session]==='active'
+      &&attempt.report!==null&&before.missions.find(mission=>mission.id===item.mission)!.state==='completed';
+  });
+  assert.ok(attempt?.session,'completed offline missions supply a historical child Session');
+  const id=attempt.session,worker=before.workers.find(worker=>worker.id===attempt.worker)!;
+  const report=before.reports.find(report=>report.id===attempt.report)!;
+  const artifact=await page.request.get('/api/missions/artifact',{params:{report:report.id,index:0}});
+  assert.ok(artifact.ok());const retained=await artifact.body();
+  const manager=page.getByRole('dialog',{name:'Manage Sessions',exact:true});
+  const row=manager.locator(`.session-manager-row[data-session="${id}"][data-group="${worker.id}"]`);
+  try {
+    await page.goto('/missions/sessions?'+new URLSearchParams({worker:worker.id,session:id}));
+    await page.locator('#mission-page .mission-toolbar-tools').getByRole('button',{name:'Manage Sessions',exact:true}).click();
+    await row.waitFor();
+    assert.match(await row.locator('xpath=parent::section').getByRole('heading').innerText(),/Child of .* · /,'the manager retains the main/child relationship');
+    await lifecycle(page,'/api/missions/session/lifecycle','archive',()=>row.getByRole('button',{name:'Archive',exact:true}).click());
+    await manager.getByRole('status').filter({hasText:'Session archived.'}).waitFor();
+    assert.equal((await read()).workers.find(value=>value.id===worker.id)!.sessionStates[id],'archived');
+    await manager.getByRole('button',{name:'Archived',exact:true}).click();await row.waitFor();
+    await screenshot(page,folder,'mission-archived-child.png');
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await row.getByRole('button',{name:'Restore',exact:true}).scrollIntoViewIfNeeded();
+    const bounds=(await manager.boundingBox())!;
+    assert.ok(bounds.x>=0&&bounds.x+bounds.width<=390);
+    await screenshot(page,folder,'mission-archived-child-mobile.png');
+    await lifecycle(page,'/api/missions/session/lifecycle','restore',()=>row.getByRole('button',{name:'Restore',exact:true}).click());
+    await manager.getByRole('status').filter({hasText:'Session restored.'}).waitFor();
+    const restored=(await read()).workers.find(value=>value.id===worker.id)!;
+    assert.equal(restored.sessionStates[id],'active');assert.equal(restored.session,worker.session);
+    assert.equal(restored.connected,worker.connected,'restoring a historical child does not reopen its runtime');
+    await manager.getByRole('button',{name:'Active',exact:true}).click();
+    await row.getByRole('button',{name:'Delete permanently',exact:true}).click();
+    await manager.getByRole('textbox',{name:'Type the Session ID to confirm',exact:true}).fill(id);
+    await lifecycle(page,'/api/missions/session/lifecycle','delete',()=>manager.getByRole('button',{name:'Delete permanently',exact:true}).click());
+    await manager.getByRole('status').filter({hasText:'Session permanently deleted.'}).waitFor();
+    const after=await read();
+    assert.equal(after.workers.find(value=>value.id===worker.id)!.sessionStates[id],'deleted');
+    assert.deepEqual(after.reports,before.reports,'independent task reports remain unchanged after deleting their conversation');
+    const kept=await page.request.get('/api/missions/artifact',{params:{report:report.id,index:0}});
+    assert.ok(kept.ok());assert.deepEqual(await kept.body(),retained);
+    const transcript=await page.request.get('/api/missions/inspect',{params:{worker:worker.id,session:id}});
+    assert.equal(transcript.status(),410);
+    await manager.getByRole('button',{name:'Close',exact:true}).click();
+    await page.goto('/missions/conversation?'+new URLSearchParams({worker:worker.id,session:id}));
+    await page.getByText('This Session’s conversation was permanently deleted. Independent task reports remain in Results.',{exact:true}).waitFor();
+    assert.equal(await page.locator('.mission-transcript .chat-entry').count(),0);
+  } finally {await page.close();}
+}

@@ -1,4 +1,5 @@
 import {missionEvents} from './missions.js';
+import {withoutModelContext} from '../settings/model-context.js';
 export const NOTES = 'The team finished the first draft. The next review is on Friday.';
 export const CORE = '# Field notes\n\n## Project decisions\n- Keep summaries concise.\n- Review the draft on Friday.\n';
 export const CHECK_TASK = 'Run the two release checks and show the JSON result.';
@@ -69,7 +70,7 @@ export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
       throw new Error('Expected user content parts.');
     } else if (latest.content.some(part => part.type === 'input_image')) {
       events.push({type:'response.output_text.delta', delta:IMAGE_ANSWER});
-    } else if (latest.content.some(part => part.text === CHECK_TASK)) {
+    } else if (latest.content.some(part => part.text !== undefined && withoutModelContext(part.text) === CHECK_TASK)) {
       events.push({type:'response.reasoning_summary_text.done', item_id:'demo-checks-reasoning-'+number, output_index:0, summary_index:0, text:CHECK_SUMMARY});
       const commands = [{argv:['printf', 'Release checks passed\\n']},
         {argv:[process.execPath, '-e', "console.error('Review reminder')"]}];

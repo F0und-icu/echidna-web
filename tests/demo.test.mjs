@@ -7,6 +7,11 @@ import {text} from 'node:stream/consumers';
 import test from 'node:test';
 import {parse} from 'smol-toml';
 import {CORE, NOTES, CHECK_TASK, CHECK_ANSWER, CHECK_SUMMARY, IMAGE_ANSWER, demoEvents, startDemo} from '../dist/server/demo/project.js';
+import {withModelContext} from '../dist/server/settings/model-context.js';
+
+const modelContext={revision:'fixture-session',resourcesRevision:'fixture-resources',provider:'primary',
+  current:{model:'fixture-text',effort:null},providers:[{id:'primary',model:'fixture-text',effort:null}],
+  vision:{mode:'disabled',route:'disabled',provider:null,current:null,providers:[]}};
 
 test('offline provider uses actual candidate references and public sample results', () => {
   const candidates = {input:{ref:'input-a'}, context:[{ref:'context-a'}], tasks:[]};
@@ -28,6 +33,22 @@ test('offline provider uses actual candidate references and public sample result
   assert.equal(complete()[0].delta, CHECK_ANSWER);
   result.output.commands[1].status = 'failed';
   assert.throws(complete, /did not both complete/);
+});
+
+test('offline release and mission tasks accept the explicit host suffix without broad prefix matching', () => {
+  const primary=text=>demoEvents({tools:[{}],input:[{role:'user',content:[{text}]}]},7);
+  assert.equal(primary(withModelContext(CHECK_TASK,modelContext,'chat'))[0].text,CHECK_SUMMARY);
+  for(const input of [CHECK_TASK+' Do not execute it.',CHECK_TASK+'\n\n[Echidna Web model context] user explanation.']) {
+    assert.equal(primary(input)[0].item.name,'read_file');
+  }
+  const mission='Echidna mission assignment\n'+JSON.stringify({mission:{id:'fixture-mission'}});
+  const missionCommand=primary(withModelContext(mission,modelContext,'commander'))[0].item;
+  assert.equal(missionCommand.name,'run_command');
+  assert.ok(JSON.parse(missionCommand.arguments).argv[2].includes('fixture-mission'));
+  const work='Echidna work assignment\n'+JSON.stringify({attempt:'fixture-attempt',task:{acceptance:['Output exists'],dependencies:[]}});
+  const workerCommand=primary(withModelContext(work,modelContext,'worker'))[0].item;
+  assert.equal(workerCommand.name,'run_command');
+  assert.ok(JSON.parse(workerCommand.arguments).argv[2].includes('fixture-attempt'));
 });
 
 test('real CLI drives the offline provider across repeated turns, new sessions and resume', async t => {

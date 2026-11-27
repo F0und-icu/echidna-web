@@ -24,6 +24,7 @@ import {missionNavigationChecks} from './mission-navigation.ts';
 import {missionPresentationChecks} from './mission-presentation.ts';
 import {missionPickerChecks} from './mission-picker.ts';
 import {sessionNavigationChecks} from './session-navigation.ts';
+import {missionSessionLifecycleChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -32,6 +33,7 @@ installed.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const executablePath = values.chrome ?? installed.find(existsSync);
 if (!executablePath) throw new Error('Use --chrome to select an installed Chromium executable.');
 
+async function run(mode:'lifecycle'|'workspace') {
 const args = ['dist/server/main.js', '--demo', '--port', '0'];
 if (values.binary) args.push('--binary', resolve(values.binary));
 const server = spawn(process.execPath, args, {stdio:['ignore','pipe','inherit']});
@@ -62,6 +64,11 @@ try {
   await page.locator('.chat-entry.assistant').first().waitFor();
   await page.locator('.prompt-message').first().waitFor();
   await waitText(page.locator('.memory-status'), 'Saved locally');
+  if(mode==='lifecycle') {
+    await sessionLifecycleChecks(page,values.screenshots);
+    console.log('Passed Session lifecycle checks in an isolated offline project.');
+    return;
+  }
   await screenshot(page, values.screenshots, 'desktop.png');
   await selectionChecks(page);
   await requestChecks(page);
@@ -86,6 +93,8 @@ try {
   await missionWindowChecks(page,values.screenshots);
   await missionPickerChecks(page,values.screenshots);
   await sessionNavigationChecks(page);
+  await sessionResearchRetentionChecks(page);
+  await missionSessionLifecycleChecks(page,values.screenshots);
   await desktopLayout(page);
   await viewport(page, cdp, 'mobile');
   await mobileLayout(page, cdp);
@@ -100,3 +109,7 @@ try {
     await closed;
   }
 }
+}
+
+await run('lifecycle');
+await run('workspace');

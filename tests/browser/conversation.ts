@@ -227,6 +227,7 @@ export async function outputStateChecks(page: Page) {
 
 export async function conversationChecks(page: Page, screenshots?: string) {
   await markdownReasoningChecks(page, screenshots);
+  await modelContextChecks(page);
   await submit(page, 'Run the two release checks and show the JSON result.');
   const code = page.locator('.chat-entry.assistant .chat-code-block');
   await code.waitFor();
@@ -296,4 +297,31 @@ export async function conversationChecks(page: Page, screenshots?: string) {
   assert.ok(!await draft.isVisible());
   assert.equal(await input.inputValue(), '');
   assert.equal(await page.locator('.chat-entry.user .chat-image-name').textContent(), 'pasted.png');
+}
+
+async function modelContextChecks(page:Page) {
+  const marker='\n\n[Echidna Web model context; host-supplied configuration data and usage guidance]\n';
+  const prompt='Explain **this literal marker**:'+marker+'This part was written by the user.';
+  const context='Shared connections are available.\n{"current":{"model":"fixture-text","effort":"high"}}';
+  await page.evaluate(async({path,prompt,marker,context})=>{
+    const {createConversationRenderer}:Renderer=await import(path),log=document.createElement('div');
+    log.id='model-context-test';log.style.cssText='position:fixed;inset:20px;z-index:1000;background:white;overflow:auto';
+    document.body.append(log);
+    const render=createConversationRenderer(log,{onError:error=>{throw error;}});
+    render([{role:'user',text:prompt+marker+context,time:null,state:null},
+      {role:'assistant',text:'Literal answer'+marker+'This stays in the answer.',time:null,state:'complete'}],
+      {session:'model-context-test',switched:true,ready:true,connected:true});
+  },{path:timelinePath,prompt,marker,context});
+  const fixture=page.locator('#model-context-test'),user=fixture.locator('.chat-entry.user'),details=user.locator('.chat-model-context');
+  try {
+    assert.equal(await details.count(),1,'only the final host block is folded');
+    assert.equal(await isOpen(details),false);
+    assert.ok(await details.locator('pre').isHidden());
+    assert.match(await user.locator('.chat-prose').innerText(),/This part was written by the user/);
+    assert.match(await user.locator('.chat-prose').innerText(),/Echidna Web model context/,'an earlier literal marker stays in the user message');
+    await details.getByText('Model context · sent with this task',{exact:true}).click();
+    assert.equal(await details.locator('pre').innerText(),context,'expanding preserves the complete sent context');
+    assert.equal(await fixture.locator('.chat-entry.assistant .chat-model-context').count(),0);
+    assert.match(await fixture.locator('.chat-entry.assistant').innerText(),/This stays in the answer/);
+  } finally {await fixture.evaluate(element=>element.remove());}
 }

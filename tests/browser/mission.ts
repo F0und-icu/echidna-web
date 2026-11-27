@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {writeFile} from 'node:fs/promises';
 import type {Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
 import {screenshot,state as workspaceState} from './support.ts';
@@ -313,7 +314,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   ]);
   assert.ok(changed.ok(),await changed.text());
   const selection:ComposerSettings=await changed.json();
-  assert.equal(selection.providers.find(p=>p.id===selection.provider)!.effort,effort.toLowerCase());
+  assert.equal(selection.current.effort,effort.toLowerCase());
   await modelPicker.waitFor({state:'hidden'});
   assert.equal(await input.inputValue(),'Keep this main Session draft.','model edits retain the main Session draft');
   await visionButton.click();
@@ -326,7 +327,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.route('**/api/missions/command',async route=>{
     assert.equal(route.request().postDataJSON().action,'worker.settings');
     const response=await route.fetch(),settings:ComposerSettings=await response.json();
-    settings.vision={mode:'disabled',route:'disabled',model:null,provider:null,primaryImage:false,providers:[]};
+    settings.vision={mode:'disabled',route:'disabled',model:null,provider:null,current:null,primaryImage:false,providers:[]};
     await route.fulfill({json:settings});
   },{times:1});
   await visionButton.click();
@@ -364,7 +365,18 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.getByRole('button',{name:'Maximize Conversation & results',exact:true}).click();
   await page.locator('[data-mission-window=reader]').scrollIntoViewIfNeeded();
   const drawer=(await page.locator('.mission-detail').boundingBox())!;
-  assert.ok(drawer.y>=0&&drawer.y+drawer.height<=844,'the child Session reader stays in the mobile viewport');
+  if(!(drawer.y>=0&&drawer.y+drawer.height<=844)) {
+    const geometry=await page.evaluate(()=>({scrollY:window.scrollY,viewport:[innerWidth,innerHeight],elements:
+      ['.mission-detail','.mission-window-stage','.mission-header','.mission-toolbar','#mission-page','main','body'].map(selector=>{
+        const element=document.querySelector<HTMLElement>(selector);if(!element)return {selector,missing:true};
+        const box=element.getBoundingClientRect(),style=getComputedStyle(element);
+        return {selector,box:box.toJSON(),scrollTop:element.scrollTop,scrollHeight:element.scrollHeight,clientHeight:element.clientHeight,overflowY:style.overflowY,height:style.height};
+      })}));
+    await screenshot(page,screenshots,'mission-mobile-reader-failure.png');
+    if(screenshots)await writeFile(screenshots+'/mission-mobile-reader-failure.json',JSON.stringify({drawer,geometry},null,2));
+    console.error('Mobile reader geometry: '+JSON.stringify({drawer,geometry}));
+  }
+  assert.ok(drawer.y>=0&&drawer.y+drawer.height<=844,'the child Session reader stays in the mobile viewport: '+JSON.stringify(drawer));
   await screenshot(page,screenshots,'mission-mobile-session.png');
   await page.locator('.mission-detail').getByRole('button',{name:'Configuration',exact:true}).click();
   await dialog.locator('.mission-configuration-content').waitFor();
@@ -399,7 +411,11 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await main.click();
   const oldMain=await history.getAttribute('data-session');
   await page.getByRole('button',{name:'Main Session controls',exact:true}).click();
-  await dialog.getByRole('button',{name:'New Session',exact:true}).click();
+  const [newMain]=await Promise.all([
+    page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/command'&&r.request().postDataJSON().action==='worker.open'),
+    dialog.getByRole('button',{name:'New Session',exact:true}).click(),
+  ]);
+  assert.ok(newMain.ok(),await newMain.text());
   await page.waitForFunction(previous=>{
     const trigger=document.querySelector<HTMLButtonElement>('[aria-label="Session history"]');
     return trigger?.dataset.worker==='commander'&&!!trigger.dataset.session&&trigger.dataset.session!==previous;

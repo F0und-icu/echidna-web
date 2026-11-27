@@ -10,6 +10,9 @@ import {modelRequest, modelResponse, numberField, object, parseRecord, stringFie
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {HistoryCache} from './history-cache.js';
 import {TurnDisplay} from './turn-display.js';
+import {withoutModelContext} from '../settings/model-context.js';
+import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
+import type {ProjectFiles} from '../storage/project-files.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -84,7 +87,8 @@ export class Runtime {
 
   state() {
     const cached = new Map(this.archive.recents().map(row => [row.id, row]));
-    const sessions = [...this.known].map(id => cached.get(id) ?? {id, title:id, updated:null});
+    const ids=new Set([...this.known,...[...cached.values()].filter(row=>row.status!=='active').map(row=>row.id)]);
+    const sessions = [...ids].map(id => cached.get(id) ?? {id, title:id, updated:null,status:'active' as const});
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
     const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
@@ -112,6 +116,7 @@ export class Runtime {
     return this.exclusive(async () => {
       if (this.active && !this.ready) throw new Conflict('Echidna is processing this session.');
       if (this.active && id === this.session && !reopen) return;
+      if(id!==null){this.archive.assertReadable(id);if(this.archive.status(id)==='archived')throw new Conflict('Restore this archived Session before opening it.');}
       if (id !== null && !this.known.has(id)) throw new BadRequest('Unknown session in this project.');
       const snapshot = this.configurations.snapshot(id);
       if (expectedRevision !== undefined && this.configuration.revision(snapshot.bytes) !== expectedRevision) {
@@ -156,6 +161,37 @@ export class Runtime {
           this.changed();
         }
         throw error;
+      }
+    });
+  }
+
+  manageSession(input:SessionLifecycleInput,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
+    return this.exclusive(async()=>{
+      const {id,action}=input,status=this.archive.status(id);
+      if(!this.known.has(id)&&!this.archive.recents().some(row=>row.id===id&&row.status!=='active'))throw new BadRequest('Unknown Session in this project.');
+      if(action==='delete'&&status==='deleted')return;
+      if(action!=='delete')this.archive.assertReadable(id);
+      if(action==='restore') {
+        if(!this.known.has(id))throw new BadRequest('The archived native Session no longer exists.');
+        this.archive.setStatus(id,'active');this.changed();return;
+      }
+      if(this.active&&(action==='delete'||this.session===id)) {
+        if(!this.ready)throw new Conflict('Wait for the running Session before changing its lifecycle.');
+        await this.close();
+      }
+      try {
+        if(action==='archive')this.archive.setStatus(id,'archived');
+        else {
+          deleteSession(this.project,id,this.archive,this.configurations,prepareAttemptRemoval);
+          this.known.delete(id);this.history.forget(id);
+        }
+      } finally {
+        if(this.session===id&&this.archive.status(id)!=='active') {
+          this.session=this.agentId=this.effectiveScope=this.appliedRevision=null;
+          this.appliedSnapshot=this.inheritAgent=undefined;this.file=undefined;this.display=new TurnDisplay();this.inputReady=false;
+          this.lastTurn=null;
+        }
+        this.changed();
       }
     });
   }
@@ -416,7 +452,7 @@ export class Runtime {
       this.agentId = this.effectiveScope = null;
     }
     this.display.user(text, imageName);
-    if (!text.startsWith('/')) this.archive.title(this.session!, text);
+    if (!text.startsWith('/')) this.archive.title(this.session!, withoutModelContext(text));
     await this.write(data);
     this.changed();
   }

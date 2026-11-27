@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -12,7 +12,7 @@ import {Workbench} from '../dist/server/workbench.js';
 async function until(predicate){for(let i=0;i<200;i++){if(predicate())return;await delay(10);}throw Error('Fixture did not reach its boundary.');}
 async function promptly(promise){return Promise.race([promise,delay(1000).then(()=>{throw Error('Read waited behind native restore.');})]);}
 function fixture(t) {
-  const project=mkdtempSync(join(tmpdir(),'echidna-mission-read-')),native=join(project,'.echidna');
+  const project=realpathSync(mkdtempSync(join(tmpdir(),'echidna-mission-read-'))),native=join(project,'.echidna');
   mkdirSync(join(native,'sessions','fixture'),{recursive:true});writeFileSync(join(native,'project.toml'),'fixture');
   writeFileSync(join(native,'research.jsonl'),'');writeFileSync(join(native,'sessions','fixture','events.jsonl'),'');
   const binary=join(project,'cli'),config=join(project,'settings.toml');
@@ -47,6 +47,8 @@ main();`,{mode:0o700});
   const control=new MissionControl(bench,'http://127.0.0.1:1');
   control.store.update('fixture','Fixture worker',{},data=>data.workers.push({id:'commander',name:'Commander',purpose:'Fixture',
     commander:true,project,config,definition:join(project,'agent.toml'),session:'fixture',sessions:['fixture'],created:'fixture'}));
+  const workerArchive=new Archive(join(project,'display','command','workers','commander','display','display.sqlite3'));
+  workerArchive.session('fixture');workerArchive.close();
   const clear=name=>rmSync(join(project,name),{force:true});
   t.after(async()=>{clear('blocked');clear('binding');try{await control.close();await bench.runtime.close();}finally{archive.close();rmSync(project,{recursive:true,force:true});}});
   return {project,control,bench,mark:name=>writeFileSync(join(project,name),''),clear,

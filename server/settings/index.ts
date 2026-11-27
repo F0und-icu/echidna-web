@@ -2,7 +2,7 @@ import {isDeepStrictEqual} from 'node:util';
 import {patch} from '@decimalturn/toml-patch';
 import type {TomlTable, TomlValue} from 'smol-toml';
 import type {ConfigDocument} from '../../shared/configuration.js';
-import type {SettingField, SettingsDoc} from '../../shared/settings.js';
+import type {SettingField, SettingsDoc, SettingsScope} from '../../shared/settings.js';
 import {configTable, parseConfig, rebasePaths} from '../config.js';
 import {BadRequest, Conflict} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
@@ -115,7 +115,7 @@ export function mcpTestConfig(file: ConfigurationFile, revision: string, server:
   return candidate;
 }
 
-export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown,native?:CatalogRuntime): Promise<SettingsDoc> {
+export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown,native?:CatalogRuntime,scope?:SettingsScope): Promise<SettingsDoc> {
   const current = file.read();
   if (current.revision !== revision) throw new Conflict('Configuration changed on disk. Reload before saving.');
   const config = parseConfig(Buffer.from(current.text));
@@ -123,6 +123,10 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
   const fields: Edit[] = [];
   for (const change of edits(changes)) {
     const {path, value} = change;
+    const resource = path[0] === 'providers' || path[0] === 'capability_mappings';
+    if (scope !== undefined && resource !== (scope === 'resources')) {
+      throw new BadRequest(resource ? 'Edit shared providers and capabilities in Shared resources.' : 'Edit this field in Session settings.');
+    }
     if (path.length !== 2 || !collections.has(path[0])) {
       fields.push(change);
       continue;
@@ -139,6 +143,14 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
     if (!field) throw new BadRequest('Unknown settings field.');
     applyField(config, field, value);
   }
+  for(const field of settingsGroups(config).flatMap(group=>group.fields)) {
+    if(!field.optional&&(!field.configured||(typeof field.value==='string'&&!field.value.trim()))) {
+      throw new BadRequest('Complete '+field.label+' ('+field.path.join('.')+').');
+    }
+    if(field.configured&&field.kind==='select'&&!field.options!.includes(field.value as string)) {
+      throw new BadRequest('Choose a valid '+field.label+' ('+field.path.join('.')+').');
+    }
+  }
   for(const {path,value} of fields) {
     if(path.length!==3||path[0]!=='providers'||path[2]!=='model')continue;
     const provider=configTable(configTable(config.providers)[path[1]]);
@@ -152,7 +164,7 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
   return redacted(saved, config);
 }
 
-export async function savePatchedConfig(file: ConfigurationFile, current: ConfigDocument, config: TomlTable) {
+export async function savePatchedConfig(file: ConfigurationFile, current: ConfigDocument, config: TomlTable, beforeCommit?:()=>void) {
   let candidate: string;
   try {
     candidate = patch(current.text, config);
@@ -161,5 +173,5 @@ export async function savePatchedConfig(file: ConfigurationFile, current: Config
     // Parser/formatter diagnostics can contain source lines, including inline credentials.
     throw new BadRequest('Could not preserve the TOML configuration while applying these edits.');
   }
-  return file.save(candidate, current.revision);
+  return file.save(candidate, current.revision, beforeCommit);
 }

@@ -7,6 +7,7 @@ import {MissionControl} from './controller.js';
 import {optionalText,text} from './input.js';
 import {commandChild} from '../storage/command-output.js';
 import {configurationRoutes,payload} from '../http/configuration-routes.js';
+import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 
 export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:AbortSignal) {
   let control:MissionControl|undefined;
@@ -16,6 +17,10 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
     return service(request).configurationWorkbench(text(query.worker,'a worker ID'),text(query.session,'a Session ID'),write);
   };
   configurationRoutes(app,'/api/missions/configuration',configuration,shutdown);
+  app.post('/api/missions/session/lifecycle',request=>{
+    const input=payload(request.body);
+    return service(request).manageSession(text(input.worker,'a worker ID'),sessionLifecycleInput(input));
+  });
   app.post('/api/missions/configuration/session',async request=>{
     const {id,reopen,revision}=payload(request.body);
     if(typeof id!=='string'||reopen!==true)throw new BadRequest('Reopen the selected current Session to apply its settings.');

@@ -2,6 +2,7 @@ import type {TaskUsage} from '../../shared/usage.js';
 import {displayTitle} from './archive.js';
 import {ProjectFiles} from './project-files.js';
 import {SessionEventCursor, sessionEventFile} from './session-events.js';
+import {withoutModelContext} from '../settings/model-context.js';
 
 const selected = 'session.task_context_selected', selectorUsage = 'session.task_selection_usage_recorded';
 const inputTime = 'task-input-time:1';
@@ -32,7 +33,7 @@ export class TaskLedger {
         // The native selection puts its adopted focus first, followed by any new objectives.
         const {task_revisions:[focus], capture_event_id, input_boundary_event_id, input_ref} = event.payload;
         this.titles.delete(focus.task_id);
-        this.titles.set(focus.task_id, displayTitle(focus.goal));
+        this.titles.set(focus.task_id, displayTitle(withoutModelContext(focus.goal)));
         this.taskBySource.set(capture_event_id, focus.task_id);
         this.taskBySource.set(JSON.stringify([input_boundary_event_id,input_ref]), focus.task_id);
         break;

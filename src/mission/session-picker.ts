@@ -1,7 +1,7 @@
 import type {WorkerView} from '../../shared/mission.js';
 import {icon, node} from '../dom.js';
 
-export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:string,session:string|null)=>void) {
+export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:string,session:string|null)=>void,onManage?:()=>void) {
   const button=node('button','mission-session-trigger'),panel=node('div','mission-session-picker');
   const title=node('h3','','Session history'),tree=node('ul','mission-session-tree');
   button.type='button';button.setAttribute('aria-label','Session history');button.setAttribute('aria-haspopup','dialog');
@@ -9,6 +9,10 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
   panel.id='mission-session-picker';panel.popover='auto';panel.tabIndex=-1;
   title.id=panel.id+'-title';panel.setAttribute('role','dialog');panel.setAttribute('aria-labelledby',title.id);
   panel.append(title,tree);root.append(panel);
+  if(onManage) {
+    const manage=node('button','session-manager-action','Manage Sessions');manage.type='button';manage.prepend(icon('archive'));
+    manage.onclick=()=>{close();onManage();};panel.append(manage);
+  }
   let revision='',selection='';
 
   function position() {
@@ -43,7 +47,7 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
   document.addEventListener('scroll',event=>{if(!(event.target instanceof Node&&panel.contains(event.target)))position();},true);
 
   function update(workers:WorkerView[],workerId:string,session:string|null) {
-    const next=JSON.stringify([workers.map(worker=>[worker.id,worker.name,worker.commander,worker.session,worker.sessions,worker.connected,worker.ready]),workerId,session]);
+    const next=JSON.stringify([workers.map(worker=>[worker.id,worker.name,worker.commander,worker.session,worker.sessions,worker.sessionStates,worker.connected,worker.ready]),workerId,session]);
     if(next===revision)return;
     revision=next;
     const nextSelection=JSON.stringify([workerId,session]),changed=selection!==nextSelection;selection=nextSelection;
@@ -77,7 +81,7 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
     }
     function workerItem(worker:WorkerView) {
       const item=node('li','mission-session-worker');item.dataset.worker=worker.id;item.append(entry(worker,worker.session,true));
-      const previous=worker.sessions.filter(value=>value!==worker.session).toReversed();
+      const previous=worker.sessions.filter(value=>value!==worker.session&&worker.sessionStates[value]==='active').toReversed();
       if(previous.length){
         const details=node('details','mission-session-history'),summary=node('summary'),list=node('ul');
         details.dataset.workerHistory=worker.id;details.open=expanded.has(worker.id);

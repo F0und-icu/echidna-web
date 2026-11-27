@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import type {RequestDetail, RequestSummary, SessionSummary, TokenCounts, Usage} from '../../shared/workbench.js';
+import type {RequestDetail, RequestSummary, SessionStatus, SessionSummary, TokenCounts, Usage} from '../../shared/workbench.js';
+import {Gone} from '../errors.js';
 import type {DailyUsage, DailyUsageDay} from '../../shared/usage.js';
 import type {ModelRequest,ModelResponse,RequestCapture} from '../../shared/model-observation.js';
 
@@ -12,6 +13,9 @@ const schema = `
   PRAGMA busy_timeout = 5000;
   CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY, title TEXT, updated TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS session_lifecycle (
+    id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('active','archived','deleting','deleted')), updated TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS requests (
     session TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
@@ -50,6 +54,7 @@ export class Archive {
   private readonly db: DatabaseSync;
   private lastMicros = 0;
   private observations = false;
+  private lifecycleTable = false;
 
   constructor(path: string, readOnly = false) {
     const directory = this.directory = dirname(path);
@@ -64,6 +69,7 @@ export class Archive {
     this.db = new DatabaseSync(path,{readOnly});
     if(readOnly){
       this.observations=!!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'capture'").get();
+      this.lifecycleTable=!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_lifecycle'").get();
       return;
     }
     try {
@@ -80,6 +86,7 @@ export class Archive {
         CREATE INDEX IF NOT EXISTS observed_request_time ON requests(unixepoch(time)) WHERE method = 'POST' OR capture IS NOT NULL;
         CREATE INDEX IF NOT EXISTS usage_time ON usages(unixepoch(time)); COMMIT;`);
       this.observations=true;
+      this.lifecycleTable=true;
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -90,6 +97,7 @@ export class Archive {
   }
 
   session(id: string) {
+    this.assertReadable(id);
     this.db.prepare(`INSERT INTO sessions (id, updated) VALUES (?, ?)
       ON CONFLICT(id) DO UPDATE SET updated = excluded.updated`).run(id, this.timestamp());
   }
@@ -103,8 +111,41 @@ export class Archive {
   }
 
   recents(): SessionSummary[] {
+    if(this.lifecycleTable)return this.db.prepare(`SELECT ids.id,coalesce(s.title,ids.id) AS title,
+      coalesce(s.updated,l.updated) AS updated,coalesce(l.status,'active') AS status
+      FROM (SELECT id FROM sessions UNION SELECT id FROM session_lifecycle) ids
+      LEFT JOIN sessions s ON s.id=ids.id LEFT JOIN session_lifecycle l ON l.id=ids.id ORDER BY updated DESC`).all() as unknown as SessionSummary[];
     return this.db.prepare('SELECT id, coalesce(title, id) AS title, updated FROM sessions ORDER BY updated DESC, rowid DESC')
-      .all() as unknown as SessionSummary[];
+      .all().map(row=>({...row,status:'active'})) as unknown as SessionSummary[];
+  }
+
+  status(id:string):SessionStatus {
+    if(!this.lifecycleTable)return 'active';
+    const row=this.db.prepare('SELECT status FROM session_lifecycle WHERE id=?').get(id);
+    return row?row.status as SessionStatus:'active';
+  }
+
+  assertReadable(id:string) {
+    const status=this.status(id);
+    if(status==='deleting')throw new Gone('Session deletion is incomplete. Retry deletion explicitly; its conversation is unavailable.');
+    if(status==='deleted')throw new Gone('This Session was permanently deleted. Its conversation is unavailable.');
+  }
+
+  setStatus(id:string,status:SessionStatus) {
+    this.db.prepare(`INSERT INTO session_lifecycle(id,status,updated) VALUES(?,?,?)
+      ON CONFLICT(id) DO UPDATE SET status=excluded.status,updated=excluded.updated`).run(id,status,this.timestamp());
+  }
+
+  purgeSession(id:string) {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.prepare('DELETE FROM request_responses WHERE session=?').run(id);
+      this.db.prepare('DELETE FROM usages WHERE session=?').run(id);
+      this.db.prepare('DELETE FROM requests WHERE session=?').run(id);
+      this.db.prepare('DELETE FROM sessions WHERE id=?').run(id);
+      this.setStatus(id,'deleted');
+      this.db.exec('COMMIT;');
+    } catch(error) {this.db.exec('ROLLBACK;');throw error;}
   }
 
   addRequest(session: string, role: string, state: string, time: string): string {
@@ -136,11 +177,13 @@ export class Archive {
   }
 
   requests(session: string | null): RequestSummary[] {
+    if(session!==null)this.assertReadable(session);
     return this.db.prepare('SELECT id, role, state, time, detail_revision FROM requests WHERE session = ? ORDER BY rowid')
       .all(session) as unknown as RequestSummary[];
   }
 
   request(session: string | null, id: string): RequestDetail | null {
+    if(session!==null)this.assertReadable(session);
     const row = this.db.prepare(`SELECT id, role, state, time, detail_revision, body, method, path, headers, ${this.observations?'capture':'NULL AS capture'}
       FROM requests WHERE session = ? AND id = ?`).get(session, id) as unknown as (Omit<RequestDetail,'headers'|'capture'|'responses'> & {headers:string;capture:string|null}) | undefined;
     if(!row)return null;
@@ -158,6 +201,7 @@ export class Archive {
   }
 
   usages(session: string | null): Usage[] {
+    if(session!==null)this.assertReadable(session);
     const rows = this.db.prepare('SELECT audit_id, request_id, time, role, counts FROM usages WHERE session = ? ORDER BY rowid')
       .all(session) as unknown as (Omit<Usage,keyof TokenCounts> & {counts:string})[];
     return rows.map(({counts,...row}) => ({...row,...JSON.parse(counts) as TokenCounts}));

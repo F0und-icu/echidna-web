@@ -13,7 +13,20 @@ import test from 'node:test';
 async function setup(t, mode) {
   const root = await mkdtemp(join(tmpdir(), 'echidna-shutdown-'));
   const binary = join(root, 'fixture.cjs'), config = join(root, 'config.toml'), marker = join(root, 'waiting');
-  await writeFile(config, 'active_agent_profile="one"\n[agent_profiles.one]\nprimary="p"\n[providers.p]\nchatgpt_subscription={}\n');
+  await writeFile(config, `active_agent_profile="one"
+[agent_profiles.one]
+primary="p"
+vision_mode="primary_direct"
+[providers.p]
+model="fixture-image"
+capability_mapping="fixture"
+chatgpt_subscription={}
+[capability_mappings.fixture]
+text_input=true
+image_input=true
+streaming=true
+tool_call=true
+`);
   await writeFile(binary, [
     '#!' + process.execPath, 'const fs = require("node:fs");',
     'if (process.argv.includes("init")) process.exit(0);',

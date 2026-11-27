@@ -3,10 +3,11 @@ import {dirname,join} from 'node:path';
 import type {Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
-import {ready,state,screenshot} from './support.ts';
+import {ready,resourceFixture,state,screenshot} from './support.ts';
 
 export async function catalogChecks(workspace:Page,folder?:string) {
   const original=await state(workspace),page=await workspace.context().newPage();
+  const resources=await resourceFixture(page);
   let fail=false;
   const models=[{slug:'fixture-text',display_name:'Current fixture',default_reasoning_level:'medium',input_modalities:['text','image'],
     supported_reasoning_levels:[{effort:'low',description:'Fast'},{effort:'medium',description:'Balanced'}]},
@@ -75,9 +76,9 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     await text.tap();await picker.getByRole('button',{name:'catalog-image',exact:true,pressed:true}).waitFor();
     await screenshot(page,folder,'composer-catalog-short-mobile.png');
     await page.keyboard.press('Escape');await page.setViewportSize({width:1672,height:941});
-    const settings:SessionSettingsDoc=await (await page.request.get('/api/settings',{params:{session}})).json();
+    const settings:SessionSettingsDoc=await (await page.request.get('/api/settings',{params:{session,scope:'resources'}})).json();
     const prefix=['providers','primary'];
-    const configured=await page.request.put('/api/settings',{data:{session,revision:settings.revision,changes:[
+    const configured=await page.request.put('/api/settings',{data:{session,scope:'resources',revision:settings.revision,changes:[
       {path:[...prefix,'api_key'],value:null},{path:[...prefix,'base_url'],value:'https://chatgpt.com/backend-api/codex'},
       {path:[...prefix,'codex_subscription','account'],value:'catalog-fixture'},
       {path:[...prefix,'codex_subscription','auth_store'],value:join(dirname(settings.path),'catalog-fixture-auth')},
@@ -93,6 +94,7 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     assert.equal(doc.groups.flatMap(group=>group.fields).find(field=>field.path.join('.')==='providers.primary.codex_subscription.catalog_client_version')!.value,'0.144.1');
   } finally {
     await page.close();
+    await resources.restore();
     assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok());
   }
 }

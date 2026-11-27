@@ -20,7 +20,7 @@ test('link sign-in creates or converts a provider only after OAuth succeeds', op
   let archive, bench, app;
   t.after(async () => { try { await app?.close(); await bench?.runtime.close(); } finally { archive?.close(); await demo.close(); } });
   const cli = join(demo.root,'fixture-cli'), notice = join(demo.project,'sign-in.json');
-  // Only OAuth is substituted. The real CLI validates each staged binding and reopens the saved session.
+  // Only OAuth is substituted. The real CLI validates each staged binding; Session choices stay unchanged.
   await writeFile(cli,`#!/bin/sh
 if [ "$3" = auth ] && { [ "$4" = logout ] || { [ "$4" = login ] && [ "$6" != native-callback ] && [ "$6" != native-codex ]; }; }; then exec "$0.mjs" "$@"; fi
 exec "$ECHIDNA_BIN" "$@"
@@ -49,7 +49,11 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   await bench.runtime.discover();
   await bench.switch(null);
   const {session} = bench.state();
-  const settings = (id=session) => fetch(base+'/api/settings?session='+id).then(r=>r.json());
+  await bench.switch(null);
+  const otherSession=bench.state().session;
+  await bench.switch(session);
+  const sessionBefore=bench.runtime.configuration.read();
+  const settings = (id=session) => fetch(base+'/api/settings?scope=resources&session='+id).then(r=>r.json());
   const send = (path,data,method='POST',signal) => fetch(base+path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(data),signal});
   const request = async (body,signal) => send('/api/subscription/login',{session,provider:'primary',revision:(await settings(body.session)).revision,
     kind:'codex_subscription',presentation:'link',...body},'POST',signal);
@@ -85,13 +89,11 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.deepEqual(await denied.finish('deny'),{error:'Echidna could not complete subscription sign-in.'});
   assert.deepEqual(await disk(),original);
   const stale = await login();
-  const edit = await send('/api/settings',{session,revision:input.revision,changes:[{path:['runtime','model_request_limit_per_turn'],value:20}]},'PUT');
+  const edit = await send('/api/settings',{session,scope:'resources',revision:input.revision,changes:[{path:['providers','primary','read_timeout_ms'],value:20000}]},'PUT');
   assert.equal(edit.status,200);
   assert.equal((await request({})).status,409);
   assert.match((await stale.finish('allow')).error,/settings changed/);
   assert.equal((await disk()).providers.primary.api_key,original.providers.primary.api_key);
-  const reopen = await send('/api/session',{id:session,reopen:true});
-  assert.equal(reopen.status,200);
   const grant = await login();
   assert.deepEqual(grant.candidate.providers.primary.codex_subscription, first.codex_subscription);
   assert.deepEqual(await grant.finish('allow'),{status:{account:'primary',state:'connected'}});
@@ -99,10 +101,11 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.equal(primary.model,original.providers.primary.model);
   assert.deepEqual(primary.codex_subscription, first.codex_subscription);
   assert.equal(primary.api_key,undefined);
-  assert.equal(converted.runtime.model_request_limit_per_turn,20);
+  assert.equal(primary.read_timeout_ms,20000);
   assert.deepEqual(converted.capability_mappings.fixture,original.capability_mappings.fixture);
   assert.equal(converted.capability_mappings[primary.capability_mapping].max_output_tokens,undefined);
   assert.equal((await settings()).pendingReopen,false);
+  assert.deepEqual(bench.runtime.configuration.read(),sessionBefore,'shared login does not change or reopen the Session');
 
   const id = 'account'.repeat(11);
   const adding = await login({provider:id,kind:'chatgpt_subscription',create:true});
@@ -118,7 +121,7 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.deepEqual(added.capability_mappings,converted.capability_mappings);
   assert.equal((await request({provider:id,create:true})).status,409);
   const custom = join(root,'custom-auth');
-  const save = await send('/api/settings',{session,revision:(await settings()).revision,changes:[
+  const save = await send('/api/settings',{session,scope:'resources',revision:(await settings()).revision,changes:[
     {path:['providers','primary','codex_subscription','account'],value:'custom'},
     {path:['providers','primary','codex_subscription','auth_store'],value:custom},
   ]},'PUT');
@@ -127,7 +130,7 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.deepEqual({...again.candidate.providers.primary.codex_subscription}, {account:'custom',auth_store:custom});
   assert.deepEqual(await again.finish('allow'),{status:{account:'custom',state:'connected'}});
   assert.equal((await settings()).revision,same.revision);
-  assert.equal((await settings()).pendingReopen,true);
+  assert.equal((await settings()).pendingReopen,false);
 
   const logoutBody={session,provider:'primary',revision:(await settings()).revision};
   assert.equal((await send('/api/subscription/logout',{...logoutBody,session:'stale-session'})).status,409);
@@ -173,9 +176,10 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
     assert.ok((await frames.next()).done);
     assert.equal((await disk()).providers[provider],undefined);
   }
-  await bench.switch(null);
+  await bench.switch(otherSession);
   const next = await login({session:bench.state().session});
-  assert.notEqual(next.candidate.providers.primary.codex_subscription.auth_store,first.codex_subscription.auth_store);
+  assert.equal(next.candidate.providers.primary.codex_subscription.auth_store,custom,'another Session reuses the configured subscription store');
   assert.deepEqual(await next.finish('deny'),{error:'Echidna could not complete subscription sign-in.'});
-  assert.equal(await readFile(demo.config,'utf8'),startup);
+  assert.notEqual(await readFile(demo.config,'utf8'),startup,'shared changes are saved once in the startup configuration');
+  assert.equal(await readFile(sessionBefore.path,'utf8'),sessionBefore.text);
 });

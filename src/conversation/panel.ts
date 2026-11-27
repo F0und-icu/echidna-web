@@ -176,7 +176,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       options.hidden = !next.composer;
       if (next.composer) {
         const queued = next.queuedComposer;
-        const text = queued ? queued.providers.find(item => item.id === queued.provider)! : next.composer;
+        const text = queued ? queued.current : next.composer;
         renderModelLabels(options,text,queued?.vision??next.vision,!!queued);
       }
       if (switched) {

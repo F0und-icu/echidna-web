@@ -7,7 +7,7 @@ import {json} from 'node:stream/consumers';
 import type {Locator, Page} from 'playwright-core';
 import {parse} from 'smol-toml';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
-import {screenshot, state} from './support.ts';
+import {resourceFixture, screenshot, state} from './support.ts';
 
 const setting = (page: Page, ...path: string[]) => page.locator(`[data-setting='${JSON.stringify(path)}']`);
 const primary = (page: Page, field: string) => setting(page, 'providers', 'primary', field).locator('input');
@@ -27,11 +27,12 @@ async function save(page: Page, code = 200) {
 
 export async function configurationChecks(workspace: Page, folder?: string) {
   const page = await workspace.context().newPage(), rival = await workspace.context().newPage();
+  const resources=await resourceFixture(page);
   try {
     const reads: string[] = [];
     page.on('request', r => {
-      const path = new URL(r.url()).pathname;
-      if (r.method() === 'GET' && ['/api/settings','/api/config','/api/config/info'].includes(path)) reads.push(path);
+      const url=new URL(r.url()),path=url.pathname;
+      if (r.method() === 'GET' && ['/api/settings','/api/config','/api/config/info'].includes(path)) reads.push(path+'?scope='+url.searchParams.get('scope'));
     });
     await page.goto('/', {waitUntil:'domcontentloaded'});
     await page.locator('#connection-status[data-state=connected]').waitFor();
@@ -46,18 +47,22 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     ]);
     const doc: SessionSettingsDoc = await response.json();
     assert.equal(doc.session, current.session);
+    assert.equal(doc.scope,'resources');
     await page.locator('.config-filebar').filter({hasText:doc.session}).waitFor();
     assert.equal((await page.locator('.config-filebar').innerText()).includes(doc.path), false);
+    assert.doesNotMatch(await page.locator('#config-session-title').innerText(),/\[Echidna Web model/,'host guidance is not part of the Session title');
     const disk = async () => parse(await readFile(doc.path, 'utf8')) as unknown as {
       providers:{primary:{api_key?:string; credential_ref?:string; model:string}};
       agent_profiles:Record<string,{vision_mode:string}>; capability_mappings:Record<string,{reasoning_effort?:string}>;
       runtime?:{auto_compact?:boolean;task_selection_reasoning_effort?:string;compaction_reasoning_effort?:string};
     };
     const initial = await disk(), original = initial.providers.primary;
+    const sessionDoc:SessionSettingsDoc=await(await page.request.get('/api/settings',{params:{session:current.session,scope:'session'}})).json();
+    const sessionDisk=async()=>parse(await readFile(sessionDoc.path,'utf8')) as unknown as Awaited<ReturnType<typeof disk>>;
     assert.equal(original.api_key, 'local-offline-demo', 'browser checks use the offline fixture');
     assert.equal(JSON.stringify(doc).includes(original.api_key), false);
     assert.equal(new URL(page.url()).pathname, '/configuration');
-    assert.deepEqual(reads, ['/api/settings']);
+    assert.deepEqual(reads, ['/api/settings?scope=resources']);
     await primary(page, 'model').waitFor();
     await screenshot(page, folder, 'configuration-desktop.png');
     const modes = page.getByRole('radiogroup', {name:'Credential source'});
@@ -88,7 +93,8 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.equal(await message.inputValue(), chatDraft);
     await page.goForward();
     await primary(page, 'model').waitFor();
-    assert.deepEqual(reads, ['/api/settings']);
+    assert.equal(reads.filter(path=>path==='/api/settings?scope=resources').length,1,'returning to an unsaved shared draft does not fetch over it');
+    assert.ok(reads.some(path=>path==='/api/settings?scope=session'));
 
     // A second tab changes the active CLI session while the first has an unsubmitted credential.
     const start = await rival.request.post('/api/session', {data:{id:null}});
@@ -109,6 +115,8 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.equal((await disk()).runtime?.auto_compact, initial.runtime?.auto_compact);
     await selectCategory(page, 'providers');
     await primary(page, 'model').fill('second-session-draft');
+    assert.ok(await page.locator('#config-apply').isHidden(),'shared resources do not offer Session reopen');
+    await selectCategory(page,'runtime');
     const [reopen] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname === '/api/session' && r.request().method() === 'POST'),
       page.getByRole('button', {name:'Reopen to apply'}).click(),
@@ -116,6 +124,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.ok(reopen.ok());
     assert.deepEqual(reopen.request().postDataJSON(), {id:second, reopen:true, revision:secondSaved.revision});
     await page.locator('#config-apply').waitFor({state:'hidden'});
+    await selectCategory(page,'providers');
     await status(page).filter({hasText:'unsaved change'}).waitFor();
     assert.equal(await primary(page, 'model').inputValue(), 'second-session-draft');
     await primary(page, 'model').fill(original.model);
@@ -128,6 +137,11 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.equal(await secret.inputValue(), '');
     assert.deepEqual((await disk()).providers.primary.model, 'browser-model');
     assert.ok((await disk()).providers.primary.api_key === 'fixture-replacement-key');
+    assert.equal((await saved.json()).pendingReopen,false);
+    assert.deepEqual((await state(page)).composer,current.composer,'saving shared presets leaves the running Session selection unchanged');
+    assert.equal((await sessionDisk()).providers.primary.model,original.model,'the Session snapshot is not overwritten by a shared edit');
+    const sharedAgain:SessionSettingsDoc=await(await rival.request.get('/api/settings',{params:{session:current.session,scope:'resources'}})).json();
+    assert.equal(sharedAgain.path,doc.path);
 
     // A rejected edit leaves the candidate on screen and the file unchanged.
     await primary(page, 'model').fill('');
@@ -152,8 +166,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await rival.locator('[data-category=capabilities][aria-current=true]').waitFor();
     const item = await rival.locator('[data-category=capabilities]').boundingBox();
     assert.ok(item && item.x >= 0 && item.x + item.width <= 390 && item.y >= 0 && item.y + item.height <= 844);
-    await selectCategory(rival, 'runtime');
-    await pick(setting(rival, 'runtime', 'auto_compact'),'true');
+    await pick(setting(rival,'capability_mappings','fixture','reasoning_effort'),'low');
     await primary(page, 'model').focus();
     const focused = await primary(page, 'model').elementHandle();
     const [refresh] = await Promise.all([
@@ -162,7 +175,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await refresh.finished();
     assert.equal(await focused!.evaluate(field => field.isConnected && document.activeElement === field), true);
     assert.equal(await primary(page, 'model').inputValue(), 'reviewed-model');
-    assert.equal((await disk()).runtime?.auto_compact, true);
+    assert.equal((await disk()).capability_mappings.fixture.reasoning_effort,'low');
 
     await save(page, 409);
     await status(page).filter({hasText:/changed on disk/i}).waitFor();
@@ -175,7 +188,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await status(page).filter({hasText:/review your edits/i}).waitFor();
     assert.equal(await primary(page, 'model').inputValue(), 'reviewed-model');
     await save(page);
-    assert.equal((await disk()).runtime?.auto_compact, true);
+    assert.equal((await disk()).capability_mappings.fixture.reasoning_effort,'low');
     assert.equal((await disk()).providers.primary.model, 'reviewed-model');
 
     // Change credential source with one save, then restore the original fixture values.
@@ -187,16 +200,17 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await pick(modes,'api_key');
     await secret.fill(original.api_key);
     await primary(page, 'model').fill(original.model);
+    await save(page);
     await selectCategory(page, 'runtime');
     const compact = setting(page, 'runtime', 'auto_compact');
     await pick(compact,'true');
     await save(page);
-    assert.equal((await disk()).runtime?.auto_compact, true);
+    assert.equal((await sessionDisk()).runtime?.auto_compact, true);
 
     await pick(compact,'');
     await save(page);
     const final = await disk();
-    assert.equal(final.runtime?.auto_compact, undefined);
+    assert.equal((await sessionDisk()).runtime?.auto_compact, undefined);
     assert.deepEqual(final.providers.primary, original);
     assert.deepEqual(final.agent_profiles, initial.agent_profiles);
     const selectionEffort = setting(page, 'runtime', 'task_selection_reasoning_effort');
@@ -204,26 +218,29 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     const mappingEffort = setting(page, 'capability_mappings', 'fixture', 'reasoning_effort');
     await pick(selectionEffort, 'low');
     await pick(compactEffort, 'xhigh');
+    await save(page);
     await selectCategory(page, 'capabilities');
     await pick(mappingEffort, 'custom');
     await mappingEffort.getByRole('textbox').fill('provider-specific');
     await save(page);
     const efforts = await disk();
-    assert.equal(efforts.runtime?.task_selection_reasoning_effort, 'low');
-    assert.equal(efforts.runtime?.compaction_reasoning_effort, 'xhigh');
+    assert.equal((await sessionDisk()).runtime?.task_selection_reasoning_effort, 'low');
+    assert.equal((await sessionDisk()).runtime?.compaction_reasoning_effort, 'xhigh');
     assert.equal(efforts.capability_mappings.fixture.reasoning_effort, 'provider-specific');
     assert.equal(await mappingEffort.getByRole('textbox').inputValue(), 'provider-specific');
     assert.ok(await mappingEffort.getByRole('radio', {name:'Custom'}).isChecked());
     await pick(mappingEffort, '');
+    await save(page);
     await selectCategory(page, 'runtime');
     await pick(selectionEffort, '');
     await pick(compactEffort, '');
     await save(page);
     const reset = await disk();
-    assert.equal(reset.runtime?.task_selection_reasoning_effort, undefined);
-    assert.equal(reset.runtime?.compaction_reasoning_effort, undefined);
+    assert.equal((await sessionDisk()).runtime?.task_selection_reasoning_effort, undefined);
+    assert.equal((await sessionDisk()).runtime?.compaction_reasoning_effort, undefined);
     assert.equal(reset.capability_mappings.fixture.reasoning_effort, undefined);
-    await mcpDialogChecks(page, doc.path);
+    await providerCreationChecks(page);
+    await mcpDialogChecks(page, sessionDoc.path);
     const unbound = await workspace.context().newPage();
     try {
       await unbound.route('**/api/state', route => route.fulfill({json:{...current, session:null, connected:false, ready:false}}));
@@ -238,7 +255,32 @@ export async function configurationChecks(workspace: Page, folder?: string) {
   } finally {
     await rival.close();
     await page.close();
+    await resources.restore();
   }
+}
+
+async function providerCreationChecks(page:Page) {
+  await selectCategory(page,'providers');
+  const endpoint=await primary(page,'base_url').inputValue();
+  await page.getByRole('button',{name:'Add provider',exact:true}).click();
+  await page.getByRole('textbox',{name:'New provider name',exact:true}).fill('browser-created');
+  await page.getByRole('button',{name:'Add',exact:true}).click();
+  const field=(name:string)=>setting(page,'providers','browser-created',name);
+  await field('model').getByRole('textbox').fill('fixture-created');
+  await field('base_url').getByRole('textbox').fill(endpoint);
+  await field('api_key').locator('input').fill('private-browser-sentinel');
+  const rejected=await save(page,400),failure=await rejected.text();
+  assert.match(failure,/capability mapping/i,'a missing mapping has a specific actionable error');
+  assert.doesNotMatch(failure,/private-browser-sentinel/);
+  await field('capability_mapping').getByRole('radio',{name:'fixture',exact:true}).check();
+  const accepted=await save(page),saved:SessionSettingsDoc=await accepted.json();
+  const fields=saved.groups.find(group=>group.id==='providers')!.fields.filter(field=>field.path[1]==='browser-created');
+  for(const [name,value] of [['binding','http_sse'],['wire_api','responses'],['generation',1]])
+    assert.equal(fields.find(field=>field.path[2]===name)!.value,value);
+  assert.doesNotMatch(await accepted.text(),/private-browser-sentinel/);
+  await page.getByRole('button',{name:'Remove provider',exact:true}).click();
+  await page.getByRole('button',{name:'Remove provider',exact:true}).click();
+  await save(page);
 }
 
 async function mcpDialogChecks(page: Page, path: string) {

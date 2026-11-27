@@ -34,8 +34,8 @@ Actions and fields (strings unless indicated):
 - `worker.open`: worker; optional new_session (boolean). Explicitly reopen a
   persisted Session without replaying its previous task.
 - `worker.configure`: worker, selection (the same model picker edit returned by
-  `worker.settings`), preserving its revision. Changes while busy apply before
-  the next input. `worker.settings` is a read command with worker.
+  `worker.settings`), preserving both revision and resourcesRevision. Changes while
+  busy apply before the next input. `worker.settings` is a read command with worker.
   The operator selects commander models; the commander selects child models.
   Agent-originated configuration of the commander or configuration by a child
   is rejected. Do not bypass that contract with native commands or file edits.
@@ -92,14 +92,22 @@ after the supplied cursor; continue from its returned cursor to read history.
 
 ## Choosing child models and reasoning effort
 
+Available provider connections and preset models are shared across the workspace;
+each Session keeps its own selected model and reasoning effort. Shared presets do
+not change an existing Session's selection. Read the current control `help` using
+the exact argv in command-context.json even when your saved Agent methods are older;
+do not overwrite existing persona or method files to refresh this interface.
+
 The main Session's selection belongs to the operator. Do not configure commander,
 edit its TOML, change its native model or create another commander to evade that
 selection. For children, make an explicit choice before dispatch:
 
 1. Call `worker.settings` for the child through `command --file`. This read action
-   still needs an operation_id. The response has revision, provider, providers
-   (compatible text choices with id/model/effort), and vision
-   (mode/route/provider/providers). The text provider ID is not a model ID.
+   still needs an operation_id. The response has revision and resourcesRevision,
+   provider and current (the Session's model/effort), providers (shared compatible
+   presets with id/model/effort), and vision (mode/route/provider/current/providers).
+   A provider marked retained is only preserved for an existing selection; do not
+   choose it for new work. The text provider ID is not a model ID.
 2. For a provider marked `catalog`, call `worker.models` with its provider ID.
    Choose only an actually advertised model and supported effort. Saving through
    worker.configure invokes native `auth select-model --apply-capabilities` on a
@@ -121,8 +129,8 @@ selection. For children, make an explicit choice before dispatch:
 4. Preserve disabled vision for text-only work. For image work use a declared
    primary image route, or a distinct configured vision provider. Dedicated
    vision effort is independent; primary_direct shares the text model effort.
-5. Save the exact revision returned by settings. A conflict means re-read current
-   settings and reconsider the edit. Read the returned configuration; `queued`
+5. Save both exact revision and resourcesRevision returned by settings. A conflict
+   means re-read current settings and reconsider the edit. Read the returned configuration; `queued`
    means next input, not the currently running attempt. Record your reason in
    the task objective. Attempt snapshots record the applied configuration.
 
@@ -133,11 +141,11 @@ Example command envelopes (replace all illustrative IDs and the revision):
 ```
 
 ```json
-{"operation_id":"unique-edit-id","action":"worker.configure","worker":"reviewer","selection":{"role":"text","revision":"exact-returned-revision","provider":"configured-provider-id","model":"configured-model-id","effort":"high"}}
+{"operation_id":"unique-edit-id","action":"worker.configure","worker":"reviewer","selection":{"role":"text","revision":"exact-returned-revision","resourcesRevision":"exact-returned-resources-revision","provider":"configured-provider-id","model":"configured-model-id","effort":"high"}}
 ```
 
 ```json
-{"operation_id":"unique-vision-edit-id","action":"worker.configure","worker":"reviewer","selection":{"role":"vision","revision":"latest-returned-revision","mode":"secondary_tool","provider":"configured-vision-provider-id","model":"configured-vision-model-id","effort":"medium"}}
+{"operation_id":"unique-vision-edit-id","action":"worker.configure","worker":"reviewer","selection":{"role":"vision","revision":"latest-returned-revision","resourcesRevision":"latest-returned-resources-revision","mode":"secondary_tool","provider":"configured-vision-provider-id","model":"configured-vision-model-id","effort":"medium"}}
 ```
 
 Use a new operation_id for a new command. Keep the same command file and ID when

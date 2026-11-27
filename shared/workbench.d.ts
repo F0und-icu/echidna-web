@@ -2,7 +2,8 @@ import type {Message} from './conversation.js';
 import type {ComposerSelection, ComposerSettings, VisionSelection} from './composer.js';
 import type {ModelResponse,RequestCapture} from './model-observation.js';
 
-export interface SessionSummary { id: string; title: string; updated: string | null }
+export type SessionStatus = 'active' | 'archived' | 'deleting' | 'deleted';
+export interface SessionSummary { id: string; title: string; updated: string | null; status: SessionStatus }
 export interface RequestSummary { id: string; role: string; state: string; time: string; detail_revision: number }
 export interface RequestDetail extends RequestSummary {
   body: string | null; method: string | null; path: string | null; headers: Record<string, string>;
