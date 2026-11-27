@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" fill="none" role="img" aria-labelledby="title description">
+  <title id="title">Echidna Web</title>
+  <desc id="description">A local workspace for agent work. Echidna's butterfly mark beside a schematic of a commander, two Sessions and their tasks.</desc>
+  <defs>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#ece6db" opacity=".09"/></pattern>
+    <linearGradient id="wash" x1="760" y1="0" x2="1280" y2="320" gradientUnits="userSpaceOnUse"><stop stop-color="#19171f"/><stop offset="1" stop-color="#333a31"/></linearGradient>
+  </defs>
+  <rect width="1280" height="320" rx="24" fill="#19171f"/>
+  <rect x="720" width="560" height="320" rx="24" fill="url(#wash)"/>
+  <rect width="1280" height="320" rx="24" fill="url(#dots)"/>
+  <rect x=".5" y=".5" width="1279" height="319" rx="23.5" stroke="#ece6db" stroke-opacity=".13"/>
+  <!-- The existing Echidna mark, drawn from public/mark.svg. -->
+  <g transform="translate(42 54) scale(.64)">
+    <rect width="160" height="160" rx="32" fill="#ece6db"/>
+    <path d="M84 46H71C29 46 29 83 68 83H94M68 83C27 83 31 124 73 124H112" stroke="#19171f" stroke-width="11" stroke-linecap="round"/>
+    <g transform="rotate(-12 113 44)" fill="#19171f">
+      <path d="M109 42C96 39 89 27 91 17C104 18 110 27 109 42Z"/>
+      <path d="M117 42C119 26 128 16 141 14C141 29 131 40 117 42Z"/>
+      <path d="M108 49C97 47 89 52 88 65C100 68 109 60 108 49Z"/>
+      <path d="M119 49C130 45 141 51 139 65C127 69 120 61 119 49Z"/>
+      <path d="M113 38C117 43 117 51 114 58C111 53 110 44 113 38Z" fill="#69577f"/>
+    </g>
+  </g>
+  <g font-family="Georgia, 'Times New Roman', serif" fill="#ece6db">
+    <text x="172" y="124" font-size="64" letter-spacing="-2">Echidna Web</text>
+    <text x="48" y="208" font-size="29">A local workspace for agent work.</text>
+  </g>
+  <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="12" letter-spacing="2" fill="#c5cbb7">
+    <text x="48" y="263">CHAT</text><text x="127" y="263">/</text>
+    <text x="157" y="263">COMMAND MAP</text><text x="302" y="263">/</text>
+    <text x="332" y="263">REQUESTS</text><text x="446" y="263">/</text>
+    <text x="477" y="263">MEMORY</text>
+  </g>
+  <path d="M736 42V278" stroke="#ece6db" stroke-opacity=".14"/>
+  <g stroke="#a6b292" stroke-width="1.5">
+    <path d="M870 160C920 160 908 91 971 91M870 160C920 160 908 229 971 229"/>
+    <path d="M1029 91H1145M1029 229H1145" stroke-dasharray="4 5"/>
+    <path d="m958 86 13 5-13 5m0 133 13 5-13 5" fill="#a6b292" stroke="none"/>
+    <rect x="941" y="40" width="286" height="102" rx="18" stroke-opacity=".23" stroke-dasharray="3 6"/>
+    <rect x="941" y="178" width="286" height="102" rx="18" stroke-opacity=".23" stroke-dasharray="3 6"/>
+    <path d="m836 119 35 20v42l-35 20-35-20v-42z" fill="#465e47"/>
+    <circle cx="1000" cy="91" r="29" fill="#292d28"/>
+    <circle cx="1000" cy="229" r="29" fill="#292d28"/>
+    <path d="m1166 70 21 21-21 21-21-21zm0 138 21 21-21 21-21-21z" fill="#35322b" stroke="#b8a56b"/>
+  </g>
+  <g stroke="#ece6db" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M829 174v-27h17l-5 6 5 6h-17"/>
+    <circle cx="1000" cy="85" r="5"/><path d="M990 104v-4a10 10 0 0 1 20 0v4"/>
+    <circle cx="1000" cy="223" r="5"/><path d="M990 242v-4a10 10 0 0 1 20 0v4"/>
+    <path d="m1159 91 5 5 9-10m-14 143 5 5 9-10"/>
+  </g>
+  <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.5" fill="#b8c0ad" text-anchor="middle">
+    <text x="836" y="225">COMMANDER</text>
+    <text x="1000" y="134">SESSION 01</text>
+    <text x="1000" y="272">SESSION 02</text>
+    <text x="1084" y="62">DISPATCH</text><text x="1084" y="200">REVIEW</text>
+  </g>
+</svg>

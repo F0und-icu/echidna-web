@@ -1,267 +1,202 @@
-# Echidna Web
+<p align="center">
+  <img src="docs/readme/banner.svg" width="100%" alt="Echidna Web — A local workspace for agent work">
+</p>
 
-Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请求、查看 token 用量和编辑 Core Memory。Web 端独立维护，通过已安装的 Echidna CLI 接入项目。
+<p align="center">
+  <strong>对话、调度与验收，都在同一个本地工作台。</strong><br>
+  从一个 Session 开始，在任务地图中追踪执行、查看输出、审阅结果。
+</p>
 
-![离线工作台中的对话、请求检查器和项目记忆面板](docs/workspace.png)
+<p align="center">
+  <a href=".nvmrc"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2022.16-52684c?style=flat-square" alt="Node.js 22.16 or newer"></a>
+  <a href="tsconfig.json"><img src="https://img.shields.io/badge/TypeScript-strict-766589?style=flat-square" alt="Strict TypeScript"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Powered%20by-Echidna%20CLI-93643e?style=flat-square" alt="Powered by Echidna CLI"></a>
+</p>
 
-## 启动
+<p align="center">
+  <a href="#quick-start">快速开始</a> ·
+  <a href="#features">功能预览</a> ·
+  <a href="#command-map">任务地图</a> ·
+  <a href="#models">模型与配置</a> ·
+  <a href="#docs">使用文档</a> ·
+  <a href="#development">本地开发</a>
+</p>
 
-需要 macOS 或 Linux、Node.js 22.16+ 和支持 `chat --debug --output-format jsonl`、`model_request` / `model_response` 展示事件的 Echidna CLI。使用 nvm 时，可先在仓库根目录运行 `nvm use` 切换到 Node 22。
+---
+
+**Echidna Web** 是 Echidna CLI 的本地浏览器工作台。既可以直接在 Chat 中完成任务，也可以让持久化主控 Session 拆分工作、配置执行者并审阅报告。对话、工具输出、请求响应、记忆和用量都能在相应 Session 中查看。
+
+<p align="center">
+  <a href="docs/readme/workspace.png"><img src="docs/readme/workspace.png" width="100%" alt="Echidna 工作区：对话与模型选择、请求响应、Markdown 记忆"></a><br>
+  <sub>当前界面的本机离线演示。CLI 与工具实际执行，模型回复和用量由确定性的本地测试服务提供。</sub>
+</p>
+
+<a id="features"></a>
+
+## 一个工作台，看清任务的每一步
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>💬 Session 对话</h3>
+      流式 Markdown、图片输入、可展开的工具输出。保留对话与历史，运行中修改的模型选择在下一条输入时生效。
+    </td>
+    <td width="50%" valign="top">
+      <h3>🗺️ Command Map</h3>
+      用不同图形呈现主控、执行者、任务、报告和记忆。拖动、缩放或最大化窗口，点击节点查看对应 Session。
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>🎛️ 共享连接，独立选择</h3>
+      Chat 与 Command Map 共用 Provider 配置。每个 Session 分别选择文本、视觉模型及模型实际公布的思考档位。
+    </td>
+    <td valign="top">
+      <h3>🔎 请求与响应</h3>
+      在 Sent / Response 之间切换，阅读捕获的提示词、模型输出、推理摘要与工具调用。失败和中断保留已观察到的内容。
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>📚 人格、方法与记忆</h3>
+      查看 Agent 指引和 Markdown 记忆。主控管理执行者的人格与工作方法；稳定身份可以在后续任务中继续使用。
+    </td>
+    <td valign="top">
+      <h3>🧾 用量与报告</h3>
+      按任务、日期或 Session 查看 token 用量。任务报告保留检查项、审阅结论与附件，方便回看结果和依据。
+    </td>
+  </tr>
+</table>
+
+<a id="quick-start"></a>
+
+## 快速开始
+
+**准备环境：** macOS 或 Linux、Node.js **22.16+**，以及已安装的 Echidna CLI。本仓库不包含 CLI 二进制；CLI 需要支持 `chat --debug --output-format jsonl` 和 `model_request` / `model_response` 展示事件。
+
+### 先体验离线演示
 
 ```sh
+git clone https://github.com/F0und-icu/echidna-web.git
+cd echidna-web
 npm ci
 npm run build
+
 export ECHIDNA_BIN=/path/to/echidna
 npm start -- --demo
 ```
 
-打开 [本地工作台](http://127.0.0.1:8765)。演示会创建临时写作项目，自动运行一次“总结现场笔记”。CLI、文件读取、HTTP 请求和记忆写入均实际执行，模型回答与用量由本机测试服务给出。退出服务会清理演示项目和归档。
+打开 **[http://127.0.0.1:8765](http://127.0.0.1:8765)**。演示会创建临时写作项目并运行一个示例任务，退出服务后清理演示数据。使用 nvm 时，可在安装依赖前运行 `nvm use`。
 
-接入自己的已初始化项目时，指定项目目录和原有 Provider 配置，再从侧栏新建或恢复会话。
+### 接入自己的项目
 
 ```sh
-npm start -- --project /path/to/project --config /path/to/config.toml
+npm start -- \
+  --project /path/to/project \
+  --config /path/to/provider.toml
 ```
 
-如 `echidna` 已在 PATH 上，可省去 `ECHIDNA_BIN`。也可用 `--binary` 选择可执行文件，或用 `--port` 修改监听端口。服务仅监听本机回环地址。
+使用已初始化的 Echidna 项目和现有 Provider 配置，在侧栏新建或恢复 Session。若 `echidna` 已在 PATH 中，可以省略 `ECHIDNA_BIN`；也可用 `--binary /path/to/echidna` 或 `--port 8766` 指定二进制与端口。
 
-按 Ctrl-C 关闭服务。若 CLI 正在处理一轮任务，服务会等待它完成持久化并退出，耗时取决于当前请求或工具。
+> **本地运行 ≠ 模型离线。** 工作台仅监听本机回环地址；真实任务仍会向你配置的模型服务发送请求。`--demo` 使用本机测试 Provider。
 
-## 代码结构
+<a id="command-map"></a>
 
-浏览器和本地服务都使用严格模式 TypeScript。浏览器端按面板组织，服务端由 Fastify 提供 HTTP/SSE，由 Echidna CLI 管理会话和执行任务。
+## Command Map：从目标到可审阅的结果
+
+<p align="center">
+  <a href="docs/readme/command-map.png"><img src="docs/readme/command-map.png" width="100%" alt="离线双执行者任务地图：主控、Session、任务依赖、报告与记忆"></a><br>
+  <sub>地图来自离线示例任务；布局和缩放只改变视图，不改变任务分派。</sub>
+</p>
+
+| 步骤 | 工作方式 |
+| --- | --- |
+| **01 · 提出目标** | 你给出任务与验收标准，选择主 Session 的模型和思考强度。 |
+| **02 · 准备执行者** | 主控先设计人格与工作方法，再选择合适的模型、思考强度并派发任务。 |
+| **03 · 观察执行** | 调度遵循任务依赖、并发上限和声明的资源约束。点击子 Session 查看交流过程、工具输出、配置和记忆。 |
+| **04 · 汇报与验收** | 执行者提交报告后唤醒主控继续处理。主控审阅检查项与产物，再接受结果、继续派发或要求返工。 |
+
+主控和执行者各自拥有独立的 Project 与 CLI 进程。身份与记忆可以复用；**一轮执行结束不等于任务已验收**。报告附件保留提交时的副本，后续修改不会替换旧结果。
+
+用户通过主 Session 交互并管理它的配置。子 Session 的配置、指引和记忆在浏览器中只读，由主控管理。Command Map 的图标子菜单提供独立的对话、Session、Requests、配置、记忆和账单页面。
+
+[查看完整调度、报告与恢复说明 →](docs/guide.md#command-map)
+
+<a id="models"></a>
+
+## 配置一次，在各个 Session 中选用
+
+| 设置 | 生效范围 |
+| --- | --- |
+| **Providers / Capabilities** | Chat 与 Command Map 共用的连接与能力配置库。 |
+| **文本 / 视觉模型、思考强度** | 各 Session 独立选择；运行中的任务保持原选择，变更用于下一条输入。 |
+| **Runtime / Context budget / MCP** | 所选 Session 的设置；按页面提示重新打开 Session 后应用。 |
+| **Show thinking** | 本地展示偏好，仅控制模型返回的思考内容和摘要是否可见。 |
+
+API-key 与 Codex 订阅连接通过现有 CLI 读取模型目录。思考选项来自所选模型的声明；目录未公布的档位不会被当作支持项。**Provider default** 不发送显式档位，只有模型 ID 的目录保留已有能力配置。
+
+订阅登录成功后，配置页展示可用的账户信息和 **Sign out**。Codex 的 **Catalog client version** 可在配置中修改。新增 Provider 默认创建独立、可编辑的能力映射；初始值需要按服务声明校准。
+
+<details>
+<summary><strong>更多配置：视觉路由、MCP、RSI 与 Session 管理</strong></summary>
+
+- **视觉路由**：使用文本模型、独立视觉模型、自动选择或关闭；具体可用项取决于配置的能力。
+- **MCP**：支持 Stdio 与 HTTP，使用原生 discovery 检查连接和工具列表。Stdio 测试会启动配置的进程。
+- **人格与方法**：外部定义可编辑，内置定义只读；已有 Session 通过 `/agent reload` 显式载入正文修改。
+- **RSI**：配置页展示 Agent 源文件中的开关与范围；开关修改需要新 Session，源配置不代表已有 Session 已采用。
+- **记忆**：Command Map 中只读；Overview 仅允许在空闲时编辑当前 Session 有效范围内的记忆。
+- **Session 管理**：支持归档、恢复和带完整 ID 确认的永久删除。运行任务、依赖及 Research / RSI 历史会限制删除。
+
+[配置手册](docs/guide.md#configuration) · [模型目录](docs/guide.md#models) · [订阅登录](docs/guide.md#subscription)
+
+</details>
+
+<a id="docs"></a>
+
+## 文档与界面导览
+
+| 想了解什么 | 从这里开始 |
+| --- | --- |
+| 完整操作与设置 | [使用手册](docs/guide.md) |
+| Command Map 的设计与验证 | [架构和验收记录](docs/mission-workspace.md) |
+| 捕获的提示词、响应及数据存储 | [数据与接口](docs/guide.md#data) |
+| 可拖动布局、图片输入与输出展示 | [布局与输入](docs/guide.md#interaction) |
+| 按任务与模型检查用量 | [任务账单](docs/task-bill.png) · [每日用量](docs/daily-usage.png) · [账单动效](docs/billing-receipt.gif) |
+| 指引、上下文与扩展工具 | [Agent 指引](docs/agent-content.png) · [上下文预算](docs/context-budget.png) · [MCP 配置](docs/mcp-server.png) |
+
+请求、响应和用量以 CLI 实际观察到的内容为准：`prepared_for_send` 表示已准备发送，不证明远端收到。历史缺失内容明确标记不可用；缺少用量或价格时，不补造账单数据。更多存储范围与恢复行为见[数据说明](docs/guide.md#data)。
+
+<a id="development"></a>
+
+## 本地开发
+
+前后端均使用严格模式 TypeScript。Fastify 提供本地 HTTP / SSE，CLI 负责会话、模型请求与工具执行，SQLite 保存本地展示归档和任务协调数据。
+
+```mermaid
+flowchart LR
+  UI["浏览器 · Chat / Command Map"] <-->|HTTP / SSE| Web["本地 Web 服务"]
+  Web <-->|进程 / JSONL| CLI["Echidna CLI · 各 Session"]
+  Web <--> Store[("本地展示归档与任务记录")]
+  CLI <--> Provider["配置的模型服务"]
+  CLI <--> Project["项目文件与工具"]
+```
 
 | 目录 | 职责 |
 | --- | --- |
-| [src/](src/) | `client.ts` 连接工作台状态、各面板和账单页。会话、请求检查器、用量账单、记忆编辑器和布局各自维护渲染与交互。 |
-| [shared/](shared/) | 前后端共用的会话消息、用量、请求和记忆文档类型。 |
-| [server/http/](server/http/) | 同源路由、SSE 状态通知、图片上传和静态资源。 |
-| [server/cli/](server/cli/) | CLI 进程、JSONL 事件、活动会话及历史恢复。 |
-| [server/storage/](server/storage/) | SQLite 展示归档、Core Memory 读写和子命令输出。 |
-| [server/demo/](server/demo/) | 临时项目与确定性的本地 Responses 服务，供演示和回归使用。 |
-
-[main.ts](server/main.ts) 管理启动与关闭，[workbench.ts](server/workbench.ts) 协调活跃会话和面板操作。`npm run build` 将前端 ES 模块编译到 `public/assets/`，将本地服务编译到 `dist/server/`。工作台沿用原有 SQLite 表、CLI 文件格式和浏览器布局键。
-
-## Workspace
-
-| View | What you can do |
-| --- | --- |
-| Conversation | Send text or an image and read streamed replies and code. The **Text model** and **Vision model** icons below the message open settings for that session. Expand **Activity** for model progress and tool output. |
-| Request inspector | Switch between **Sent** and **Response** to read the actual captured input, output, reasoning and tool calls. Markdown, expandable sections and **Copy** preserve readable content and role labels. |
-| Memory editor | Read project and agent memory as Markdown. Use **Edit** and **Preview** on writable files. If another editor changes the file, compare the disk version and keep your draft. |
-| Billing | **Task bill** opens at `/billing`. Select a task card to see its token receipt and itemized reports. **Unassigned reports** holds usage with no confirmed task. **Daily bill** at `/billing?view=daily` shows the project total for the selected calendar day and 7- or 30-day charts by model. **Session receipt** at `/billing?view=session` shows the active session, with optional filters for its last 10 or 30 reports. |
-| Configuration | At `/configuration`, Providers, authentication and Capabilities are shared by Chat and Command Map. Runtime, context budget, prompt paths and MCP servers belong to the selected Session. Named profiles remain in TOML; choose each Session’s text/vision model and effort in its conversation. **Reopen to apply** loads saved Session settings when idle. |
-| Agent content | At `/guidance`, click a category icon to open its Markdown. Categories with several files remember the last one you viewed. External definitions support **Edit** and **Preview**. Built-in definitions open read-only. [Watch the file switcher](docs/agent-content.gif) |
-| Command map | At `/missions`, give the persistent commander a goal and acceptance criteria, then continue in its main conversation. Recent sessions nests child Sessions under the commander. Select a child to read its conversation, tool output, results and read-only Markdown memory. |
-
-## Command workspace
-
-[Task map](docs/command-map.png) · [Main conversation](docs/command-main-session.png) · [Child Session](docs/command-sessions.png) · [Results](docs/command-results.png) · [Memory](docs/command-memory.png) · [Command output](docs/command-output.png) · [Sent prompts](docs/command-requests.png) · [Scoped pages](docs/command-navigation.png) · [Mobile](docs/command-mobile.png)
-
-The **Recent sessions** tree keeps the main commander above its child Sessions.
-Click a child to switch readers; **Main conversation** returns to the commander
-and preserves its unsent draft. User messages go through the main Session;
-messages submitted while it is working wait for its next input boundary.
-Historical Sessions remain selectable without restarting a worker.
-
-**Manage Sessions** is available beside Chat history and in the Command Map toolbar and Session history picker. **Archive** moves a Session out of the usual lists; **Archived → Restore** returns it without starting the CLI. Restoring the latest Mission Session also restores its current selection when no newer Session is selected, so it can be continued explicitly. **Delete permanently** requires typing the exact Session ID and removes its conversation, request/response capture, usage and Session configuration. Idle connections in the same Project disconnect first. Running work and active mission dependencies block removal. Agent identities, persona/memory, Project files and independent mission reports remain. Projects with Research history or Agent evolution (RSI) records require native reference/provenance validation before permanent deletion; they can still be archived. An interrupted deletion remains visibly unavailable and can be retried explicitly from Archived.
-
-The icon submenu under **Command map** opens Conversation, All sessions,
-Requests, Configuration, Instructions, Memory, Billing and Experience as separate
-pages. Icon buttons show the main/child identities directly. **Session history**
-opens a tree of the main Session, its children and each identity's saved Sessions.
-The selection stays in the URL, including on reload and browser Back. Main Session configuration is
-editable; child configuration and instructions are read-only. Unsaved main
-configuration and conversation drafts survive navigation within the workspace.
-
-On the map, drag a panel's title bar and resize its edges or corners. Double-click
-the title or use its maximize icon for a large reader; restore returns to the
-saved layout. **Panels** shows or hides the map, conversation, activity and mission
-overview. Desktop and mobile layouts are saved separately; mobile uses a single
-column with maximize/restore controls.
-
-The Session reader keeps its identity/status and icon actions in two compact
-rows. Its empty composer uses one line and expands while typing. Main Session
-management opens separately so it does not displace the conversation. Maximize
-also increases the panel height and brings it into the visible workspace.
-
-**Requests** shows the selected Session's request list, captured inputs and
-decoded responses, using the same inspector as Overview. Both API-key and
-subscription connections use native CLI observations. **Sent** includes the
-instructions, messages, tool results and request context actually prepared for
-that attempt; incremental requests show only their prepared incremental portion.
-**Response** updates as text, reasoning, public summaries and tool calls arrive.
-It also shows actual HTTP status, returned error content and explicit omission
-reasons. Failed or interrupted attempts retain their observed partial content. Capturing
-a prepared request does not prove that the service received it. Omitted image
-payloads and opaque request/SSE continuation fields are labeled. Historical records
-without captured content remain explicitly unavailable. Usage stays in **Billing**.
-
-Switch missions with the visible icon buttons beside **New mission**; the strip
-scrolls horizontally and keeps the selected mission visible after resizing.
-Result files show their relative paths to distinguish repeated names, and
-JavaScript `.mjs` / `.cjs` results support text previews.
-
-The map uses a hexagonal commander, circular Session nodes, diamond tasks,
-document-shaped reports and layered memory nodes. Worker territories and typed
-arrows show dispatch, dependencies and outputs. Drag the canvas or individual
-nodes, scroll or use the zoom buttons, and select **Fit view** to see the whole mission.
-The minimap recenters the view. Arrow keys pan; `+` / `−` zoom and `0` fits.
-Status highlighting, node positions and the camera survive live refreshes;
-arrangement is a browser view and does not change task assignments.
-
-Session output uses the same conversation renderer as Overview: Markdown replies,
-grouped Activity, expandable commands, separate stdout/stderr and exit codes,
-with original records available. Generated task handoffs start collapsed.
-Expanded output stays open during live updates, including when inspecting
-historical Sessions through their own Project's retained output records.
-The **Results** tab shows that Session's task reports, checks, reviews and retained
-attachments. Text attachments up to 256 KiB preview inline, with Markdown rendered
-as a document; all attachments remain downloadable. Clicking a report node opens
-its originating Session's results. The reader is a resizable map panel; the
-Conversation page opens it maximized. Escape restores a maximized panel.
-
-Mission **Memory** is a read-only Markdown document with no editor or save action.
-The Agent maintains it through the existing native memory/lesson path. The
-separate Overview memory editor keeps its existing behavior.
-
-**Command map → New mission** starts the built-in commander using the selected
-text model and reasoning effort. The commander uses native tools and a local
-control CLI to create specialist identities, assign work, observe events and
-review reports. The operator manages the main Session; the commander designs each
-child's persona and working methods before choosing its model/effort and dispatching
-work. Child configuration, instructions and memory are read-only in the browser.
-The main conversation uses the same text/vision picker as Overview. A model change
-during execution applies at its next input boundary. Worker settings also become
-the defaults for its next Session. Profiles remain in TOML.
-
-Workers have independent persistent Projects because the native runtime permits
-one Chat process per Project. Their stable Agent IDs own their scoped memory;
-the same Session can be reused, or a new Session can retain the identity and
-memory. Generated definitions optionally enable native RSI. Existing definitions
-must use the same stable ID, agent-scoped memory and an exposed `run_command`.
-Instruction source edits require explicit `/agent reload` to update a saved
-Session binding; RSI switch changes require a new Session.
-
-The coordinator starts only explicitly dispatched tasks whose dependencies have
-been accepted, while respecting declared exclusive resources and the mission's
-parallel-worker count. Tasks stay pending review after report submission. The
-commander accepts each report against its checks; artifacts are
-retained as report attachments, hashed on submission and rechecked against their
-working files on acceptance. Later edits do not replace earlier report attachments;
-previous attempts retain their downloadable reports in the task history. The final mission report maps
-each goal criterion to accepted reports. A completed native turn alone never
-accepts a task. Resource declarations coordinate workers; they are not a sandbox.
-
-The page offers a task map, all coordinator/worker Sessions, report details,
-recent events and an experience view. Sourced lessons are written through the
-existing native Core Memory file owner. Attempt comparisons retain observed
-usage/time and the author's comparability limits; they do not prove general
-model improvement or automatically adopt a new method.
-
-Every Session has **Instructions**, **Configuration** and **Billing** entry
-points, including from a selected map node. Instructions render Markdown first;
-only the main Session offers source editing. The map keeps its selected node and
-camera when the detail window closes. Source/configuration views identify the
-current persistent identity; they do not claim to reconstruct historical prompts.
-Receipts are scoped to the selected Session and reuse the existing usage ledger.
-Missing price or usage fields are not converted into invented monetary charges.
-[Map configuration](docs/command-configuration.png) ·
-[Child Session receipt](docs/command-billing.png) ·
-[Mobile configuration](docs/command-mobile-configuration.png)
-
-**Pause dispatch** holds queued inputs and new tasks while running work continues.
-**Request stop** uses native SIGINT; **Resume after stop** explicitly sends
-`/resume`. Restarting the Web service leaves the mission paused and does not
-replay interrupted tasks. Inspect an unknown attempt's Session and resolve it
-before dispatching again. Stable operation IDs make a repeated control request
-return its recorded outcome; an unconfirmed operation remains explicit.
-
-Coordinator facts live in `command/missions.sqlite3` beneath the existing local
-Web archive. Worker Projects, definitions, per-Session settings and per-input
-configuration snapshots remain beside it. Native execution facts remain in each
-worker Project. The coordinator adds no dependency or native AgentLoop.
-[Architecture and verification](docs/mission-workspace.md).
-
-In `--demo`, a deterministic local Provider drives a two-worker sample through
-real CLI tools and report review. It demonstrates the control path with labeled
-sample artifacts; it does not perform or evaluate an arbitrary real mission.
-
-新会话从启动配置继承默认值，每个会话的设置另存到该项目的本地 Web 归档。切换或重启工作台后，恢复会话仍使用自己的配置。首次从 CLI 导入的旧会话没有 Web 配置快照，其模型设置取本次启动的默认值。外部人格和方法文件可被多个会话共用。编辑同一文件会更新共享定义；已有会话保留自己绑定的版本，可用 `/agent reload` 显式载入。同一人格换文件路径时使用 `/agent reload <path>`，改用另一人格时使用 `/agent use <path>` 开新会话。
-
-Under **Configuration → Context budget**, drag a slider or enter an exact percentage to two decimal places. Entering 12.34% writes 1234 basis points to the session’s TOML. **Reset** restores the default for that field. For item and byte limits, tap **−** or **+** to change the count by one, or type the exact value. [Context budget](docs/context-budget.png) · [Agent content](docs/agent-content.png)
-
-New Providers use **New text defaults** unless you select an existing capability mapping. Saving creates a separate editable mapping with a 1,048,576-token context window, text/streaming/tool calls/usage enabled, and image/structured output/incremental input disabled. Reasoning effort and maximum output remain at the service default. New mappings use the same initial values; adjust them to the service's declared capabilities. Existing mappings and Session selections are preserved.
-
-**Configuration → Self-improvement (RSI)** shows the selected Agent source’s RSI enablement, persona/method scopes, active improvement switch, fixed rules and manifest path. These switches live in `[rsi]` in `agent.toml`, not the Provider configuration. The view is read-only: source edits require a new session; reopening or `/agent reload` does not change an existing session’s RSI binding.
-
-Under **Configuration → MCP servers**, choose **Add server** or **Edit server**. Select **Stdio** for a command, arguments, environment and working directory, or **HTTP** for an endpoint and optional bearer credential reference. **Test connection** runs Echidna’s native discovery using the displayed settings and timeouts, including unsaved edits. A Stdio test starts the configured process. The test reads the tool list. Existing argument and environment values stay masked. Finish the dialog and use **Save changes** to write the configuration for this session. [MCP server dialog](docs/mcp-server.png)
-
-Under **Providers**, choose **ChatGPT subscription** or **Codex subscription** and click **Sign in ↗**. Complete authorization in the new browser tab. If the browser blocks the tab, click **Open sign-in page**. When the CLI reports the final result, the workbench closes its sign-in tab and returns to Configuration. Successful authorization refreshes the shared account connection; select it in a Session’s model picker to use it. Unsaved configuration edits are retained. The workbench supplies the service endpoint, account label, and private credential directory, and reuses an existing subscription binding. [Subscription login](docs/subscription-login.png)
-
-If no callback arrives, **Cancel sign-in** releases the pending login so you can start again. A failed or canceled attempt does not install a new provider connection.
-
-Connected accounts show **Sign out**, with the email, name and plan supplied by
-the native Codex subscription status when available. The local account label is
-shown separately; it is not the account name. Display claims never authorize
-access. Sign-out uses native `auth logout`, clears the displayed profile and
-reports if local credentials were cleared without confirmed remote revocation.
-
-Session model pickers read API-key and Codex subscription catalogs through the
-existing CLI. Reasoning choices follow the selected model's advertised levels;
-unadvertised saved values remain visible but cannot be selected. **Provider
-default** leaves the effort unset. Selection imports available capability
-metadata; ID-only catalogs retain explicitly configured capabilities and do not
-invent reasoning choices. Catalog errors are shown per
-connection so other available models remain selectable. **Show thinking** only
-controls the display of provider-returned reasoning and summaries.
-
-**Configuration → Providers → Catalog client
-version** sets `codex_subscription.catalog_client_version`; leave it empty to
-use the native CLI default. Save the setting before refreshing the model picker
-to request a newer catalog. This compatibility version does not replace or
-upgrade the Echidna binary.
-
-On macOS, startup inherits enabled system HTTP/HTTPS proxy endpoints for native
-OAuth, catalog and model requests. Explicit proxy environment variables take
-precedence. Local callbacks and workspace requests bypass the proxy. PAC scripts
-and automatic SOCKS discovery are not implemented; use explicit proxy variables
-for those environments. Restart the workbench after changing system proxies.
-
-[Task bill](docs/task-bill.png) · [Daily bill](docs/daily-usage.png) · [Receipt animation](docs/billing-receipt.gif) · [Agent activity design preview with sample data](docs/agent-activity.html)
-
-The startup configuration is the shared provider and capability library for both entrances. Saving a shared preset does not change an existing Session's applied model. Selecting a connection imports it into that Session's private configuration; other Sessions and historical snapshots stay independent. A retained connection removed from the library remains visible as **Session only**. New providers initialize the fixed protocol fields, while model capability mappings remain an explicit choice.
-
-Ordinary tasks carry a labeled model context containing the actual applied selection, available shared presets and usage guidance. It contains no credentials or connection URLs. The conversation collapses this context for readability; Requests retains the sent content. The commander reads current control help, designs each child's persona and methods, then discovers and applies a model using both Session and shared-resource revisions. Users continue to choose the main Session's own models.
-
-Write your task, then use **Text model** and **Vision model** below the message to choose a model and its **Reasoning effort** in the same picker. Models appear in a flat list with connection labels when needed. A dedicated vision provider keeps its own effort setting. When images use the text model, both roles use that model’s effort. **Automatic** routes images to the text model when it supports them, then to the configured vision provider if available. Selections preserve the message draft and attachment. While a task is running, changes are marked **Next** and apply before your next message; the current task continues with its original models. Idle changes apply immediately. Connections without catalog selection retain manual model ID entry. [Text model](docs/composer-model.png) · [Vision model](docs/composer-vision.png) · [Vision reasoning effort](docs/composer-vision-effort.png)
-
-进入 **Edit layout** 后，拖住卡片标题即可跨行移动，放在空白处或叠在另一张卡片上。其余卡片保持原位。拖动中按 Esc 可取消，从任意边缘或角落拖动可调整大小。键盘用户可在标题手柄上用方向键移动，在右下角手柄上用方向键缩放。桌面和窄屏分别记住位置与尺寸。要找回移出视野的卡片，可滚动画布，或在 **Add panel → Restore default layout** 恢复默认布局。
-
-在 **Activity → run_commands** 中，展开某一条命令即可查看退出码和返回内容。stdout 与 stderr 分开展示，完整的空流会收起；部分输出标明实际保留的字节数。**Original record** 可查看原始记录，**Batch details** 保留整批入参和结果。普通 `run_command` 也支持展开查看。在离线演示输入 `Run the two release checks and show the JSON result.` 即可试用。
-
-输入框支持选择、粘贴或拖入单张 PNG / JPEG（最多 32 MiB），可在发送前预览和移除。提交时 CLI 会检查当前配置能否接收图片。若 Provider 在可观察的 Responses 事件流中提供公开推理摘要，**Activity** 会随当前会话展示；其他连接仍可查看 CLI 报告的采样阶段。
-
-选择任务上下文时，顶栏显示 **Selecting context**，对话输入框上方会显示流动进度条。选择结束后可在 **Activity** 查看结果。开启系统“减少动态效果”时，工作台使用静态指示条。
-
-![实际会话中选择任务上下文时的进度提示](docs/task-selection.gif)
-
-## 数据与接口
-
-- 后端启动 `echidna chat --debug --output-format jsonl` 并消费 v1 展示事件。会话发现和历史对话分别来自 CLI 的 `session list` 与 `session export`。浏览器通过同源 HTTP 和 SSE 获取数据。
-- Overview 连接一个 CLI 会话；Command map 为主控和每个执行者分配独立 Project 与 CLI 进程，以任务和尝试 ID 关联实际 Session 进度。客户端提交任务、读写配置或指引时携带目标会话 ID，工作台检查该 ID 是否仍是活动会话。SSE 的 `change` 通知客户端重新读取状态。
-- API key 与订阅连接都由原生 CLI 编码、发送并解码，Web 不再转发模型 HTTP 请求。每次采样和重试通过 CLI 进程标识、原生 request ID 与角色关联请求和响应；不按时间或对话文本猜配。运行配置仍由每个 Session 的私有快照提供，保留原有端点和本机代理。
-- 采集内容可能含有对话和项目文本。工作台将请求投影、已解码响应、观察到的用量和会话标题存入 `${XDG_STATE_HOME:-~/.local/state}/echidna-web/<项目路径摘要>/display.sqlite3`，项目归档目录权限为 0700，数据库为 0600。认证头不进入展示事件；请求投影中的图片载荷和不透明续接数据，以及可解析 SSE 拒绝事件中的不透明续接字段会明确省略。HTTP 错误正文与不可解析的 Standard SSE 保留原生既有诊断。旧会话可以恢复对话，但缺失的请求或响应不会从历史重新拼造。
-- 请求展示事件标记 `prepared_for_send`：CLI 已准备发出，不代表服务端收到或执行成功。用量携带持久化审计 ID，账单仍按模型上报记录统计。总量为输入加输出，缓存已包含在输入中，推理已包含在输出中。重试和未上报用量的请求可使请求和账单条数不同。
-- 每日图按浏览器时区的自然日汇总该项目的所有会话。请求数统计准备发送的请求尝试（包括旧版捕获的 POST），API key 与订阅连接采用同一口径。模型标签取请求或该次运行所选的模型 ID。无法归属的历史报告列在 **Unattributed model**。图表只覆盖本地归档中观察到的活动。
-- 保存记忆时使用 CLI 的项目写锁和文档版本，防止覆盖另一个编辑者的改动。保存成功后，Echidna 可在后续任务中读取更新后的文件。
-
-## 本地验证
-
-将 `ECHIDNA_BIN` 指向支持 JSONL v1 的二进制以运行 CLI 集成用例。浏览器验收使用 Playwright 驱动本机已安装的 Chromium 或 Chrome，可用 `--chrome` 指定路径。集成测试和浏览器验收使用临时项目与回环模型服务。
+| [src/](src/) | 对话、地图、请求、配置、用量与布局交互 |
+| [shared/](shared/) | 前后端共享类型 |
+| [server/http/](server/http/) / [server/cli/](server/cli/) | 同源接口、事件流与 CLI 进程 |
+| [server/mission/](server/mission/) / [server/storage/](server/storage/) | 任务协调、Session 配置与本地归档 |
+| [server/demo/](server/demo/) / [tests/](tests/) | 确定性离线 Provider 与回归测试 |
 
 ```sh
 npm run typecheck
 npm test
 npm run test:browser -- --binary "$ECHIDNA_BIN"
 ```
+
+CLI 集成测试需要有效的 `ECHIDNA_BIN`。浏览器验收使用本机 Chromium 或 Chrome，可追加 `--chrome /path/to/chrome`。测试通过临时项目与回环模型服务验证行为。
+
+<p align="center">
+  <a href="#quick-start">开始使用</a> · <a href="docs/guide.md">阅读手册</a> · <a href="https://github.com/F0und-icu/echidna-web/issues">反馈问题</a>
+</p>
