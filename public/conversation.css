@@ -49,8 +49,8 @@
 .reasoning-summary > strong { color: var(--sage); font: 600 .78rem var(--sans); }
 .reasoning-summary > div { margin-top: .3rem; overflow-wrap: anywhere; font: .9rem/1.58 var(--sans); }
 html[data-show-reasoning=false] .reasoning-summary { display: none; }
-.composer .reasoning-toggle[aria-pressed=true] { background: #e6ebde; color: #354b34; }
-.composer-options:has(.reasoning-toggle) { flex-wrap: wrap; }
+.composer .reasoning-toggle[aria-pressed=true] { border-color: #b8c6ae; background: #f7faf3; }
+.composer .reasoning-toggle[aria-pressed=true] .composer-option-detail { background: #dfe8d5; color: #354b34; }
 .tool-record {
   container-type: inline-size;
   margin-block: .32rem; min-width: 0; overflow: hidden;

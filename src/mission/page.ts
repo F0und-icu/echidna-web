@@ -12,6 +12,7 @@ import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
 import {createConversationRenderer} from '../conversation/timeline.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
+import {renderModelLabels} from '../conversation/model-labels.js';
 import {createMissionMap,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
 import {renderMarkdown} from '../guidance/markdown.js';
@@ -598,7 +599,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),note=node('p','mission-composer-note'),error=node('p','mission-form-error');
         input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';input.oninput=()=>drafts.set(draftKey,input.value);send.type='submit';
         const options=node('div','composer-options mission-model-controls'),row=node('div','mission-compose-input');
-        for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
+        for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span','composer-option-label'),node('span','composer-option-detail'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
         options.append(reasoningDisplayToggle(onError));
         row.append(input,send);composer.append(row,options,note,error);
         composer.onsubmit=async event=>{event.preventDefault();if(!input.value.trim())return;send.disabled=true;error.textContent='';const text=input.value;
@@ -656,10 +657,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       note.textContent=queued?queued+' message(s) queued for the next input boundary':worker.ready?'':'Working · new messages wait for the next input boundary';}
     const options=detail.querySelector<HTMLElement>('.mission-model-controls');
     if(options)options.hidden=!worker.settings;
-    if(options&&worker.settings){const settings=worker.settings,text=settings.providers.find(p=>p.id===settings.provider)!,image=settings.vision;
-      options.dataset.queued=String(settings.queued);
-      options.querySelector('[data-role=text] span')!.textContent=text.model+' · '+(text.effort?effortLabel(text.effort):'Default effort');
-      options.querySelector('[data-role=vision] span')!.textContent=image.route==='primary_direct'?'Vision · Text model':image.model??'Vision · Off';
+    if(options&&worker.settings){const settings=worker.settings,text=settings.providers.find(p=>p.id===settings.provider)!;
+      renderModelLabels(options,text,settings.vision,settings.queued);
     }
   }
   function renderExperience() {

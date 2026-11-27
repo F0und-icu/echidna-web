@@ -191,9 +191,7 @@
 .mission-compose-input { display:flex; align-items:flex-end; gap:8px; }
 .mission-chat-composer textarea { height:32px; min-height:32px; max-height:120px; flex:1; min-width:0; padding:5px 0; font:13px/1.5 var(--sans); color:#393b30; }
 .mission-chat-composer textarea:is(:focus,:not(:placeholder-shown)) { height:64px; }
-.mission-chat-composer .mission-model-controls { border-left:0; padding:2px 0 0; flex-wrap:nowrap; min-width:0; gap:8px; }
-.mission-model-controls .composer-option { min-width:0; padding:2px 0; font-size:11px; }
-.mission-model-controls .composer-option>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mission-chat-composer .mission-model-controls { border-left:0; padding:4px 0 0; }
 .mission-chat-composer button[type=submit] { width:auto; padding:6px 12px; flex:none; }
 .mission-composer-note { font:10px/1.5 ui-monospace,monospace; color:#7b826b; margin:6px 0 0; }
 .mission-chat-composer .mission-form-error:empty { display:none; }

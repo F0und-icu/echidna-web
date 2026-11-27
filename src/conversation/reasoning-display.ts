@@ -12,7 +12,7 @@ export function showActivityReasoning(box: HTMLDetailsElement, hasReasoning: boo
 
 function updateButton(button: HTMLButtonElement) {
   button.setAttribute('aria-pressed', String(visible));
-  button.querySelector('span')!.textContent = 'Thinking · ' + (visible ? 'On' : 'Off');
+  button.querySelector('.composer-option-detail')!.textContent = visible ? 'On' : 'Off';
 }
 
 export function reasoningDisplayToggle(onError: OnError) {
@@ -20,7 +20,7 @@ export function reasoningDisplayToggle(onError: OnError) {
   button.type = 'button';
   button.setAttribute('aria-label', 'Show thinking');
   button.title = 'Show model-provided reasoning and summaries. This does not change the model’s reasoning effort.';
-  button.append(icon('guidance'), node('span'));
+  button.append(icon('guidance'), node('span','composer-option-label','Show thinking'), node('span','composer-option-detail'));
   updateButton(button);
   button.onclick = () => {
     try {

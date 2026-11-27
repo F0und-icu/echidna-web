@@ -665,3 +665,17 @@ The affected Mission fixture now waits for its final report and idle commander
 before inspecting final-report panels; child acceptance alone does not establish
 mission completion. Its existing assertions and timeout limits are retained.
 Build, all type checks and the complete desktop/mobile browser suite passed.
+
+## Composer control presentation
+
+Independent and commander conversations share the same model label renderer and
+32px control styling. Model IDs truncate independently of their effort/status
+badges, while full names and queued-selection context remain in tooltips. The
+controls wrap within narrow readers. `Show thinking` explicitly describes the
+existing display preference; its On/Off badge does not change model effort.
+No provider selection, subscription request or configuration contract changed.
+
+Build, all type checks, independent review and the complete browser suite passed.
+Separate presentation checks covered both entrances at desktop, 390px mobile
+and 300px reader widths, including long model IDs, shared/unavailable vision,
+and synchronized display toggling with no model/configuration mutations.

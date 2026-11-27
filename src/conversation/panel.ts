@@ -4,7 +4,7 @@ import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, updateSelectionProgress} from './timeline.js';
 import {api} from '../api.js';
 import {at, icon} from '../dom.js';
-import {effortLabel} from '../configuration/fields.js';
+import {renderModelLabels} from './model-labels.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 
 export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
@@ -18,8 +18,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     <textarea id="message-text" rows="1" aria-label="Message Echidna" placeholder="Message Echidna…" disabled></textarea>
     <div class="composer-row"><button type="button" class="attach-image" aria-label="Attach image" title="Attach image" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m8 14 7.5-7.5a2.1 2.1 0 0 1 3 3L9.7 18.3a4 4 0 0 1-5.7-5.6L13 3.8a5.6 5.6 0 0 1 8 7.9l-9 9"/></svg></button>
     <div class="composer-options" hidden>
-      <button type="button" class="composer-option" aria-label="Text model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span>Text</span></button>
-      <button type="button" class="composer-option" aria-label="Vision model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span>Vision</span></button>
+      <button type="button" class="composer-option" data-role="text" aria-label="Text model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Text</span><span class="composer-option-detail"></span></button>
+      <button type="button" class="composer-option" data-role="vision" aria-label="Vision model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Vision</span><span class="composer-option-detail"></span></button>
     </div>
     <button type="submit" aria-label="Send message" title="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 19 9-19 9 3-8 10-1-10-1z" fill="currentColor"/></svg></button></div></form>`;
   const transcript = at('.conversation-log', conversation), composer = at<HTMLFormElement>('form', conversation);
@@ -176,15 +176,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       options.hidden = !next.composer;
       if (next.composer) {
         const queued = next.queuedComposer;
-        const {model:id, effort:level} = queued ? queued.providers.find(item => item.id === queued.provider)! : next.composer;
-        const label = level ? effortLabel(level) : 'Default effort';
-        const image = queued?.vision ?? next.vision;
-        const prefix = queued ? 'Next message · ' : '';
-        model.title = prefix + 'Text model · ' + id + ' · ' + label;
-        vision.title = prefix + 'Vision model · ' + (image?.model ?? 'No active image route');
-        model.querySelector('span')!.textContent = id + ' · ' + label;
-        vision.querySelector('span')!.textContent = image?.route === 'primary_direct' ? 'Vision · Text model' : image?.model ?? 'Vision · Off';
-        options.dataset.queued = String(!!queued);
+        const text = queued ? queued.providers.find(item => item.id === queued.provider)! : next.composer;
+        renderModelLabels(options,text,queued?.vision??next.vision,!!queued);
       }
       if (switched) {
         input.value = next.session ? inputDrafts.get(next.session) || '' : '';
