@@ -23,6 +23,7 @@ import type {TaskUsage} from '../../shared/usage.js';
 import {setupMissionWindows} from './windows.js';
 import {createMissionRequests} from './requests.js';
 import {setupMissionSessionPicker} from './session-picker.js';
+import {setupMissionPicker} from './mission-picker.js';
 import {sessionManagement} from '../session-management.js';
 
 const views=[['map','Task map','grid'],['conversation','Conversation','persona'],['sessions','All sessions','phases'],
@@ -59,13 +60,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const pageNotice=node('p','mission-empty');pageNotice.hidden=true;
   const contextBar=node('div','mission-context-bar'),windowHost=node('div'),summary=node('div');
   const loading=node('p','mission-empty','Loading command workspace…');root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,dialog);
-  new ResizeObserver(()=>{
-    const choices=header.querySelector<HTMLElement>('.mission-choices');if(!choices||root.hidden)return;
-    const selected=choices.querySelector<HTMLElement>('[aria-pressed=true]');if(!selected)return;
-    const left=selected.offsetLeft,right=left+selected.offsetWidth;
-    if(left<choices.scrollLeft)choices.scrollLeft=left;
-    else if(right>choices.scrollLeft+choices.clientWidth)choices.scrollLeft=right-choices.clientWidth;
-  }).observe(header);
+  const missionChooser=setupMissionPicker(root,mission=>{
+    selectedMission=mission.id;selectedTask=null;selectedReport=null;mapSelection=null;detailKey='';navigate(view,mission.commander,null);
+  });
   readerPage.hidden=requestPage.hidden=true;
   const requests=createMissionRequests(requestPage,onError);
   const sessionManager=sessionManagement(root,async()=>{
@@ -103,6 +100,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   window.addEventListener('popstate',()=>{syncLocation();if(state&&!root.hidden){render();renderSidebar();}});
   document.addEventListener('workspace-page-change',()=>{
+    missionChooser.close();
     sessionPicker.close();
     navigation.hidden=root.hidden;
     if(root.hidden){requests.hide();readerPage.hidden=true;return;}
@@ -441,12 +439,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const id=link.dataset.missionView!;link.href=(id==='map'?'/missions':'/missions/'+id)+(query.size?'?'+query:'');
       if(id===view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
     }
-    const revision=JSON.stringify([mission,state!.missions.map(m=>[m.id,m.title,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,w.connected,w.ready]),windows.maximized,
+    const revision=JSON.stringify([mission,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,w.connected,w.ready]),windows.maximized,
       ['map','reader','activity','overview'].map(id=>windows.isVisible(id))]);
     if(headerKey===revision)return;headerKey=revision;
     const briefOpen=header.querySelector<HTMLDetailsElement>('.mission-brief')?.open??false;
-    const previousChoice=header.querySelector<HTMLElement>('.mission-choice[aria-pressed=true]')?.dataset.mission;
-    const missionScroll=header.querySelector('.mission-choices')?.scrollLeft??0;
     header.replaceChildren();const title=node('div','mission-heading');
     title.append(node('span','mission-kicker','LOCAL COMMAND WORKSPACE'),node('h2','',mission?.title??'A clear view of the whole mission'));
     if(mission){const brief=node('details','mission-brief'),caption=node('summary');brief.open=briefOpen;
@@ -454,23 +450,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       brief.append(caption,node('p','',mission.goal));title.append(brief);
     }else title.append(node('p','','Give the commander a goal. Follow each assignment from dispatch to verified results.'));
     const actions=node('div','mission-actions mission-header-actions');
-    if(state!.missions.length>1){const choices=node('nav','mission-choices');choices.setAttribute('aria-label','Missions');
-      for(const item of state!.missions){const choice=button('',()=>{
-        selectedMission=item.id;selectedTask=null;selectedReport=null;mapSelection=null;detailKey='';navigate(view,item.commander,null);
-      },'mission-choice');
-        choice.dataset.mission=item.id;choice.setAttribute('aria-pressed',String(item.id===selectedMission));choice.title=item.title;
-        const caption=node('span','mission-choice-caption');caption.append(node('strong','',item.title),node('small','',label(item.state)));
-        choice.append(icon('work'),caption);choices.append(choice);
-      }
-      actions.append(choices);
-    }
+    actions.append(missionChooser.button);
     const create=button('',newMission,'mission-primary');create.append(icon('plus'),node('span','','New mission'));actions.append(create);
     if(mission&&mission.state!=='completed')actions.append(button(mission.state==='paused'?'Resume dispatch':'Pause dispatch',()=>command({action:'mission.'+(mission.state==='paused'?'resume':'pause'),mission:mission.id}).then(()=>{})));
     header.append(title,actions);
-    const choices=actions.querySelector<HTMLElement>('.mission-choices');
-    if(choices){const selected=choices.querySelector<HTMLElement>('[aria-pressed=true]');
-      choices.scrollLeft=previousChoice===selectedMission||!selected?missionScroll:selected.offsetLeft-(choices.clientWidth-selected.offsetWidth)/2;
-    }
+    missionChooser.update(state!.missions,mission?.id??null);
     toolbar.replaceChildren();const tabs=node('nav','mission-tabs');tabs.setAttribute('aria-label','Command workspace views');
     for(const [key,name,symbol] of views.filter(([id])=>['conversation','map','sessions','requests','experience'].includes(id))){
       const tab=button('',()=>navigate(key,context?.worker.id,context?.session));tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);

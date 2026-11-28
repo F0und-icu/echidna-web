@@ -109,8 +109,10 @@ a prepared request does not prove that the service received it. Omitted image
 payloads and opaque request/SSE continuation fields are labeled. Historical records
 without captured content remain explicitly unavailable. Usage stays in **Billing**.
 
-Switch missions with the visible icon buttons beside **New mission**; the strip
-scrolls horizontally and keeps the selected mission visible after resizing.
+Switch missions with the stacked cards beside **New mission**. The front card
+shows the current mission; click it to open a card grid with full titles, status
+and short goals. The current mission appears first, and selecting a card closes
+the grid. On narrow screens the cards use a scrollable single column.
 Result files show their relative paths to distinguish repeated names, and
 JavaScript `.mjs` / `.cjs` results support text previews.
 
