@@ -38,7 +38,7 @@ async function main(){
  const reader=require('node:readline').createInterface({input:process.stdin});
  emit('session',{session_id:'fixture'});emit('input',{mode:'task'});
  reader.on('line',async line=>{
-   if(line==='/agent'){await unblock('binding');emit('message',{text:JSON.stringify({session_id:'fixture',agent_id:'commander',memory:'agent',source:{kind:'builtin'}})});}
+   if(line==='/agent'){await unblock('binding');emit('message',{text:JSON.stringify({session_id:'fixture',agent_id:'commander',memory:'agent',source:{kind:'builtin',template:'technical_writing'},research_enabled:false})});}
    emit('input',{mode:'task'});
  });
 }

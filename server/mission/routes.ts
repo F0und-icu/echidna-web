@@ -8,6 +8,7 @@ import {optionalText,text} from './input.js';
 import {commandChild} from '../storage/command-output.js';
 import {configurationRoutes,payload} from '../http/configuration-routes.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
+import {memoryPath,memoryScope} from '../storage/memory.js';
 
 export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:AbortSignal) {
   let control:MissionControl|undefined;
@@ -36,7 +37,8 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
       ?? reply.code(404).send({error:'No request record belongs to this Session.'}));
   app.get('/api/missions',request=>service(request).snapshot());
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID')));
-  app.get<{Querystring:Record<string,unknown>}>('/api/missions/memory',request=>service(request).memory(text(request.query.worker,'a worker ID')));
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/memory',request=>service(request).memory(text(request.query.worker,'a worker ID'),
+    memoryScope(request.query.scope??'agent'),memoryPath(request.query.path)));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/guidance',request=>service(request).guidance(text(request.query.worker,'a worker ID'),optionalText(request.query.document,'a document ID')));
   app.get('/api/missions/help',async()=>({version:1,guide:await readFile(new URL('../../../assets/mission/capability.md',import.meta.url),'utf8')}));
   app.post('/api/missions/command',request=>service(request).command(request.body));

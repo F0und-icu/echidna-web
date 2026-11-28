@@ -23,7 +23,7 @@ function fake(t, onLine, program, source=config) {
   const notice = new EventEmitter();
   const script = program ?? [preamble, 'read.on("line", line => {',
     'require("node:fs").appendFileSync("received", line + "\\n");',
-    'if (line === "/agent") emit("message", {text:JSON.stringify({session_id:"fixture",agent_id:"writer",memory:"project"})});',
+    'if (line === "/agent") emit("message", {text:JSON.stringify({session_id:"fixture",agent_id:"writer",memory:"project",source:{kind:"builtin",template:"technical_writing"},research_enabled:false})});',
     'else {' + onLine + '}', 'emit("input", {mode:"task"});', '});'].join('\n');
   writeFileSync(binary, '#!' + process.execPath + '\n' + script, {mode:0o700});
   writeFileSync(file, source);

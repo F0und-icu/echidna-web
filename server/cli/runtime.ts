@@ -13,6 +13,7 @@ import {TurnDisplay} from './turn-display.js';
 import {withoutModelContext} from '../settings/model-context.js';
 import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
 import type {ProjectFiles} from '../storage/project-files.js';
+import type {AgentSource} from '../../shared/guidance.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -36,6 +37,8 @@ export class Runtime {
   appliedRevision: string | null = null;
   session: string | null = null;
   agentId: string | null = null;
+  agentSource: AgentSource | null = null;
+  researchEnabled: boolean | null = null;
   effectiveScope: 'project' | 'agent' | 'none' | null = null;
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   private known = new Set<string>();
@@ -137,6 +140,7 @@ export class Runtime {
       this.inputReady = this.broken = false;
       this.lastTurn = null;
       this.session = this.agentId = this.effectiveScope = this.appliedRevision = null;
+      this.agentSource = this.researchEnabled = null;
       this.appliedSnapshot = undefined;
       this.file = undefined;
       this.binding = 'needed';
@@ -235,6 +239,7 @@ export class Runtime {
     if (this.image) this.imageReply = text.replace(/\n+$/, '');
     else if ((this.binding === 'waiting' || this.binding === 'needed') && refusals.has(text.replace(/\n$/, ''))) {
       this.agentId = this.effectiveScope = null;
+      this.agentSource = this.researchEnabled = null;
       this.binding = 'unavailable';
       // Native recovery can refuse /agent. An older session then inherits the operator's
       // selected defaults, as it does for model settings with no prior Web snapshot.
@@ -247,10 +252,15 @@ export class Runtime {
       }
       this.agentId = record.agent_id === null ? null : stringField(record, 'agent_id');
       this.effectiveScope = record.memory as 'agent' | 'project' | 'none';
+      const source = object(record.source);
+      if (source.kind !== 'local' && source.kind !== 'builtin') throw new Error('Unknown Agent definition source.');
+      if (typeof record.research_enabled !== 'boolean') throw new Error('Expected the active Agent research setting.');
+      if(source.kind==='builtin'&&source.template!=='research'&&source.template!=='technical_writing')throw new Error('Unknown built-in Agent template.');
+      this.agentSource = source.kind==='local' ? {kind:'local',manifest_path:stringField(source,'manifest_path')}
+        : {kind:'builtin',template:source.template as 'research'|'technical_writing'};
+      this.researchEnabled = record.research_enabled;
       if (this.inheritAgent) {
-        const source = object(record.source);
-        if (source.kind !== 'local' && source.kind !== 'builtin') throw new Error('Unknown Agent definition source.');
-        const manifest = source.kind === 'local' ? stringField(source, 'manifest_path') : null;
+        const manifest = this.agentSource.kind === 'local' ? this.agentSource.manifest_path : null;
         this.bindConfiguration(this.session, withAgentSource(this.inheritAgent, manifest));
       }
       this.binding = 'known';
@@ -282,6 +292,7 @@ export class Runtime {
         } else this.bindConfiguration(id, snapshot);
         this.session = id;
         this.agentId = this.effectiveScope = null;
+        this.agentSource = this.researchEnabled = null;
         this.binding = 'needed';
         this.samples.clear();
         this.known.add(id);

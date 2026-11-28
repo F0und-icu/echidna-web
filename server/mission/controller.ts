@@ -5,6 +5,7 @@ import {join,dirname,basename,isAbsolute,sep} from 'node:path';
 import {stringify} from 'smol-toml';
 import type {Attempt,MissionData,MissionSnapshot,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
+import type {MemoryScope} from '../../shared/workbench.js';
 import type {Runtime} from '../cli/runtime.js';
 import {jsonCommand} from '../cli/process.js';
 import {providerModels} from '../cli/model-catalog.js';
@@ -201,9 +202,10 @@ export class MissionControl {
     if(!output){output=new CommandOutput(worker.project);this.outputs.set(id,output);}
     return output.read(session,call,child,list);
   }
-  memory(id:string) {
+  memory(id:string,scope:MemoryScope='agent',path='core.md') {
     const worker=this.worker(id);
-    return {...configuredMemory(worker.project,this.file(worker).info().path).read('agent',worker.id,'agent'),writable:false};
+    return {...configuredMemory(worker.project,this.file(worker).info().path).read(scope,worker.id,'agent',path),
+      identity:scope==='project'?'project':'agent:'+worker.id,writable:false};
   }
   guidance(id:string,document?:string) {
     const file=this.file(this.worker(id)),files=new GuidanceFiles(file.info().path,this.workbench.runtime.binary,file.origin);

@@ -169,11 +169,12 @@ export function setupGuidance(root: HTMLElement) {
       if (turn !== load) return;
       catalog = next;
       find('#guidance-name').textContent = next.name;
-      const research = next.documents.some(file => file.group === 'domains' || file.group === 'phases');
-      find('.guidance-availability').textContent = next.builtin
+      const research = next.research.enabled;
+      find('.guidance-availability').textContent = (research
+        ? 'Research source enabled · source defaults: '+next.research.domain+' / '+next.research.phase+'. '
+        : 'Research is not enabled in this source definition; no domain or phase files are declared. ')+(next.builtin
         ? 'These instructions ship with Echidna. Select an external agent definition in Configuration to edit its files.'
-        : (research ? '' : 'This definition has no domain or phase instructions. ')
-          + 'Editing these files changes the shared definition for every session using it.';
+        : 'Editing changes the shared source. The running Session keeps its loaded instructions until /agent reload.');
       const last = selected.get(session);
       const file = next.documents.find(file => file.id === last) ?? next.documents[0];
       if (file && base?.id === file.id) {

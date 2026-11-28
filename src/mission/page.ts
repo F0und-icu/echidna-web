@@ -1,6 +1,6 @@
 import type {Mission, MissionSnapshot, WorkerView, WorkItem} from '../../shared/mission.js';
 import type {Message,OutputReply,ChildListReply} from '../../shared/conversation.js';
-import type {MemoryDoc} from '../../shared/workbench.js';
+import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument} from '../../shared/guidance.js';
 import {api} from '../api.js';
@@ -15,6 +15,7 @@ import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {createMissionMap,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
 import {renderMarkdown} from '../guidance/markdown.js';
+import {memoryDocuments} from '../memory/documents.js';
 import {createSessionConfiguration} from '../configuration/editor.js';
 import {setupStatement,type StatementState} from '../usage/statement.js';
 import {setupTaskBills} from '../usage/task-bill.js';
@@ -270,16 +271,27 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       },error=>{status.textContent=error instanceof Error?error.message:String(error);});
     if(!dialog.open)dialog.showModal();
   }
-  async function memory(worker:WorkerView) {
-    const result=await readDialog(worker.name+' · Agent memory',()=>api<MemoryDoc>('/api/missions/memory?worker='+encodeURIComponent(worker.id)));
+  async function memory(worker:WorkerView,scope:MemoryScope='agent',path='core.md') {
+    const title=worker.name+' · Memory';
+    const result=await readDialog(title,()=>api<MemoryDoc>('/api/missions/memory?'+new URLSearchParams({worker:worker.id,scope,path})));
     if(!result)return;const doc=result.value,dialog=result.surface;
     dialog.replaceChildren();dialog.classList.remove('mission-dialog-configuration','mission-dialog-billing');dialog.classList.add('mission-dialog-reader');
-    const heading=node('header'),body=node('div','mission-memory-content markdown-body');
-    heading.append(node('h2','',worker.name+' · Agent memory'),button('Close',()=>closeReader(dialog),'mission-dialog-close'));
+    const heading=node('header'),body=node('article','mission-memory-content markdown-body'),scopes=node('nav','mission-actions mission-memory-scopes');
+    const refresh=button('Refresh',()=>memory(worker,scope,path));refresh.prepend(icon('refresh'));
+    heading.append(node('h2','',title),refresh,button('Close',()=>closeReader(dialog),'mission-dialog-close'));
+    scopes.setAttribute('aria-label','Memory scope');
+    for(const key of ['agent','project'] as const) {
+      const tab=button(key==='agent'?'Agent':'Project',()=>memory(worker,key));
+      tab.dataset.scope=key;tab.setAttribute('aria-pressed',String(scope===key));tab.prepend(icon(key==='agent'?'persona':'work'));scopes.append(tab);
+    }
+    body.setAttribute('aria-label',(scope==='agent'?'Agent':'Project')+' memory');
     if(!doc.available)body.append(node('p','mission-output-hint',doc.reason??'Memory is unavailable for this identity.'));
-    else if(!doc.text.trim())body.append(node('p','mission-empty','This Agent has not recorded any memory yet.'));
+    else if(!doc.text.trim())body.append(node('p','mission-empty','This memory document is empty.'));
     else renderMarkdown(body,doc.text);
-    dialog.append(heading,node('p','mission-memory-caption','Read only · shared across this identity’s Sessions · maintained by the Agent'),body);
+    dialog.append(heading,scopes,node('p','mission-memory-caption',scope==='agent'
+      ?'Read only · shared across this identity’s Sessions · maintained by the Agent'
+      :'Read only · project memory for this worker’s workspace · maintained by the Agent'),
+      memoryDocuments(doc.documents,path,next=>{void memory(worker,scope,next).catch(onError);}),node('p','mission-source-path',doc.path),body);
   }
   function sourceCaption(worker:WorkerView,session:string|null) {
     return node('p','mission-source-caption',session!==worker.session
@@ -299,11 +311,27 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const heading=node('header'),chooser=node('nav','mission-source-documents'),body=node('div','mission-source-content markdown-body');
     heading.append(node('h2','',worker.name+' · Instructions'),button('Close',()=>closeReader(dialog),'mission-dialog-close'));
     chooser.setAttribute('aria-label','Instruction documents');
-    for(const entry of catalog.documents){const choose=button((entry.group==='methods'?'Methods · ':'')+entry.label,
-      ()=>guidance(worker,session,entry.id));choose.setAttribute('aria-pressed',String(entry.id===selected));chooser.append(choose);}
+    const groups=node('nav','mission-source-groups'),current=catalog.documents.find(entry=>entry.id===selected)!;
+    groups.setAttribute('aria-label','Instruction categories');
+    for(const group of ['persona','work','methods','domains','phases','rules'] as const) {
+      const entries=catalog.documents.filter(entry=>entry.group===group);
+      if(!entries.length)continue;
+      const choose=button(group[0].toUpperCase()+group.slice(1),()=>guidance(worker,session,entries[0].id));
+      choose.prepend(icon(group));choose.setAttribute('aria-pressed',String(current.group===group));groups.append(choose);
+      if(current.group===group&&entries.length>1)for(const entry of entries) {
+        const file=button(entry.label,()=>guidance(worker,session,entry.id));file.title=entry.path;
+        file.setAttribute('aria-pressed',String(entry.id===selected));chooser.append(file);
+      }
+    }
+    chooser.hidden=!chooser.childElementCount;
+    const research=catalog.research.enabled;
+    const researchStatus=node('p','mission-research-status',research
+      ?'Research source enabled · source defaults: '+catalog.research.domain+' / '+catalog.research.phase+'. Source edits require /agent reload in the same Session.'
+      :'Research is not enabled in this source definition. No domain or phase instructions are declared.');
+    researchStatus.prepend(icon('domains'));
     renderMarkdown(body,doc.text);
     dialog.append(heading,sourceCaption(worker,session),node('p','mission-source-access',worker.commander?'You manage the main Session’s instructions.':'Read only · the main Session manages this specialist’s persona and methods.'),
-      chooser,node('p','mission-source-path',doc.path),body);
+      researchStatus,groups,chooser,node('p','mission-source-path',doc.path),body);
     if(worker.commander){const actions=node('div','mission-actions mission-source-actions');actions.append(button('Edit source',()=>{
       if(dialog instanceof HTMLDialogElement)dialog.close();
       form(worker.name+' · Edit '+doc.path,[sourceCaption(worker,session),

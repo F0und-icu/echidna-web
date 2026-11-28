@@ -17,7 +17,7 @@ export interface Usage extends TokenCounts { audit_id: string; request_id: strin
 export type MemoryScope = 'project' | 'agent';
 export interface MemoryDoc {
   scope: MemoryScope; identity: string | null; available: boolean; writable: boolean; present?: boolean;
-  text: string; revision: string; reason?: string;
+  path: string; documents: string[]; text: string; revision: string; reason?: string;
 }
 export interface MemoryWrite { scope: MemoryScope; session: string | null; revision: string; text: string }
 export interface WorkspaceState {

@@ -18,6 +18,7 @@ interface Definition {
   root: string;
   identity: string;
   name: string;
+  research: GuidanceCatalog['research'];
   rsi: GuidanceCatalog['rsi'];
   entries: GuidanceEntry[];
 }
@@ -58,10 +59,13 @@ function loadDefinition(selection: string): Definition {
   add('work', 'work', instructions.work_file, 'Work');
   if (!Array.isArray(instructions.method_files)) throw new BadRequest('Expected method_files to be an array.');
   instructions.method_files.forEach((path, i) => add('methods', 'method-' + i, path));
+  const research:GuidanceCatalog['research']={enabled:data.research!==undefined,domain:null,phase:null};
   if (data.research !== undefined) {
-    const research = configTable(data.research);
+    const settings = configTable(data.research);
+    if(typeof settings.domain!=='string'||typeof settings.phase!=='string')throw new BadRequest('Expected Research domain and phase selections.');
+    research.domain=settings.domain;research.phase=settings.phase;
     for (const [group, field] of [['domains', 'domain_prompt_files'], ['phases', 'phase_prompt_files']] as const) {
-      for (const [key, path] of Object.entries(configTable(research[field]))) {
+      for (const [key, path] of Object.entries(configTable(settings[field]))) {
         add(group, group + '-' + key, path, (key[0] ?? '').toUpperCase() + key.slice(1).replaceAll('_', ' '));
       }
     }
@@ -80,7 +84,7 @@ function loadDefinition(selection: string): Definition {
     rsi.fixedRulesFile = rules === undefined ? null : String(rules);
   }
   const identity = createHash('sha256').update(manifest).update('\0').update(bytes).digest('hex');
-  return {root:dirname(manifest), identity, name:data.name, rsi, entries};
+  return {root:dirname(manifest), identity, name:data.name, research, rsi, entries};
 }
 
 // Resolve the CLI's in-tree symlinks, then open the canonical components relative to a pinned root.
@@ -118,8 +122,15 @@ function readEntry(definition: Definition, entry: GuidanceEntry): GuidanceDocume
 }
 
 function catalog(definition: Definition, builtin: boolean): GuidanceCatalog {
-  return {name:definition.name, builtin, rsi:{...definition.rsi, source:builtin ? null : definition.rsi.source},
+  return {name:definition.name, builtin, research:definition.research, rsi:{...definition.rsi, source:builtin ? null : definition.rsi.source},
     documents:definition.entries.filter(entry => markdown(entry.path))};
+}
+
+/** Authoring locations on disk, not the Session's loaded instruction snapshot. */
+export function guidanceSources(manifest:string) {
+  const definition=loadDefinition(manifest);
+  return {root:definition.root,research:definition.research,rsi:definition.rsi,documents:definition.entries.map(({group,label,path})=>
+    ({group,label,path:join(definition.root,path)}))};
 }
 
 export class GuidanceFiles {

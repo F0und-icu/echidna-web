@@ -61,7 +61,8 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
   await navigate('instructions',child,previous);
   assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0);
   assert.equal(await reader.locator('input,textarea,form').count(),0);
-  await reader.getByRole('button',{name:'Methods · methods.md',exact:true}).click();
+  await reader.getByRole('button',{name:'Methods',exact:true}).click();
+  await reader.getByRole('button',{name:'methods.md',exact:true}).click();
   await reader.locator('.mission-source-path').filter({hasText:'methods.md'}).waitFor();
   await navigate('memory',child,previous);
   assert.match(await reader.locator('.mission-memory-caption').innerText(),/Read only/);

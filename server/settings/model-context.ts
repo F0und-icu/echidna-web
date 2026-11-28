@@ -14,7 +14,7 @@ export function withoutModelContext(text: string): string {
 }
 
 /** Task context uses the public model projection, never configuration documents. */
-export function withModelContext(text: string, settings: ComposerSettings, role: ModelContextRole): string {
+export function withModelContext(text: string, settings: ComposerSettings, role: ModelContextRole, agentInstructions=''): string {
   if (text.trimStart().startsWith('/')) return text;
   const context = {
     revision:settings.revision,
@@ -45,5 +45,5 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
     + 'Current selections and available presets below are distinct. These values do not establish model quality, price or unsupported capabilities. '
     + 'For catalog providers use advertised choices; when effort support is unknown, retain the configured effort. '
     + 'Do not read login stores or expose credentials, connection URLs or complete configuration documents.\n'
-    + authority + '\n' + JSON.stringify(context);
+    + authority + '\n' + (agentInstructions ? '\nAgent operating guide:\n' + agentInstructions + '\n' : '') + JSON.stringify(context);
 }

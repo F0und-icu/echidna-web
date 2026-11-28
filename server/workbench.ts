@@ -11,10 +11,11 @@ import {providerModels} from './cli/model-catalog.js';
 import {testMcp} from './cli/mcp-test.js';
 import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from './settings/subscription.js';
 import {WorkspaceEvents} from './http/events.js';
-import {Memory,configuredMemory} from './storage/memory.js';
+import {Memory,configuredMemory,memoryPath} from './storage/memory.js';
 import {mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
 import {composerSettings,configuredVision,providerSelection} from './settings/composer.js';
 import {withModelContext} from './settings/model-context.js';
+import {agentContext} from './settings/agent-context.js';
 import {ConfigurationFile} from './storage/configuration.js';
 import {GuidanceFiles} from './storage/guidance.js';
 import {Runtime} from './cli/runtime.js';
@@ -237,7 +238,9 @@ export class Workbench {
         const dedicated=visionProvider===null?null:providerSelection(applied,configTable(providers[visionProvider]));
         text=withModelContext(text,{...settings,revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
           vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
-            current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}},this.modelRole);
+            current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}},this.modelRole,
+          agentContext({id:this.runtime.agentId,session,source:this.runtime.agentSource,research:this.runtime.researchEnabled,memory:this.runtime.effectiveScope},
+            this.runtime.binary,this.runtime.project,this.runtime.configuration.info().path,this.modelRole));
       }
       await beforeInput?.();
       return this.runtime.send(text, image);
@@ -261,20 +264,22 @@ export class Workbench {
     return result;
   }
 
-  document(scope: MemoryScope, edit?: {session: unknown; text:string; revision:string}): Promise<MemoryDoc> {
+  document(scope: MemoryScope, edit?: {session: unknown; text:string; revision:string}, path = 'core.md'): Promise<MemoryDoc> {
     return this.exclusive(() => {
+      path = memoryPath(path);
       const {session, agentId, effectiveScope} = this.runtime;
       const identity = scope === 'project' ? scope : agentId && 'agent:' + agentId;
       if (edit) {
+        if (path !== 'core.md') throw new BadRequest('Only core.md can be edited in the workbench.');
         this.active(edit.session);
         if (!this.runtime.ready) throw new Conflict('Wait for the current operation before saving memory.');
         const document = this.memory.write(scope, agentId, effectiveScope, edit.text, edit.revision);
         this.events.changed();
         return {...document, identity};
       }
-      if (!session || !agentId) return {scope, identity, available:false, writable:false, text:'', revision:'',
+      if (!session || !agentId) return {scope, identity, path, documents:[], available:false, writable:false, text:'', revision:'',
         reason:'Open a session to inspect its memory.'};
-      return {...this.memory.read(scope, agentId, effectiveScope), identity};
+      return {...this.memory.read(scope, agentId, effectiveScope, path), identity};
     });
   }
 }

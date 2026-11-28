@@ -47,8 +47,14 @@ Actions and fields (strings unless indicated):
   reconstruction of a historical prompt.
 - `worker.guidance`: worker, document, text, revision. Save the exact document
   revision. Only the commander edits child sources; only the operator edits the
-  main source. Save then send `/agent reload` while idle to apply it. A source save
-  alone does not change a running sample or its recorded prompt.
+  main source. After saving a child's source, use `worker.send` for that same
+  child with the exact text `/agent reload`. A busy child's command is queued;
+  inspect its native reply before claiming the new instructions are applied or
+  dispatching work that requires them. Never launch another Chat process to
+  reload an existing Session. A source save alone does not change a running
+  sample or its recorded prompt. For an RSI identity, follow the native proposal
+  protocol; manual base-source changes may require an explicit offline lineage
+  reset instead of an ordinary reload.
 - `worker.models`: worker, provider. Read the current model catalog through the
   native `auth models` command for that worker's saved configuration. Errors are
   visible; never treat a failed catalog read as an empty list. This read command

@@ -39,7 +39,7 @@ tool_call=true
     'emit("session",{session_id:"fixture",disposition:"started"});',
     mode === 'image' ? [
       'emit("input",{mode:"task"}); read.on("line", line => {',
-      'if (line === "/agent") {emit("message",{text:JSON.stringify({session_id:"fixture",agent_id:"writer",memory:"project"})});emit("input",{mode:"task"});}',
+      'if (line === "/agent") {emit("message",{text:JSON.stringify({session_id:"fixture",agent_id:"writer",memory:"project",source:{kind:"builtin",template:"technical_writing"},research_enabled:false})});emit("input",{mode:"task"});}',
       'else if (line.startsWith("/image ")) fs.writeFileSync(marker, "image");',
       'else log(line);});',
     ].join('\n') : 'fs.writeFileSync(marker, "startup");',

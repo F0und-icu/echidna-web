@@ -45,7 +45,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 | [shared/](../shared/) | 前后端共用的会话消息、用量、请求和记忆文档类型。 |
 | [server/http/](../server/http/) | 同源路由、SSE 状态通知、图片上传和静态资源。 |
 | [server/cli/](../server/cli/) | CLI 进程、JSONL 事件、活动会话及历史恢复。 |
-| [server/storage/](../server/storage/) | SQLite 展示归档、Core Memory 读写和子命令输出。 |
+| [server/storage/](../server/storage/) | SQLite 展示归档、Memory 文档读取、Core Memory 编辑和子命令输出。 |
 | [server/demo/](../server/demo/) | 临时项目与确定性的本地 Responses 服务，供演示和回归使用。 |
 
 [main.ts](../server/main.ts) 管理启动与关闭，[workbench.ts](../server/workbench.ts) 协调活跃会话和面板操作。`npm run build` 将前端 ES 模块编译到 `public/assets/`，将本地服务编译到 `dist/server/`。工作台沿用原有 SQLite 表、CLI 文件格式和浏览器布局键。
@@ -58,7 +58,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 | --- | --- |
 | Conversation | Send text or an image and read streamed replies and code. The **Text model** and **Vision model** icons below the message open settings for that session. Expand **Activity** for model progress and tool output. |
 | Request inspector | Switch between **Sent** and **Response** to read the actual captured input, output, reasoning and tool calls. Markdown, expandable sections and **Copy** preserve readable content and role labels. |
-| Memory editor | Read project and agent memory as Markdown. Only the current Session's effective memory scope is writable while idle; use **Edit** and **Preview** when available. If another editor changes the file, compare the disk version and keep your draft. |
+| Memory | Switch between project and agent memory, then click a file chip to read `core.md`, `decisions.md`, `failed-paths.md` or `notes/*.md` as Markdown. **Refresh memory** discovers new notes and reloads the selected file. Notes are read-only. Only `core.md` in the current Session's effective scope is editable while idle; **Edit** and **Preview** retain drafts and detect disk conflicts. |
 | Billing | **Task bill** opens at `/billing`. Select a task card to see its token receipt and itemized reports. **Unassigned reports** holds usage with no confirmed task. **Daily bill** at `/billing?view=daily` shows the project total for the selected calendar day and 7- or 30-day charts by model. **Session receipt** at `/billing?view=session` shows the active session, with optional filters for its last 10 or 30 reports. |
 | Configuration | At `/configuration`, Providers, authentication and Capabilities are shared by Chat and Command Map. Runtime, context budget, prompt paths and MCP servers belong to the selected Session. Named profiles remain in TOML; choose each Session’s text/vision model and effort in its conversation. **Reopen to apply** loads saved Session settings when idle. |
 | Agent content | At `/guidance`, click a category icon to open its Markdown. Categories with several files remember the last one you viewed. External definitions support **Edit** and **Preview**. Built-in definitions open read-only. [Watch the file switcher](agent-content.gif) |
@@ -133,9 +133,21 @@ as a document; all attachments remain downloadable. Clicking a report node opens
 its originating Session's results. The reader is a resizable map panel; the
 Conversation page opens it maximized. Escape restores a maximized panel.
 
-Mission **Memory** is a read-only Markdown document with no editor or save action.
-The Agent maintains it through the existing native memory/lesson path. The
-separate Overview memory editor keeps its existing behavior.
+Mission **Memory** lists the selected worker's Agent and Project memory documents.
+Click a file chip to read its Markdown; **Refresh** discovers new notes and reloads
+the selected file. All documents here are read-only, with no editor or save action.
+The Agent maintains them through the existing native memory/lesson path. The
+separate Overview memory editor keeps its existing Core editing behavior.
+
+Each task sent through Chat or Command Map also carries an Agent operating guide:
+the native binding, authoring paths for persona/work/methods and Research prompts,
+and the correct inspect, edit and reload workflow. Source files are distinguished
+from the Session's durable loaded instructions and RSI revisions. Saving a file
+does not reload a running Session. In ordinary Chat, send `/agent reload` in the
+same conversation when idle; a commander uses `worker.send` to deliver that control
+to the selected child and checks its reply. Built-in research has no editable
+source directory until explicitly exported. Unavailable authoring files are
+reported without preventing a durable Session from continuing.
 
 **Command map → New mission** starts the built-in commander using the selected
 text model and reasoning effort. The commander uses native tools and a local

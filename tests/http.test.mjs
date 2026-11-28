@@ -386,6 +386,36 @@ test('disabled vision and oversized upload fields leave the task unsent', option
   assert.ok(!latest.messages.some(m => m.role === 'user'));
 });
 
+test('memory HTTP reads list and select notes while PUT remains Core-only', options, async t => {
+  const {get,send,open,demo}=await fixture(t);
+  const read=async query=>{
+    const response=await get('/api/memory?'+new URLSearchParams(query));
+    assert.equal(response.status,200,await response.clone().text());return response.json();
+  };
+  const unavailable=await read({scope:'project',path:'notes/checks.md'});
+  assert.equal(unavailable.path,'notes/checks.md');assert.deepEqual(unavailable.documents,[]);
+  assert.equal(unavailable.available,false);
+  assert.equal((await get('/api/memory?scope=project&path=notes%2F..%2Fcore.md')).status,400);
+  const folder=join(demo.project,'.echidna/memory');await mkdir(join(folder,'notes'),{recursive:true});
+  await writeFile(join(folder,'notes/checks.md'),'# Independent checks\n\nVerified fixture contents.');
+  await writeFile(join(folder,'decisions.md'),'# Decisions\n\nKeep the source evidence.');
+  const session=await open(),core=await read({scope:'project'});
+  assert.equal(core.path,'core.md');assert.equal(core.text,CORE);
+  assert.deepEqual(core.documents,['core.md','decisions.md','notes/checks.md']);
+  const note=await read({scope:'project',path:'notes/checks.md'});
+  assert.equal(note.text,'# Independent checks\n\nVerified fixture contents.');
+  assert.equal(note.writable,false);assert.equal(note.identity,'project');
+  const edit={session,scope:'project',path:'notes/checks.md',text:'wrong target',revision:core.revision};
+  const rejected=await send('/api/memory',edit,'PUT');
+  assert.equal(rejected.status,400);assert.match((await rejected.json()).error,/Only core.md/);
+  assert.equal(await readFile(join(folder,'core.md'),'utf8'),CORE);
+  assert.equal((await read({scope:'project',path:'notes/checks.md'})).revision,note.revision);
+  await writeFile(join(folder,'notes/fresh.md'),'Fresh external note.');
+  const missing=await read({scope:'project',path:'notes/missing.md'});
+  assert.equal(missing.path,'notes/missing.md');assert.equal(missing.available,false);
+  assert.deepEqual(missing.documents,['core.md','decisions.md','notes/checks.md','notes/fresh.md']);
+});
+
 test('memory revision survives a session switch and the CLI includes the edit in a physical request', options, async t => {
   const {get,send,state,open,wait} = await fixture(t);
   const session = await open(), note = 'Mark the revision PONDER-732.';
@@ -418,6 +448,7 @@ test('memory revision survives a session switch and the CLI includes the edit in
     return detail;
   }));
   assert.ok(details.some(d => d.body.includes(note)));
+  assert.ok(details.some(d=>d.body.includes('Agent operating guide:')&&d.body.includes('Slash commands are input to the existing Session')));
   assert.ok(details.some(d=>d.responses.some(event=>event.kind==='text_delta'&&event.text.includes('Friday'))));
   assert.ok(latest.messages.some(m => m.role === 'assistant' && m.text.includes('Friday')));
   await open();
@@ -449,7 +480,7 @@ test('session settings survive switches and workbench restarts and isolate physi
     const path = '/api/guidance/' + catalog.documents.find(doc => doc.group === 'work').id;
     return json(await get(path + '?session=' + id));
   };
-  async function verifyModel(session, expectedModel) {
+  async function verifyModel(session, expectedModel, expectedSource='writer') {
     const before = (await state()).requests.length;
     const sent = await send('/api/message', {session, text:'Review the notes.'});
     assert.equal(sent.status, 200, await sent.text());
@@ -461,6 +492,13 @@ test('session settings survive switches and workbench restarts and isolate physi
     }));
     const task = requests.filter(request => request.role==='primary');
     assert.ok(task.length, 'Expected a prepared primary request.');
+    const navigation=task.flatMap(request=>request.input??[]).flatMap(item=>item.content??[])
+      .filter(item=>item.type==='input_text'&&item.text.includes('Agent operating guide:')).map(item=>item.text);
+    assert.ok(navigation.length,'the actual prepared request carries the Agent operating guide');
+    for(const text of navigation) {
+      const source=text.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}}).find(row=>row?.agent);
+      assert.equal(source.agent.source.manifest_path,await realpath(join(demo.root,expectedSource,'agent.toml')),'native binding wins over a pending source configuration');
+    }
     for (const request of requests) assert.equal(request.model, expectedModel);
     return task.map(request => request.instructions);
   }
@@ -521,7 +559,7 @@ test('session settings survive switches and workbench restarts and isolate physi
   await verifyModel(a,'model-a');
   await open(b);
   await verifyModel(b,'model-b');
-  assert.ok((await verifyModel(await open(),'new-default-model')).every(instructions => instructions.includes(marker)));
+  assert.ok((await verifyModel(await open(),'new-default-model','alternate')).every(instructions => instructions.includes(marker)));
 });
 
 test('subscription status reads the shared account through the native offline CLI and validates the active session', options, async t => {

@@ -12,6 +12,7 @@ import type {Workbench} from '../workbench.js';
 import {missionRoutes} from '../mission/routes.js';
 import {commandChild} from '../storage/command-output.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
+import {memoryPath,memoryScope} from '../storage/memory.js';
 
 const headers = {
   'Cache-Control':'no-store',
@@ -53,11 +54,6 @@ function staticFiles(app: FastifyInstance) {
     ...['conversation','sessions','requests','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
     app.get(page, (request, reply) => reply.type('text/html').send(createReadStream(join(root, 'index.html'))));
   }
-}
-
-function memoryScope(scope: unknown) {
-  if (scope !== 'project' && scope !== 'agent') throw new BadRequest('Select project or agent memory.');
-  return scope;
 }
 
 type QueryValue = string | string[] | undefined;
@@ -145,11 +141,11 @@ export function application(workbench: Workbench) {
     return await workbench.output(first(request.query.session), first(request.query.call) ?? '', child)
       ?? reply.code(404).send({error:'No retained output record for this command.'});
   });
-  app.get<Query>('/api/memory', async request => workbench.document(memoryScope(first(request.query.scope))));
+  app.get<Query>('/api/memory', async request => workbench.document(memoryScope(first(request.query.scope)), undefined, first(request.query.path)));
   app.put('/api/memory', async request => {
-    const {scope, session, text, revision} = payload(request.body);
+    const {scope, session, text, revision, path} = payload(request.body);
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its document revision.');
-    return workbench.document(memoryScope(scope), {session,text,revision});
+    return workbench.document(memoryScope(scope), {session,text,revision}, memoryPath(path));
   });
   return app;
 }

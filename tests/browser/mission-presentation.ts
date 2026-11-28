@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MissionSnapshot} from '../../shared/mission.js';
+import type {GuidanceCatalog,GuidanceDocument,GuidanceEntry} from '../../shared/guidance.js';
 import {screenshot,state as workspaceState} from './support.ts';
 
 export async function missionPresentationChecks(workspace:Page,screenshots?:string) {
   const snapshot:MissionSnapshot=await(await workspace.request.get('/api/missions')).json();
-  const current=snapshot.missions.at(-1)!,report=snapshot.reports.find(row=>row.artifacts.length)!;
+  const current={...snapshot.missions.at(-1)!,title:'子 Session 配置恢复真实复测：共享模型配置与长任务标题完整显示',
+    goal:'一次很小的真实配置复测，标记 ECHIDNA_CONFIG_RESTORE。复用已有子 Session，检查模型与推理强度配置，同时保留任务过程和报告。'},
+    report=snapshot.reports.find(row=>row.artifacts.length)!;
   const attempt=snapshot.attempts.find(row=>row.id===report.attempt)!;
   const parent=snapshot.workers.find(worker=>worker.commander)!;
   const fixture=structuredClone(snapshot);
@@ -65,6 +68,17 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     await choices.locator('[data-mission=presentation-0][aria-pressed=true]').waitFor();
     await page.goBack();await choices.locator(`[data-mission="${current.id}"][aria-pressed=true]`).waitFor();
     await screenshot(page,screenshots,'mission-task-buttons.png');
+    await page.setViewportSize({width:1164,height:844});
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const medium=await selectedChoice.evaluate(el=>{const box=el.getBoundingClientRect(),strip=el.parentElement!.getBoundingClientRect();
+      return {left:box.left,right:box.right,stripLeft:strip.left,stripRight:strip.right};});
+    await screenshot(page,screenshots,'mission-task-buttons-medium.png');
+    assert.ok(medium.left>=medium.stripLeft&&medium.right<=medium.stripRight,
+      'a long Chinese mission chip stays wholly inside the narrower desktop strip: '+JSON.stringify(medium));
+    assert.equal(await selectedChoice.getAttribute('title'),current.title,'the full title remains available');
+    const text=selectedChoice.locator('strong');
+    assert.equal(await text.evaluate(el=>getComputedStyle(el).textOverflow),'ellipsis');
+    assert.ok(await text.evaluate(el=>el.scrollWidth>el.clientWidth),'long mission titles truncate within their chip instead of clipping the chip');
     await page.setViewportSize({width:390,height:844});
     await page.waitForFunction(()=>{const selected=document.querySelector('.mission-choice[aria-pressed=true]')!,box=selected.getBoundingClientRect(),parent=selected.parentElement!.getBoundingClientRect();return box.left>=parent.left&&box.right<=parent.right;});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'task navigation does not widen the mobile page');
@@ -86,4 +100,76 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     assert.deepEqual(errors,[],'mission navigation and resize produce no page errors');
     assert.equal(mutations,0,'task navigation and retained previews send no commands');
   } finally {await page.close();}
+}
+
+export async function missionResearchGuidanceChecks(workspace:Page,screenshots?:string) {
+  const snapshot:MissionSnapshot=await(await workspace.request.get('/api/missions')).json();
+  assert.ok((await workspaceState(workspace)).demo,'Research presentation uses only the offline demo');
+  const main=snapshot.workers.find(worker=>worker.commander)!,child=snapshot.workers.find(worker=>!worker.commander)!;
+  assert.ok(main&&child,'the offline mission supplies main and child identities');
+  const page=await workspace.context().newPage(),errors:string[]=[];let enabled=false,researchMarkdown=true,mutations=0;
+  page.on('pageerror',error=>errors.push(error.message));
+  const entries:GuidanceEntry[]=[
+    {id:'persona',group:'persona',label:'Persona',path:'persona.md'},
+    {id:'work',group:'work',label:'Work',path:'work.md'},
+    ...['capability','methods'].map(id=>({id,group:'methods' as const,label:id+'.md',path:id+'.md'})),
+    ...['source','web','mobile','binary'].map(id=>({id:'domain-'+id,group:'domains' as const,label:id[0].toUpperCase()+id.slice(1),path:'domains/'+id+'.md'})),
+    ...['mapping','hypothesis','experiment','verification','evidence_curation'].map(id=>({id:'phase-'+id,group:'phases' as const,label:id[0].toUpperCase()+id.slice(1).replaceAll('_',' '),path:'phases/'+id+'.md'})),
+  ];
+  await page.route('**/api/missions/guidance?**',route=>{
+    const id=new URL(route.request().url()).searchParams.get('document');
+    if(id){const entry=entries.find(entry=>entry.id===id)!;
+      const doc:GuidanceDocument={id,path:entry.path,text:'# '+entry.label+'\n\nUse **observed evidence** with `source.md`.\n',revision:'research-fixture'};
+      return route.fulfill({json:doc});}
+    const catalog:GuidanceCatalog={name:'Research source fixture',builtin:false,
+      rsi:{source:null,enabled:false,persona:false,methods:false,improvement:false,fixedRulesFile:null},
+      research:enabled?{enabled:true,domain:'source',phase:'mapping'}:{enabled:false,domain:null,phase:null},
+      documents:enabled&&researchMarkdown?entries:entries.filter(entry=>entry.group!=='domains'&&entry.group!=='phases')};
+    return route.fulfill({json:catalog});
+  });
+  await page.route('**/api/missions/command',route=>{mutations++;return route.fulfill({status:405,json:{error:'Research presentation is read only.'}});});
+  const reader=page.locator('.mission-reader-page'),body=reader.locator('.mission-source-content');
+  const categories=reader.getByRole('navigation',{name:'Instruction categories',exact:true});
+  const files=reader.getByRole('navigation',{name:'Instruction documents',exact:true});
+  const identity=(id:string)=>page.getByRole('navigation',{name:'Session identities',exact:true}).locator(`button[data-worker="${id}"]`);
+  try {
+    await page.goto('/missions/instructions?'+new URLSearchParams({worker:child.id,session:child.session!,mission:snapshot.missions.at(-1)!.id}));
+    await reader.locator('.mission-research-status').filter({hasText:'Research is not enabled in this source definition.'}).waitFor();
+    assert.deepEqual(await categories.getByRole('button').allTextContents(),['Persona','Work','Methods']);
+    assert.ok(await files.isHidden(),'a category with one source does not add a redundant file row');
+    assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0);
+    await categories.getByRole('button',{name:'Methods',exact:true}).click();
+    await files.getByRole('button',{name:'methods.md',exact:true}).click();await body.getByRole('heading',{name:'methods.md',exact:true}).waitFor();
+    enabled=true;await identity(main.id).click();
+    await reader.locator('.mission-research-status').filter({hasText:'Research source enabled'}).waitFor();
+    assert.deepEqual(await categories.getByRole('button').allTextContents(),['Persona','Work','Methods','Domains','Phases']);
+    assert.equal(await categories.locator('button .icon').count(),5);
+    assert.equal(await reader.locator('select').count(),0);
+    await categories.getByRole('button',{name:'Domains',exact:true}).click();await files.getByRole('button',{name:'Source',exact:true}).waitFor();
+    assert.equal(await files.getByRole('button').count(),4);
+    await files.getByRole('button',{name:'Web',exact:true}).click();await body.getByRole('heading',{name:'Web',exact:true}).waitFor();
+    await categories.getByRole('button',{name:'Phases',exact:true}).click();await files.getByRole('button',{name:'Verification',exact:true}).waitFor();
+    assert.equal(await files.getByRole('button').count(),5,'only the active category contributes file choices');
+    await files.getByRole('button',{name:'Verification',exact:true}).click();await body.getByRole('heading',{name:'Verification',exact:true}).waitFor();
+    assert.equal(await body.locator('strong').innerText(),'observed evidence');assert.equal(await body.locator('code').innerText(),'source.md');
+    await reader.getByRole('button',{name:'Edit source',exact:true}).click();
+    const dialog=page.locator('.mission-dialog');await dialog.getByRole('textbox',{name:'Instruction source',exact:true}).waitFor();
+    assert.match(await dialog.getByRole('textbox',{name:'Instruction source',exact:true}).inputValue(),/^# Verification/);
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await identity(child.id).click();await body.getByRole('heading',{name:'Persona',exact:true}).waitFor();
+    await categories.getByRole('button',{name:'Domains',exact:true}).click();await files.getByRole('button',{name:'Mobile',exact:true}).click();
+    await body.getByRole('heading',{name:'Mobile',exact:true}).waitFor();
+    assert.equal(await reader.locator('input,textarea,form').count(),0);assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0);
+    await screenshot(page,screenshots,'mission-research-categories.png');
+    await page.setViewportSize({width:390,height:844});await categories.scrollIntoViewIfNeeded();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+    await screenshot(page,screenshots,'mission-research-categories-mobile.png');
+    researchMarkdown=false;await identity(main.id).click();
+    await reader.locator('.mission-research-status').filter({hasText:'Research source enabled'}).waitFor();
+    assert.equal(await categories.getByRole('button',{name:'Domains',exact:true}).count(),0);
+    assert.equal(await categories.getByRole('button',{name:'Phases',exact:true}).count(),0,
+      'enabled Research with non-Markdown resources is not mislabeled as disabled');
+    assert.equal(mutations,0,'browsing Research sources or opening the main editor does not change a Session');
+    assert.deepEqual(errors,[]);
+  }finally{await page.close();}
 }

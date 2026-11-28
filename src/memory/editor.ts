@@ -1,6 +1,7 @@
 import type {MemoryDoc, MemoryScope, MemoryWrite} from '../../shared/workbench.js';
 import {revealPaperContent} from '../dom.js';
 import {renderMarkdown} from '../guidance/markdown.js';
+import {memoryDocuments} from './documents.js';
 
 type MemoryApi = (path: string, method?: 'PUT', data?: MemoryWrite) => Promise<MemoryDoc>;
 
@@ -28,8 +29,9 @@ function dirty(doc: EditorDocument): doc is EditorDocument & {base: MemoryDoc} {
 
 export function setupMemory(root: HTMLElement, api: MemoryApi) {
   root.innerHTML = `
-    <div class="panel-tabs" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button></div>
-    <div class="memory-file"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 1.5h7l5 5v12H4zM11 1.5v5h5M7 10h6m-6 3h6"/></svg>core.md
+    <div class="panel-tabs" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button><button type="button" class="memory-refresh" aria-label="Refresh memory" title="Refresh memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
+    <div class="memory-document-list"></div>
+    <div class="memory-file"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 1.5h7l5 5v12H4zM11 1.5v5h5M7 10h6m-6 3h6"/></svg><span class="memory-path">core.md</span>
       <button type="button" class="small-button memory-mode" hidden>Edit</button></div>
     <article class="markdown-body memory-preview" aria-label="Project memory" tabindex="0" hidden></article>
     <div class="memory-editor" hidden><pre class="memory-lines" aria-hidden="true"></pre><div class="memory-page"><pre class="memory-paint" aria-hidden="true"></pre><textarea aria-label="Project memory Markdown" spellcheck="false" wrap="off" readonly></textarea></div></div>
@@ -44,11 +46,22 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
   const editor = at('.memory-editor'), hint = at('.memory-hint'), paint = at('.memory-paint'), lines = at('.memory-lines');
   const status = at('.memory-status'), save = at<HTMLButtonElement>('.memory-save');
   const preview = at('.memory-preview'), mode = at<HTMLButtonElement>('.memory-mode');
+  const documentList = at('.memory-document-list'), filePath = at('.memory-path'), refresh = at<HTMLButtonElement>('.memory-refresh');
   const reload = at<HTMLButtonElement>('.memory-reload'), conflict = at<HTMLDetailsElement>('details');
   let scope: MemoryScope = 'project';
   const draftsByIdentity = new Map<string | null, EditorDocument>();
   let session: string | null = null, binding: string | undefined, docs = newDocuments();
+  let paths: Record<MemoryScope,string[]> = {project:[],agent:[]};
+  let selected: Record<MemoryScope,string> = {project:'core.md',agent:'core.md'};
+  let notes: Record<MemoryScope,Map<string,EditorDocument>> = {project:new Map(),agent:new Map()};
+  let documentListKey = '';
   let shown: EditorDocument | undefined, previewText: string | undefined;
+  function documentFor(key:MemoryScope,path=selected[key]):EditorDocument {
+    if(path==='core.md')return docs[key];
+    let doc=notes[key].get(path);
+    if(!doc){doc=newDocument();notes[key].set(path,doc);}
+    return doc;
+  }
   function remember(doc: EditorDocument) {
     if (dirty(doc)) draftsByIdentity.set(doc.base.identity, doc);
   }
@@ -75,7 +88,20 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     paint.scrollLeft = edit.scrollLeft;
   }
   function render() {
-    const doc = docs[scope], changed = dirty(doc);
+    const doc = documentFor(scope), changed = dirty(doc);
+    const listKey=JSON.stringify([scope,selected[scope],paths[scope]]);
+    if(documentListKey!==listKey) {
+      documentListKey=listKey;
+      const focused=documentList.contains(document.activeElement),scroll=documentList.firstElementChild?.scrollLeft??0;
+      const chooser=memoryDocuments(paths[scope],selected[scope],path=>{
+        selected[scope]=path;render();void read(scope);
+      });
+      documentList.replaceChildren(chooser);chooser.scrollLeft=scroll;
+      if(focused)chooser.querySelector<HTMLButtonElement>('[aria-pressed=true]')!.focus({preventScroll:true});
+    }
+    filePath.textContent=selected[scope];
+    filePath.title=selected[scope];
+    refresh.disabled=!!doc.busy;
     const available = doc.base?.available;
     const writable = (doc.remote || doc.base)?.writable;
     const editing = !!available && !!writable && doc.editing;
@@ -98,7 +124,8 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     const modeLabel = editing ? 'Preview' : 'Edit';
     if (mode.textContent !== modeLabel) mode.textContent = modeLabel;
     if (!preview.hidden && previewText !== doc.draft) {
-      renderMarkdown(preview, doc.draft);
+      if(doc.draft.trim())renderMarkdown(preview, doc.draft);
+      else preview.textContent='This memory document is empty.';
       previewText = doc.draft;
     }
     if (enterPreview) preview.scrollTop = doc.previewTop;
@@ -141,8 +168,8 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     }
   }
 
-  async function read(key: MemoryScope, writeError = '') {
-    let doc = docs[key];
+  async function read(key: MemoryScope, writeError = '', path = selected[key]) {
+    let doc = documentFor(key,path);
     if (doc.busy) {
       doc.refreshQueued = true;
       return;
@@ -151,15 +178,18 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     doc.error = '';
     if (scope === key) render();
     try {
-      const disk = await api('/api/memory?scope=' + key);
-      if (doc !== docs[key]) return;
+      const disk = await api('/api/memory?' + new URLSearchParams({scope:key,path}));
+      if (doc !== documentFor(key,path)) return;
+      paths[key]=disk.documents;
       if (doc.base?.identity !== disk.identity) {
         const refreshQueued = doc.refreshQueued;
         remember(doc);
-        doc = draftsByIdentity.get(disk.identity) || newDocument();
+        doc = (path==='core.md'&&draftsByIdentity.get(disk.identity)) || newDocument();
         doc.refreshQueued ||= refreshQueued;
-        draftsByIdentity.delete(disk.identity);
-        docs[key] = doc;
+        if(path==='core.md') {
+          draftsByIdentity.delete(disk.identity);
+          docs[key] = doc;
+        } else notes[key].set(path,doc);
       }
       if (dirty(doc)) {
         doc.remote = doc.base.revision !== disk.revision || !disk.writable ? disk : null;
@@ -173,10 +203,10 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       doc.error = err instanceof Error ? err.message : String(err);
     } finally {
       doc.busy = null;
-      if (doc === docs[scope]) render();
-      if (doc.refreshQueued && doc === docs[key]) {
+      if (doc === documentFor(scope)) render();
+      if (doc.refreshQueued && doc === documentFor(key,path)) {
         doc.refreshQueued = false;
-        void read(key);
+        void read(key,'',path);
       }
     }
   }
@@ -193,7 +223,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     };
   }
   mode.onclick = () => {
-    const doc = docs[scope];
+    const doc = documentFor(scope);
     doc.editing = !doc.editing;
     render();
     const target = doc.editing ? edit : preview;
@@ -201,7 +231,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     revealPaperContent(target);
   };
   edit.oninput = () => {
-    const doc = docs[scope], base = doc.base!.text;
+    const doc = documentFor(scope), base = doc.base!.text;
     // A textarea uses LF even when the file uses CRLF. Preserve the file's line endings on save.
     doc.draft = edit.value === textareaText(base) ? base : edit.value.replaceAll('\n', base.match(/\r\n|\r|\n/)?.[0] ?? '\n');
     colorLines();
@@ -224,6 +254,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     try {
       const disk = await api('/api/memory', 'PUT', { scope: key, text: doc.draft, revision: doc.base!.revision, session });
       doc.base = disk;
+      if(doc===docs[key])paths[key] = disk.documents;
       doc.draft = disk.text;
       doc.editing = false;
     } catch (err) {
@@ -233,9 +264,9 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       doc.busy = null;
       if ((stale || doc.refreshQueued) && doc === docs[key]) {
         doc.refreshQueued = false;
-        await read(key, doc.error);
+        await read(key, doc.error, 'core.md');
       }
-      if (doc === docs[scope]) {
+      if (doc === documentFor(scope)) {
         const returnFocus = document.activeElement === edit || document.activeElement === save
           || (startedOnSave && document.activeElement === document.body);
         render();
@@ -244,9 +275,10 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
     }
   };
   reload.onclick = () => read(scope);
+  refresh.onclick = () => read(scope);
   for (const btn of root.querySelectorAll<HTMLButtonElement>('[data-resolve]')) {
     btn.onclick = () => {
-      const doc = docs[scope];
+      const doc = documentFor(scope);
       doc.base = doc.remote;
       doc.editing = btn.dataset.resolve === 'draft';
       if (!doc.editing) doc.draft = doc.remote!.text;
@@ -269,6 +301,9 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       session = nextSession;
       binding = nextBinding;
       docs = newDocuments();
+      paths={project:[],agent:[]};
+      selected={project:'core.md',agent:'core.md'};
+      notes={project:new Map(),agent:new Map()};
       render();
     }
     return read(scope);

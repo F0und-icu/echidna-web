@@ -40,6 +40,9 @@ test('real CLI handles multiline input, correlated usage, independent sessions a
   await runtime.switch(null);
   const id = runtime.session;
   assert.deepEqual([runtime.agentId, runtime.effectiveScope], ['field-notes-editor', 'project']);
+  assert.equal(runtime.agentSource.kind,'local');
+  assert.ok(runtime.agentSource.manifest_path.endsWith('/agent.toml'));
+  assert.equal(runtime.researchEnabled,false);
   await assert.rejects(runtime.send('Notes\n/end\n/exit'), /framed/);
   const text = 'Please summarize.\r\nUse the field notes.\n/exit';
   await runtime.send(text);

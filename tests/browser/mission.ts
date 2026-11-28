@@ -159,7 +159,8 @@ export async function missionChecks(page:Page,screenshots?:string) {
   assert.ok((await dialog.locator('.mission-source-content').innerText()).includes('persistent Echidna specialist'));
   assert.equal(await dialog.locator('input,textarea,form').count(),0);
   assert.equal(await dialog.getByRole('button',{name:'Edit source',exact:true}).count(),0);
-  await dialog.getByRole('button',{name:'Methods · methods.md',exact:true}).click();
+  await dialog.getByRole('button',{name:'Methods',exact:true}).click();
+  await dialog.getByRole('button',{name:'methods.md',exact:true}).click();
   await dialog.locator('.mission-source-path').filter({hasText:'methods.md'}).waitFor();
   assert.ok((await dialog.locator('.mission-source-content').innerText()).length>0);
   await screenshot(page,screenshots,'mission-child-instructions.png');
@@ -256,7 +257,8 @@ export async function missionChecks(page:Page,screenshots?:string) {
   const input=page.getByLabel('Message to main Session',{exact:true});await input.fill('Keep this main Session draft.');
   await page.locator('.mission-detail').getByRole('button',{name:'Instructions',exact:true}).click();
   await dialog.locator('.mission-source-content').waitFor();
-  await dialog.getByRole('button',{name:'Methods · methods.md',exact:true}).click();
+  await dialog.getByRole('button',{name:'Methods',exact:true}).click();
+  await dialog.getByRole('button',{name:'methods.md',exact:true}).click();
   await dialog.locator('.mission-source-path').filter({hasText:'methods.md'}).waitFor();
   await dialog.getByRole('button',{name:'Edit source',exact:true}).click();
   const source=dialog.getByRole('textbox',{name:'Instruction source',exact:true});

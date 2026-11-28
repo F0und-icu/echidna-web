@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -58,6 +58,30 @@ async function fixture(t,events=(wire,n)=>wire.tools?.length?response(n,'Offline
   };
   return {demo,get,attachment,board,send,request,wait,mission,worker,item,submit,restart:async()=>{await stop();await start();}};
 }
+
+test('mission Memory lists separate project and Agent notes for the selected worker',options,async t=>{
+  const f=await fixture(t);await f.worker('writer');await f.worker('reviewer');
+  const writer=(await f.board()).workers.find(worker=>worker.id==='writer'),folder=join(writer.project,'.echidna/memory');
+  await mkdir(join(folder,'notes'),{recursive:true});await mkdir(join(folder,'agents/writer/notes'),{recursive:true});
+  await writeFile(join(folder,'notes/shared.md'),'# Project observations\n\nProject-level context.');
+  await writeFile(join(folder,'agents/writer/notes/checks.md'),'# Writer checks\n\nOnly the selected worker sees this note.');
+  await writeFile(join(folder,'agents/writer/decisions.md'),'# Writer decisions');
+  const initial=await f.get('/api/missions/memory?worker=writer');
+  assert.equal(initial.scope,'agent');assert.equal(initial.path,'core.md');assert.equal(initial.identity,'agent:writer');
+  assert.equal(initial.writable,false);assert.deepEqual(initial.documents,['decisions.md','notes/checks.md']);
+  const note=await f.get('/api/missions/memory?worker=writer&path=notes%2Fchecks.md');
+  assert.match(note.text,/Only the selected worker/);assert.equal(note.writable,false);
+  const project=await f.get('/api/missions/memory?worker=writer&scope=project&path=notes%2Fshared.md');
+  assert.equal(project.identity,'project');assert.equal(project.writable,false);
+  assert.deepEqual(project.documents,['notes/shared.md']);assert.match(project.text,/Project-level context/);
+  const peer=await f.get('/api/missions/memory?worker=reviewer&path=notes%2Fchecks.md');
+  assert.equal(peer.identity,'agent:reviewer');assert.deepEqual(peer.documents,[]);assert.equal(peer.available,false);
+  const missing=await f.get('/api/missions/memory?worker=writer&scope=project&path=notes%2Fchecks.md');
+  assert.equal(missing.available,false);assert.deepEqual(missing.documents,['notes/shared.md']);
+  await f.get('/api/missions/memory?worker=writer&scope=invalid',400);
+  await f.get('/api/missions/memory?worker=writer&path=notes%2F..%2Fcore.md',400);
+  await f.get('/api/missions/memory?worker=missing&path=core.md',400);
+});
 
 test('mission shares available resources and keeps each Session selection with its operator or commander',options,async t=>{
   const f=await fixture(t),startup=await readFile(f.demo.config,'utf8');
