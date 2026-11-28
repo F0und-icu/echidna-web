@@ -138,7 +138,14 @@ export class Memory {
     }
     const result: DiskMemory = {scope, path, documents, available:present || writable, writable, present, text, revision:hash.digest('hex')};
     if (!parts.length) result.reason = 'No Agent is bound to this session.';
-    else if (!writable) result.reason = present ? 'This document is read-only in the current session.' : 'This scope has no ' + path + ' and is read-only in the current session.';
+    else if (!present) {
+      const name = scope === 'project' ? 'Project' : 'Agent';
+      const current = effectiveScope === 'project' ? 'This Session uses Project memory.'
+        : effectiveScope === 'agent' ? 'This Session uses Agent memory.'
+        : effectiveScope === 'none' ? 'Memory is disabled for this Session.' : 'No active Session memory scope is available.';
+      result.reason = scope === effectiveScope ? name + ' memory is enabled for this Session, but ' + path + ' has not been created yet.'
+        : current + ' ' + name + ' memory is not enabled for this Session.';
+    } else if (!writable) result.reason = 'This document is read-only in the current session.';
     return result;
   }
 
