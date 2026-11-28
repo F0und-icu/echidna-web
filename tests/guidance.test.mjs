@@ -49,6 +49,7 @@ test('uses the original config and declared Markdown, supporting directories and
   const original = files.list();
   assert.equal(original.name, 'Writing editor');
   assert.equal(original.builtin, false);
+  assert.deepEqual(original.research,{enabled:false,domain:null,phase:null});
   assert.deepEqual(original.rsi, {source:join(dir,'agent.toml'),enabled:false,persona:false,methods:false,improvement:false,fixedRulesFile:null});
   assert.deepEqual(original.documents.map(doc => [doc.group, doc.path]), [
     ['persona','persona.md'], ['work','work.md'], ['methods','notes/style.md'],
@@ -83,6 +84,7 @@ test('maps declared domain and phase keys, methods and fixed rules to editable d
   }
   writeFileSync(join(dir, 'agent.toml'), text);
   const docs = files.list().documents;
+  assert.deepEqual(files.list().research,{enabled:true,domain:'source',phase:'mapping'});
   assert.deepEqual(files.list().rsi, {source:join(dir,'agent.toml'),enabled:true,persona:true,methods:true,improvement:true,fixedRulesFile:'fixed.md'});
   assert.deepEqual(docs.filter(doc => doc.group === 'domains').map(doc => doc.label), ['Source', 'Web', 'Mobile', 'Binary']);
   assert.equal(docs.filter(doc => doc.group === 'phases').length, 5);
@@ -93,6 +95,9 @@ test('maps declared domain and phase keys, methods and fixed rules to editable d
     assert.equal(readFileSync(join(dir, path), 'utf8'), next);
   }
   assert.equal(readFileSync(join(dir, 'agent.toml'), 'utf8'), text);
+  writeFileSync(join(dir,'agent.toml'),text.replaceAll('.md','.txt'));
+  assert.deepEqual(files.list().research,{enabled:true,domain:'source',phase:'mapping'},'Research state does not depend on Markdown filename extensions');
+  assert.equal(files.list().documents.length,0);
 });
 
 test('preserves bytes and permissions with an atomic save and rejects stale disk, binding and remapped files', t => {
