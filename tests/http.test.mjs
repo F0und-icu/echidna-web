@@ -138,7 +138,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   const refresh = await send('/api/composer',{...edit,revision:selection.revision},'PUT');
   assert.equal(refresh.status,200);
   const refreshed=await refresh.json();
-  assert.notEqual(refreshed.revision,selection.revision,'an explicit catalog reselection validates and imports its current selection');
+  assert.equal(refreshed.revision,selection.revision,'reselection still validates the catalog but unchanged capabilities do not create a new configuration generation');
   assert.deepEqual(refreshed.current,selection.current);assert.deepEqual(refreshed.providers,initial.providers);
   selection=refreshed;
   assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);

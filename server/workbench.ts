@@ -1,4 +1,5 @@
-import type {MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
+import {isAbsolute} from 'node:path';
+import type {AgentReload, MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
 import type {ComposerEdit, ComposerSettings} from '../shared/composer.js';
 import type {SettingsScope} from '../shared/settings.js';
 import type {Archive} from './storage/archive.js';
@@ -36,11 +37,17 @@ export class Workbench {
   private testingMcp = false;
   private queuedComposer: ComposerSettings | null = null;
   private control: Promise<unknown> = Promise.resolve();
+  agentReloadUrl: string | null = null;
+  private reloadRequest?: {state:AgentReload};
+  private applyingAgentReload = false;
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
       sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory) {
     this.events=new WorkspaceEvents(onChange);
-    this.runtime = new Runtime(binary, project, config, archive, this.events.changed,history);
+    this.runtime = new Runtime(binary, project, config, archive, () => {
+      this.advanceAgentReload();
+      this.events.changed();
+    },history);
     this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
     this.outputs = new CommandOutput(this.runtime.project);
     this.memory = this.configuredMemory(this.runtime.config);
@@ -52,6 +59,7 @@ export class Workbench {
 
   state(): WorkspaceState {
     return {...this.runtime.state(), queuedComposer:this.queuedComposer?.session === this.runtime.session ? this.queuedComposer : null,
+      agentReload:this.reloadRequest?.state ?? null,
       revision:this.events.revision, demo:this.demo,
       memory_identity:[this.runtime.agentId, this.runtime.effectiveScope]};
   }
@@ -68,6 +76,66 @@ export class Workbench {
     if (!current) throw new Conflict('Open a session first.');
     if (id !== current) throw new Conflict('The active session changed. Refresh the workspace.');
     return current;
+  }
+
+  async agentReload(id:unknown,manifest?:unknown) {
+    if(manifest!==undefined&&(typeof manifest!=='string'||!isAbsolute(manifest)||/[\r\n\0]/.test(manifest)||manifest.trim()!==manifest)) {
+      throw new BadRequest('Expected an absolute Agent manifest path without line breaks.');
+    }
+    // Registration performs no I/O and cannot wait behind catalog/doctor work or its own Turn.
+    const session=this.active(id);
+    const pending=this.reloadRequest;
+    if(pending&&pending.state.session===session&&(pending.state.status==='queued'||pending.state.status==='applying')) {
+      if(pending.state.manifest===(manifest??null))return {...pending.state};
+      throw new Conflict('An Agent reload is already pending for this Session.');
+    }
+    if(!this.runtime.acceptingCommands)throw new Conflict('This Session has no running CLI process accepting commands.');
+    this.reloadRequest={state:{session,manifest:(manifest as string|undefined)??null,status:'queued',message:'Agent reload queued for the next normal idle boundary.'}};
+    this.advanceAgentReload();
+    this.events.changed();
+    return {...this.reloadRequest.state};
+  }
+
+  agentReloadStatus(id:unknown) {
+    if(this.reloadRequest&&this.reloadRequest.state.session===id)return {...this.reloadRequest.state};
+    this.active(id);
+    return null;
+  }
+
+  private readyAgentReload() {
+    const request=this.reloadRequest;
+    if(!request||request.state.status!=='queued')return;
+    if(request.state.session!==this.runtime.session||!this.runtime.acceptingCommands||this.runtime.lastTurn==='cancelled'||this.runtime.lastTurn==='stopped'||
+        (this.runtime.ready&&this.runtime.turnInProgress)) {
+      request.state={...request.state,status:'cancelled',message:'Queued Agent reload cancelled: the Session changed, disconnected, or the Turn did not complete normally. Request a new reload after explicit recovery.'};
+      return;
+    }
+    if(this.runtime.ready&&!this.runtime.turnInProgress)return request;
+  }
+
+  private advanceAgentReload() {
+    if(!this.readyAgentReload()||this.applyingAgentReload)return;
+    this.applyingAgentReload=true;
+    void this.exclusive(()=>this.applyAgentReload()).finally(()=>{
+      this.applyingAgentReload=false;
+      this.advanceAgentReload();
+      this.events.changed();
+    });
+  }
+
+  // Called only while holding control, including by an input already ahead of the idle callback.
+  private async applyAgentReload() {
+    const request=this.readyAgentReload();
+    if(!request)return;
+    request.state={...request.state,status:'applying',message:'Agent reload sent; waiting for the native reply, binding and input boundary.'};
+    this.events.changed();
+    try {
+      const result=await this.runtime.reloadAgent(request.state.session,request.state.manifest);
+      request.state={...request.state,...result};
+    } catch(error) {
+      request.state={...request.state,status:'failed',message:errorMessage(error)};
+    } finally {this.events.changed();}
+    return request.state;
   }
 
   switch(id: string | null, reopen = false, expectedRevision?: string) {
@@ -185,22 +253,20 @@ export class Workbench {
     return edit ? this.exclusive(readOrEdit) : readOrEdit();
   }
 
-  models(id: unknown, provider: string) {
-    return this.exclusive(() => {
-      this.active(id);
-      return providerModels({binary:this.runtime.binary,project:this.runtime.project},this.sharedResources,provider);
-    });
+  models(id: unknown, provider: string, refresh = false) {
+    this.active(id);
+    return providerModels({binary:this.runtime.binary,project:this.runtime.project},this.sharedResources,provider,{refresh});
   }
 
   private async applyComposer(session: string) {
     const selection = this.queuedComposer;
     if (!selection || selection.session !== session) return;
-    // Apply only at an idle input boundary. A failed reopen stays visible and is not retried by the next send.
+    // Apply only at an idle input boundary. A rejected update stays visible and is not retried by the next send.
     this.queuedComposer = null;
-    try { await this.runtime.switch(session, true, selection.revision); }
+    try { await this.runtime.reloadModels(session, selection.revision); }
     catch (error) {
       this.events.changed();
-      throw new Conflict('Settings were saved. Reopening failed. Review the session in Configuration. ' + errorMessage(error), {cause:error});
+      throw new Conflict('Settings were saved, but the model update failed. Review the session in Configuration. ' + errorMessage(error), {cause:error});
     }
   }
 
@@ -216,6 +282,21 @@ export class Workbench {
   guidanceCatalog(session: unknown) {
     return this.exclusive(() => this.selectedGuidance(session).list());
   }
+
+  private agentInstructions() {
+    return agentContext({id:this.runtime.agentId,session:this.runtime.session,source:this.runtime.agentSource,
+      research:this.runtime.researchEnabled,memory:this.runtime.effectiveScope},
+    this.runtime.binary,this.runtime.project,this.runtime.configuration.info().path,this.modelRole,
+      this.modelRole==='chat'&&this.agentReloadUrl&&this.runtime.session?{url:this.agentReloadUrl,session:this.runtime.session}:null);
+  }
+
+  operatingGuide(session: unknown) {
+    return this.exclusive(() => {
+      this.active(session);
+      return {text:this.agentInstructions()};
+    });
+  }
+
   guidanceDocument(session: unknown, id: string, edit?: {text:string; revision:string}) {
     return this.exclusive(() => {
       const files = this.selectedGuidance(session);
@@ -227,6 +308,13 @@ export class Workbench {
     return this.exclusive(async () => {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
+      if(!text.trimStart().startsWith('/')) {
+        const reload=await this.applyAgentReload();
+        if(reload?.status==='rejected'||reload?.status==='failed') {
+          throw new Conflict('Task was not sent because the Agent reload '+
+            (reload.status==='rejected'?'was rejected: ':'could not be confirmed: ')+reload.message);
+        }
+      }
       await this.applyComposer(session);
       if(!text.trimStart().startsWith('/')) {
         const settings=await this.composer(session),applied=parseConfig(this.runtime.appliedConfiguration.bytes);
@@ -239,8 +327,7 @@ export class Workbench {
         text=withModelContext(text,{...settings,revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
           vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
             current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}},this.modelRole,
-          agentContext({id:this.runtime.agentId,session,source:this.runtime.agentSource,research:this.runtime.researchEnabled,memory:this.runtime.effectiveScope},
-            this.runtime.binary,this.runtime.project,this.runtime.configuration.info().path,this.modelRole));
+          this.agentInstructions());
       }
       await beforeInput?.();
       return this.runtime.send(text, image);

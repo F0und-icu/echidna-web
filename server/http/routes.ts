@@ -69,6 +69,10 @@ export function application(workbench: Workbench) {
     reply.code(error.statusCode ?? 500).send({error:error.message});
   });
   staticFiles(app);
+  app.addHook('onListen',async()=>{
+    const address=app.server.address();
+    if(address&&typeof address!=='string')workbench.agentReloadUrl='http://127.0.0.1:'+address.port+'/api/agent/reload';
+  });
   const shutdown = new AbortController();
   missionRoutes(app,workbench,shutdown.signal);
   configurationRoutes(app,'/api',()=>workbench,shutdown.signal);
@@ -86,6 +90,12 @@ export function application(workbench: Workbench) {
     return workbench.guidanceDocument(session, request.params.id, {text, revision});
   });
   app.get('/api/state', async () => workbench.state());
+  app.post('/api/agent/reload',request=>{
+    const input=payload(request.body);
+    if(Object.keys(input).some(key=>key!=='session'&&key!=='manifest'))throw new BadRequest('Expected only session and an optional absolute manifest path.');
+    return workbench.agentReload(input.session,input.manifest);
+  });
+  app.get<Query>('/api/agent/reload',request=>workbench.agentReloadStatus(first(request.query.session)));
   app.get<Query>('/api/usage/tasks', async request => workbench.taskUsage(first(request.query.session)));
   app.get<Query>('/api/usage/daily', async request => {
     const days = first(request.query.days) ?? '7', zone = first(request.query.time_zone) ?? 'UTC';
@@ -105,6 +115,7 @@ export function application(workbench: Workbench) {
   let closing = false;
   app.addHook('preClose', async () => {
     closing = true;
+    workbench.agentReloadUrl=null;
     shutdown.abort();
     workbench.runtime.beginShutdown();
     workbench.events.close();

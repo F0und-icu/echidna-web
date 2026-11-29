@@ -1,7 +1,7 @@
 import type {ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {realpathSync} from 'node:fs';
-import {basename} from 'node:path';
+import {realpathSync,statSync} from 'node:fs';
+import {basename,join} from 'node:path';
 import type {Archive} from '../storage/archive.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
@@ -41,6 +41,7 @@ export class Runtime {
   researchEnabled: boolean | null = null;
   effectiveScope: 'project' | 'agent' | 'none' | null = null;
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
+  turnInProgress = false;
   private known = new Set<string>();
   private display = new TurnDisplay();
   private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
@@ -49,6 +50,22 @@ export class Runtime {
   private child?: ChildProcessWithoutNullStreams;
   private reader?: Promise<void>;
   private running?: RunningConfiguration;
+  private runningSnapshot?: ConfigSnapshot;
+  private modelReload?: {
+    done:ReturnType<typeof deferred<void>>;
+    running:RunningConfiguration;
+    snapshot:ConfigSnapshot;
+    revision:string;
+    result?:{status:'applied'|'rejected';message:string};
+  };
+  private agentReload?: {
+    done:ReturnType<typeof deferred<{status:'applied'|'rejected';message:string}>>;
+    session:string;
+    agent:string|null;
+    manifest:string|null;
+    digest?:string;
+    result?:{status:'applied'|'rejected';message:string};
+  };
   private started = deferred<void>();
   private paste?: ReturnType<typeof deferred<boolean>>;
   private image?: ReturnType<typeof deferred<string | null>>;
@@ -79,7 +96,8 @@ export class Runtime {
   }
 
   get active() { return !!this.child && this.child.exitCode === null && this.child.signalCode === null && this.child.pid !== undefined; }
-  get ready() { return this.inputReady && this.active && !this.broken && !this.child!.stdin.writableEnded; }
+  get acceptingCommands() { return this.active && !this.broken && !this.closing && !this.child!.stdin.writableEnded; }
+  get ready() { return this.inputReady && this.acceptingCommands; }
 
   async discover() {
     const list = await jsonCommand(this.binary, this.project, this.config, ['session', 'list']);
@@ -139,6 +157,7 @@ export class Runtime {
       this.display = display;
       this.inputReady = this.broken = false;
       this.lastTurn = null;
+      this.turnInProgress = false;
       this.session = this.agentId = this.effectiveScope = this.appliedRevision = null;
       this.agentSource = this.researchEnabled = null;
       this.appliedSnapshot = undefined;
@@ -147,12 +166,13 @@ export class Runtime {
       this.samples.clear();
       this.started = deferred<void>();
       this.running = running;
+      this.runningSnapshot = snapshot;
       this.runId=randomUUID();
       try {
         // Shutdown can begin during export, previous-session cleanup or configuration setup.
         if (this.closing) throw new WorkspaceClosing();
         this.child = startChat(this.binary, this.project, running.config, id);
-        this.reader = this.observe(this.child, id, running, snapshot);
+        this.reader = this.observe(this.child, id);
         await this.started.promise;
       } catch (error) {
         await this.close();
@@ -167,6 +187,39 @@ export class Runtime {
         throw error;
       }
     });
+  }
+
+  reloadModels(session:string,expectedRevision:string) {
+    return this.exclusive(async()=>{
+      if(this.session!==session||!this.ready)throw new Conflict('Wait for this Session to be ready before applying model settings.');
+      const snapshot=this.configurations.snapshot(session);
+      if(this.configuration.revision(snapshot.bytes)!==expectedRevision)throw new Conflict('The saved settings changed before the models could be applied.');
+      const running=this.configurations.prepare(snapshot),done=deferred<void>();
+      this.modelReload={done,running,snapshot,revision:expectedRevision};
+      this.inputReady=false;
+      this.changed();
+      try {
+        await Promise.all([this.write('/model reload '+running.config+'\n'),done.promise]);
+      } finally {
+        this.modelReload=undefined;
+        if(this.running!==running)running.close();
+      }
+    });
+  }
+
+  reloadAgent(session:string,manifest:string|null) {
+    let result:{status:'applied'|'rejected';message:string};
+    return this.exclusive(async()=>{
+      if(this.session!==session||!this.ready)throw new Conflict('Wait for this Session to be ready before reloading its Agent.');
+      const done=deferred<{status:'applied'|'rejected';message:string}>();
+      this.agentReload={done,session,agent:this.agentId,manifest};
+      this.inputReady=false;
+      this.changed();
+      try {
+        const [,reply]=await Promise.all([this.writeInput('/agent reload'+(manifest===null?'':' '+manifest)),done.promise]);
+        result=reply;
+      } finally {this.agentReload=undefined;}
+    }).then(()=>result);
   }
 
   manageSession(input:SessionLifecycleInput,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
@@ -194,6 +247,7 @@ export class Runtime {
           this.session=this.agentId=this.effectiveScope=this.appliedRevision=null;
           this.appliedSnapshot=this.inheritAgent=undefined;this.file=undefined;this.display=new TurnDisplay();this.inputReady=false;
           this.lastTurn=null;
+          this.turnInProgress=false;
         }
         this.changed();
       }
@@ -224,7 +278,19 @@ export class Runtime {
     if (mode === 'paste' || mode === 'task') this.paste?.resolve(mode === 'paste');
     this.inputReady = false;
     if (mode !== 'task') return;
-    if (this.image) this.image.resolve(this.imageReply);
+    if(this.modelReload) {
+      const reload=this.modelReload;
+      if(!reload.result)throw new Error('Echidna did not confirm the model update.');
+      if(reload.result.status==='applied') {
+        const previous=this.running!;
+        this.running=reload.running;
+        this.runningSnapshot=this.appliedSnapshot=reload.snapshot;
+        this.appliedRevision=reload.revision;
+        previous.close();
+        reload.done.resolve();
+      } else reload.done.reject(new Conflict(reload.result.message));
+      this.inputReady=true;
+    } else if (this.image) this.image.resolve(this.imageReply);
     else if (this.binding === 'needed') {
       this.binding = 'waiting';
       await this.write('/agent\n');
@@ -232,10 +298,30 @@ export class Runtime {
     else {
       this.inputReady = true;
       this.started.resolve();
+      const reload=this.agentReload;
+      if(reload) {
+        if(this.session!==reload.session)throw new Error('Echidna changed the Session during Agent reload.');
+        if(!reload.result)throw new Error('Echidna did not confirm the Agent reload.');
+        if(reload.result.status==='applied'&&(this.binding!=='known'||this.agentId!==reload.agent)) {
+          throw new Error('Echidna confirmed a different Agent binding after reload.');
+        }
+        reload.done.resolve(reload.result);
+      }
     }
   }
 
   private message(text: string) {
+    if(this.agentReload&&this.binding==='needed') {
+      const message=text.replace(/\n+$/, '');
+      const applied=/^Agent `([^`]+)` reloaded at definition `([^`]+)`; ProviderSession rebuilt\. No model request or Tool execution was started\. Enter a new instruction\.$/.exec(message);
+      if(applied&&applied[1]===this.agentReload.agent) {
+        this.agentReload.result={status:'applied',message};
+        this.agentReload.digest=applied[2];
+      } else if(message.startsWith('Agent reload rejected:')||message.startsWith('Agent change rejected:')||
+          message.startsWith('Agent changes require ')||refusals.has(message)) {
+        this.agentReload.result={status:'rejected',message};
+      }
+    }
     if (this.image) this.imageReply = text.replace(/\n+$/, '');
     else if ((this.binding === 'waiting' || this.binding === 'needed') && refusals.has(text.replace(/\n$/, ''))) {
       this.agentId = this.effectiveScope = null;
@@ -258,6 +344,14 @@ export class Runtime {
       if(source.kind==='builtin'&&source.template!=='research'&&source.template!=='technical_writing')throw new Error('Unknown built-in Agent template.');
       this.agentSource = source.kind==='local' ? {kind:'local',manifest_path:stringField(source,'manifest_path')}
         : {kind:'builtin',template:source.template as 'research'|'technical_writing'};
+      const reload=this.agentReload;
+      if(reload?.result?.status==='applied') {
+        if(stringField(record,'definition_digest')!==reload.digest)throw new Error('Echidna reported a different definition digest after Agent reload.');
+        if(reload.manifest!==null) {
+          const manifest=realpathSync(statSync(reload.manifest).isDirectory()?join(reload.manifest,'agent.toml'):reload.manifest);
+          if(this.agentSource.kind!=='local'||this.agentSource.manifest_path!==manifest)throw new Error('Echidna reported a different Agent source after reload.');
+        }
+      }
       this.researchEnabled = record.research_enabled;
       if (this.inheritAgent) {
         const manifest = this.agentSource.kind === 'local' ? this.agentSource.manifest_path : null;
@@ -274,10 +368,11 @@ export class Runtime {
     this.inheritAgent = undefined;
   }
 
-  private async record(row: Record<string, unknown>, expected: string | null, running: RunningConfiguration, snapshot: ConfigSnapshot) {
+  private async record(row: Record<string, unknown>, expected: string | null) {
     if (row.v !== 1) throw new Error('Unsupported Echidna display version ' + row.v + '.');
     switch (row.type) {
       case 'session': {
+        const snapshot=this.runningSnapshot!;
         const id = stringField(row, 'session_id');
         if (this.session === null && expected !== null && id !== expected) throw new Error('Echidna resumed a different session.');
         const cliSwitched = this.session !== null && this.session !== id;
@@ -291,6 +386,7 @@ export class Runtime {
           this.appliedRevision = null;
         } else this.bindConfiguration(id, snapshot);
         this.session = id;
+        this.turnInProgress = false;
         this.agentId = this.effectiveScope = null;
         this.agentSource = this.researchEnabled = null;
         this.binding = 'needed';
@@ -300,11 +396,22 @@ export class Runtime {
         break;
       }
       case 'input': await this.input(stringField(row, 'mode')); break;
+      case 'model_reload': {
+        const reload=this.modelReload;
+        if(!reload||reload.result||row.session_id!==this.session||(row.status!=='applied'&&row.status!=='rejected')) {
+          throw new Error('Unexpected Echidna model update acknowledgement.');
+        }
+        const selected=(row.status==='applied'?reload.running:this.running!).selections.get('primary')!;
+        if(row.model!==selected.model||row.reasoning_effort!==selected.effort)throw new Error('Echidna confirmed a different model selection.');
+        reload.result={status:row.status,message:stringField(row,'message')};
+        break;
+      }
       case 'message': this.message(stringField(row, 'text')); break;
       case 'sample': {
         const role=stringField(row,'role'),state=stringField(row,'state'),requestId=numberField(row,'request_id');
         this.display.sample(role,requestId,state);
         if(state==='started'){
+          if(role==='primary'||role==='task selection')this.turnInProgress=true;
           if(this.samples.has(requestId))throw new Error('Native request ID is already active.');
           this.samples.set(requestId,{id:this.archive.addRequest(this.session!,role,state,now()),session:this.session!,role});
         }else{
@@ -336,14 +443,14 @@ export class Runtime {
       }
       case 'usage': {
         const role = stringField(row, 'role');
-        this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), running.selections.get(role)?.model);
+        this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), this.running!.selections.get(role)?.model);
         break;
       }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
       case 'turn': {
         const state=stringField(row,'state');
         if(state==='completed'||state==='cancelled'||state==='stopped'){
-          this.finishUnknownSamples();this.lastTurn=state;
+          this.finishUnknownSamples();this.lastTurn=state;this.turnInProgress=false;
         }
         this.display.turn(state);
         break;
@@ -360,7 +467,7 @@ export class Runtime {
     this.changed();
   }
 
-  private async observe(child: ChildProcessWithoutNullStreams, expected: string | null, running: RunningConfiguration, snapshot: ConfigSnapshot) {
+  private async observe(child: ChildProcessWithoutNullStreams, expected: string | null) {
     // Node emits 'error' as well as invoking individual stdin write callbacks for a broken pipe.
     child.stdin.on('error', () => {});
     const exited = childExit(child).then(({code, signal}) => signal ?? code, error => errorMessage(error));
@@ -372,7 +479,7 @@ export class Runtime {
     })();
     let detail: string | undefined;
     try {
-      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected, running, snapshot);
+      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected);
     } catch (error) {
       detail = 'Cannot read Echidna display: ' + errorMessage(error);
       this.broken = true;
@@ -397,9 +504,12 @@ export class Runtime {
     this.paste?.resolve(false);
     this.image?.resolve(null);
     try {
-      running.close();
+      this.running?.close();
     } finally {
       this.running = undefined;
+      this.runningSnapshot = undefined;
+      this.modelReload?.done.reject(new Error(detail ?? diagnosis ?? 'Echidna exited before confirming the model update.'));
+      this.agentReload?.done.reject(new Error(detail ?? diagnosis ?? 'Echidna exited before confirming the Agent reload.'));
       this.started.reject(this.closing && status === 0 && !detail ? new WorkspaceClosing() :
         new Error(detail ?? diagnosis ?? 'Echidna exited before startup (status ' + status + ').'));
       this.changed();
@@ -410,12 +520,15 @@ export class Runtime {
     return this.exclusive(async () => {
       if (typeof input !== 'string' || !input.trim()) throw new BadRequest('Enter a message.');
       const text = input.replaceAll('\r\n', '\n');
+      // The picker owns the saved/applied revision handshake for this command.
+      if(text.trimStart().startsWith('/model reload'))throw new BadRequest('Use the model picker to apply model settings in this workbench.');
       if (text.includes('\r') || text === '/paste' || (text.includes('\n') && text.split('\n').includes('/end'))) {
         throw new BadRequest('This message cannot be framed as one Echidna input.');
       }
       if (image && text.trimStart().startsWith('/')) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
       if (!this.ready) throw new Conflict('Echidna is not ready for input.');
       if(!text.trimStart().startsWith('/')||text.trim()==='/resume')this.lastTurn = null;
+      if(text.trim()==='/resume')this.turnInProgress=false;
       this.inputReady = false;
       this.changed();
       let mayHaveImage = !!image;
@@ -463,6 +576,7 @@ export class Runtime {
       this.agentId = this.effectiveScope = null;
     }
     this.display.user(text, imageName);
+    if(!text.trimStart().startsWith('/'))this.turnInProgress=true;
     if (!text.startsWith('/')) this.archive.title(this.session!, withoutModelContext(text));
     await this.write(data);
     this.changed();
@@ -473,6 +587,7 @@ export class Runtime {
     // An HTTP request may be waiting for this child's next prompt. EOF releases
     // it and lets an already executing turn finish with the configuration and archive open.
     this.child?.stdin.end();
+    this.changed();
   }
 
   interrupt() {
@@ -483,6 +598,7 @@ export class Runtime {
 
   async close() {
     this.child?.stdin.end();
+    this.changed();
     await this.reader;
     this.child = this.reader = undefined;
     if (this.running) {

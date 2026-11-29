@@ -345,13 +345,14 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       void api<GuidanceCatalog>(endpoint('/api/guidance?session=' + encodeURIComponent(session))).then(catalog => {
         const {rsi} = catalog;
         view.replaceChildren(node('h3', '', catalog.name));
-        for (const [label, enabled] of [['RSI',rsi.enabled], ['Persona changes',rsi.persona], ['Method changes',rsi.methods], ['Active improvement',rsi.improvement]] as const) {
+        view.append(node('p', '', 'Persona and method source files can be updated and reloaded without enabling RSI. The settings below belong to the separate native RSI proposal and experiment workflow.'));
+        for (const [label, enabled] of [['RSI',rsi.enabled], ['RSI persona changes',rsi.persona], ['RSI method changes',rsi.methods], ['Active improvement',rsi.improvement]] as const) {
           const row = node('div', 'config-row');
           row.append(node('span', 'config-caption', label), node('strong', '', enabled ? 'Enabled' : 'Disabled'));
           view.append(row);
         }
         view.append(node('p', '', rsi.source ? 'Source: ' + rsi.source : 'Source: built-in Agent definition (read-only).'),
-          node('p', '', 'Edit [rsi] in the Agent definition to change these switches, then use a new session. Reopening or /agent reload keeps the existing session’s RSI binding.'));
+          node('p', '', 'Edit [rsi] in the Agent definition. Changing RSI availability or active improvement requires a new Session; compatible source revisions use /agent reload. The native result determines whether a change was applied.'));
         if (rsi.fixedRulesFile) view.append(node('p', '', 'Fixed rules: ' + rsi.fixedRulesFile));
       }).catch(cause => { view.textContent = cause instanceof Error ? cause.message : String(cause); });
       return;

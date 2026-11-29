@@ -135,7 +135,9 @@ export async function missionResearchGuidanceChecks(workspace:Page,screenshots?:
   assert.ok((await workspaceState(workspace)).demo,'Research presentation uses only the offline demo');
   const main=snapshot.workers.find(worker=>worker.commander)!,child=snapshot.workers.find(worker=>!worker.commander)!;
   assert.ok(main&&child,'the offline mission supplies main and child identities');
-  const page=await workspace.context().newPage(),errors:string[]=[];let enabled=false,researchMarkdown=true,mutations=0;
+  const page=await workspace.context().newPage(),errors:string[]=[];
+  let enabled=false,researchMarkdown=true,mutations=0,builtin=false,sourceUnavailable=false,documentUnavailable=false;
+  let delayGuide:Promise<void>|undefined,guideEntered:(()=>void)|undefined;
   page.on('pageerror',error=>errors.push(error.message));
   const entries:GuidanceEntry[]=[
     {id:'persona',group:'persona',label:'Persona',path:'persona.md'},
@@ -144,13 +146,20 @@ export async function missionResearchGuidanceChecks(workspace:Page,screenshots?:
     ...['source','web','mobile','binary'].map(id=>({id:'domain-'+id,group:'domains' as const,label:id[0].toUpperCase()+id.slice(1),path:'domains/'+id+'.md'})),
     ...['mapping','hypothesis','experiment','verification','evidence_curation'].map(id=>({id:'phase-'+id,group:'phases' as const,label:id[0].toUpperCase()+id.slice(1).replaceAll('_',' '),path:'phases/'+id+'.md'})),
   ];
-  await page.route('**/api/missions/guidance?**',route=>{
-    const id=new URL(route.request().url()).searchParams.get('document');
+  await page.route('**/api/missions/guidance?**',async route=>{
+    const query=new URL(route.request().url()).searchParams,id=query.get('document');
+    if(query.get('operating')==='true'){
+      guideEntered?.();await delayGuide;
+      return route.fulfill({json:{text:'# '+query.get('worker')+' platform guide\n\nUse **observed tools** and `/agent reload`.\n'}});
+    }
+    if(sourceUnavailable)return route.fulfill({status:500,json:{error:'Fixture source catalog unavailable.'}});
     if(id){const entry=entries.find(entry=>entry.id===id)!;
+      if(documentUnavailable&&id==='work')return route.fulfill({status:500,json:{error:'Fixture work source unavailable.'}});
       const doc:GuidanceDocument={id,path:entry.path,text:'# '+entry.label+'\n\nUse **observed evidence** with `source.md`.\n',revision:'research-fixture'};
       return route.fulfill({json:doc});}
-    const catalog:GuidanceCatalog={name:'Research source fixture',builtin:false,
-      rsi:{source:null,enabled:false,persona:false,methods:false,improvement:false,fixedRulesFile:null},
+    const rsiEnabled=enabled&&!builtin;
+    const catalog:GuidanceCatalog={name:'Research source fixture',builtin,
+      rsi:{source:null,enabled:rsiEnabled,persona:rsiEnabled,methods:rsiEnabled,improvement:rsiEnabled,fixedRulesFile:null},
       research:enabled?{enabled:true,domain:'source',phase:'mapping'}:{enabled:false,domain:null,phase:null},
       documents:enabled&&researchMarkdown?entries:entries.filter(entry=>entry.group!=='domains'&&entry.group!=='phases')};
     return route.fulfill({json:catalog});
@@ -163,15 +172,21 @@ export async function missionResearchGuidanceChecks(workspace:Page,screenshots?:
   try {
     await page.goto('/missions/instructions?'+new URLSearchParams({worker:child.id,session:child.session!,mission:snapshot.missions.at(-1)!.id}));
     await reader.locator('.mission-research-status').filter({hasText:'Research is not enabled in this source definition.'}).waitFor();
-    assert.deepEqual(await categories.getByRole('button').allTextContents(),['Persona','Work','Methods']);
+    assert.deepEqual(await categories.getByRole('button').allTextContents(),['Operating guide','Persona','Work','Methods']);
+    assert.equal(await reader.locator('.mission-source-rsi summary').innerText(),'Source RSI disabled');
     assert.ok(await files.isHidden(),'a category with one source does not add a redundant file row');
     assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0);
     await categories.getByRole('button',{name:'Methods',exact:true}).click();
     await files.getByRole('button',{name:'methods.md',exact:true}).click();await body.getByRole('heading',{name:'methods.md',exact:true}).waitFor();
     enabled=true;await identity(main.id).click();
     await reader.locator('.mission-research-status').filter({hasText:'Research source enabled'}).waitFor();
-    assert.deepEqual(await categories.getByRole('button').allTextContents(),['Persona','Work','Methods','Domains','Phases']);
-    assert.equal(await categories.locator('button .icon').count(),5);
+    assert.deepEqual(await categories.getByRole('button').allTextContents(),['Operating guide','Persona','Work','Methods','Domains','Phases']);
+    assert.equal(await categories.locator('button .icon').count(),6);
+    const rsi=reader.locator('.mission-source-rsi');
+    assert.equal(await rsi.locator('summary').innerText(),'Source RSI enabled');
+    await rsi.locator('summary').click();
+    assert.match(await rsi.innerText(),/Persona: enabled · Methods: enabled · Active improvement: enabled/);
+    assert.match(await rsi.innerText(),/current Session binding may differ/);
     assert.equal(await reader.locator('select').count(),0);
     await categories.getByRole('button',{name:'Domains',exact:true}).click();await files.getByRole('button',{name:'Source',exact:true}).waitFor();
     assert.equal(await files.getByRole('button').count(),4);
@@ -197,6 +212,42 @@ export async function missionResearchGuidanceChecks(workspace:Page,screenshots?:
     assert.equal(await categories.getByRole('button',{name:'Domains',exact:true}).count(),0);
     assert.equal(await categories.getByRole('button',{name:'Phases',exact:true}).count(),0,
       'enabled Research with non-Markdown resources is not mislabeled as disabled');
+    const operating=categories.getByRole('button',{name:'Operating guide',exact:true});
+    documentUnavailable=true;
+    await categories.getByRole('button',{name:'Work',exact:true}).click();
+    await body.getByText('Fixture work source unavailable.',{exact:true}).waitFor();
+    await operating.click();
+    await body.getByRole('heading',{name:main.id+' platform guide',exact:true}).waitFor();
+    assert.equal(await body.locator('strong').innerText(),'observed tools');
+    assert.equal(await body.locator('code').innerText(),'/agent reload');
+    assert.match(await reader.locator('.mission-source-caption').innerText(),/not a historical request or loaded Agent instructions/);
+    assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0);
+    assert.equal(await reader.locator('input,textarea,form').count(),0);
+    await screenshot(page,screenshots,'mission-operating-guide-mobile.png');
+    sourceUnavailable=true;
+    await identity(child.id).click();
+    await reader.getByText('Could not read Agent sources. Fixture source catalog unavailable.',{exact:true}).first().waitFor();
+    await operating.click();
+    await body.getByRole('heading',{name:child.id+' platform guide',exact:true}).waitFor();
+    assert.equal(await categories.getByRole('button').count(),1,'source errors leave the platform entry available without fabricated source files');
+    assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0);
+    sourceUnavailable=documentUnavailable=false;builtin=true;
+    await identity(main.id).click();await body.getByRole('heading',{name:'Persona',exact:true}).waitFor();
+    assert.equal(await reader.getByRole('button',{name:'Edit source',exact:true}).count(),0,'built-in main instructions remain read only');
+    await rsi.locator('summary').click();
+    assert.match(await rsi.innerText(),/external Agent definition and start a new Session/);
+    let releaseGuide!:()=>void;
+    delayGuide=new Promise<void>(resolve=>{releaseGuide=resolve;});
+    const entered=new Promise<void>(resolve=>{guideEntered=resolve;});
+    try{
+      await operating.click();await entered;
+      await identity(child.id).click();await body.getByRole('heading',{name:'Persona',exact:true}).waitFor();
+      const replied=page.waitForResponse(response=>new URL(response.url()).searchParams.get('operating')==='true');
+      releaseGuide();await(await replied).finished();
+      assert.equal(await body.getByRole('heading',{name:main.id+' platform guide',exact:true}).count(),0,
+        'late platform guidance cannot replace the selected child Session');
+      assert.equal(await body.getByRole('heading',{name:'Persona',exact:true}).count(),1);
+    }finally{releaseGuide();delayGuide=undefined;guideEntered=undefined;}
     assert.equal(mutations,0,'browsing Research sources or opening the main editor does not change a Session');
     assert.deepEqual(errors,[]);
   }finally{await page.close();}

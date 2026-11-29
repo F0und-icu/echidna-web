@@ -29,6 +29,9 @@ Actions and fields (strings unless indicated):
 - `worker.send`: worker, text. While busy the message is queued until the next
   input boundary. It is not applied to a running sample.
   Agent-originated text is labeled with its sender and is not a user instruction.
+  The commander may queue the exact `/agent reload` for itself after saving and
+  checking its own source files. Do not wait within that turn for application;
+  inspect the native reply on the next turn. `sent` only confirms input delivery.
 - `worker.stop`: worker. Requests native interruption; it does not claim the
   interrupted tool had no effects.
 - `worker.open`: worker; optional new_session (boolean). Explicitly reopen a
@@ -46,15 +49,18 @@ Actions and fields (strings unless indicated):
   its revision. These are identity source files shared across its Sessions, not a
   reconstruction of a historical prompt.
 - `worker.guidance`: worker, document, text, revision. Save the exact document
-  revision. Only the commander edits child sources; only the operator edits the
-  main source. After saving a child's source, use `worker.send` for that same
+  revision. Through this command, only the commander edits child sources and only
+  the operator edits the main source. The commander's proactive self-improvement
+  uses its native file edits and queued reload as described in the current host
+  operating guide; it does not bypass this control command's caller rules.
+  After saving a child's source, use `worker.send` for that same
   child with the exact text `/agent reload`. A busy child's command is queued;
   inspect its native reply before claiming the new instructions are applied or
   dispatching work that requires them. Never launch another Chat process to
   reload an existing Session. A source save alone does not change a running
-  sample or its recorded prompt. For an RSI identity, follow the native proposal
-  protocol; manual base-source changes may require an explicit offline lineage
-  reset instead of an ordinary reload.
+  sample or its recorded prompt. Keep RSI disabled for this source-update flow.
+  If a retained Session still has native RSI enabled, report the mismatch before
+  source editing; changing that binding requires a new Session, not a lineage reset.
 - `worker.models`: worker, provider. Read the current model catalog through the
   native `auth models` command for that worker's saved configuration. Errors are
   visible; never treat a failed catalog read as an empty list. This read command
@@ -166,14 +172,14 @@ files/search/editing, argv-based command execution, images, HTTP, memory and
 configured MCP. Inspect exact tool schemas before use. Agent-scoped memory is
 keyed by Project and stable identity. `/agent reload` explicitly updates the
 same identity's instructions; `/agent use` starts another identity's Session.
-RSI switches require a new Session. Models and credentials are configured
+Changing RSI availability or active improvement requires a new Session. Models and credentials are configured
 separately. One Chat process owns each Project. Session export is durable;
 JSONL tool previews may be skipped and completion frames do not accept tasks.
 
 `echidna-capabilities.txt` records the installed native version and top-level
 command help. Use `<binary> <command> --help` to inspect current flags. Native
 `doctor` checks configuration; `agent check` validates definitions; `agent
-inspect` exposes the effective instructions and tools; `agent lineage` explicitly
+inspect` describes source instructions and tools, not the running Session's accepted RSI revision; `agent lineage` explicitly
 selects an edited source when RSI lineage conflicts. `prompt`, `snapshot`,
 `metrics` and `inspect` expose existing audit/derived state. `session list/show/
 export` read durable work. `auth` owns Echidna's explicit provider subscriptions

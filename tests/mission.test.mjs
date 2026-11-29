@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -109,6 +109,19 @@ test('mission shares available resources and keeps each Session selection with i
   await f.send({action:'worker.configure',worker:specialist.id,selection:{revision:child.revision,provider:child.provider,model:'forbidden-operator-edit',effort:'low'}},409);
   for(const action of ['worker.open','worker.stop','worker.send'])await f.send({action,worker:specialist.id,text:'Bypass the main Session'},409);
   const childCatalog=await f.get('/api/missions/guidance?worker='+specialist.id);
+  const beforeGuide=await f.board();
+  const childGuide=await f.get('/api/missions/guidance?worker='+specialist.id+'&operating=true');
+  assert.match(childGuide.text,/The commander manages your source instructions/);
+  const mainGuide=await f.get('/api/missions/guidance?worker=commander&operating=true');
+  assert.match(mainGuide.text,/You manage child identities/);
+  assert.deepEqual((await f.board()).workers.map(w=>w.session),beforeGuide.workers.map(w=>w.session));
+  const missing=specialist.definition+'.missing';
+  await rename(specialist.definition,missing);
+  try {
+    const unavailable=await f.get('/api/missions/guidance?worker='+specialist.id+'&operating=true');
+    assert.match(unavailable.text,/ENOENT/);
+  } finally {await rename(missing,specialist.definition);}
+  await f.get('/api/missions/guidance?worker=missing&operating=true',400);
   assert.deepEqual(await f.send({action:'worker.guidance.read',worker:specialist.id}),childCatalog);
   const childDoc=await f.get('/api/missions/guidance?worker='+specialist.id+'&document='+childCatalog.documents[0].id);
   await f.send({action:'worker.guidance',worker:specialist.id,document:childDoc.id,text:childDoc.text+'\nUnwanted operator change.',revision:childDoc.revision},409);
@@ -202,6 +215,39 @@ test('dependencies and shared resources serialize work; returned reports retain 
   await f.send({action:'report.review',report:b.report.id,decision:'accepted',review:'The revised evidence meets the criterion.'});
   await f.wait(state=>state.items.find(i=>i.id===second.id).state==='awaiting_report');
   const board=await f.board();assert.equal(board.attempts.length,3);assert.equal(board.reports[0].decision,'returned');
+});
+
+test('commander queues its own prompt reload from a native tool without waiting for its current turn',options,async t=>{
+  const marker='COMMANDER_RELOAD_ACCEPTANCE: verify the exported result before reporting.';
+  const observed=[];
+  const events=(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    observed.push(wire);
+    if(observed.length!==1)return response(n,'Completed the current turn.');
+    const script=`const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+const c=JSON.parse(fs.readFileSync('command-context.json','utf8'));
+const board=JSON.parse(cp.execFileSync(c.argv[0],[...c.argv.slice(1),'status'],{encoding:'utf8'}));
+const worker=board.workers.find(w=>w.id===c.worker);
+fs.appendFileSync(path.join(path.dirname(worker.definition),'persona.md'),'\\n'+${JSON.stringify(marker)}+'\\n');
+cp.execFileSync(${JSON.stringify(binary)},['--config',worker.config,'agent','check',worker.definition]);
+fs.writeFileSync('reload.json',JSON.stringify({operation_id:require('node:crypto').randomUUID(),action:'worker.send',worker:'commander',text:'/agent reload'}));
+console.log(cp.execFileSync(c.argv[0],[...c.argv.slice(1),'command','--file',path.resolve('reload.json')],{encoding:'utf8'}));`;
+    return [{type:'response.output_item.done',item:{type:'function_call',call_id:'commander-self-reload',name:'run_command',
+      arguments:JSON.stringify({argv:[process.execPath,'-e',script]})}},response(n,'')[1]];
+  };
+  const f=await fixture(t,events);await f.mission();
+  const queued=await f.wait(board=>board.inbox.some(message=>message.worker==='commander'&&message.text==='/agent reload'));
+  const session=queued.workers.find(worker=>worker.id==='commander').session;
+  await f.wait(board=>board.workers.find(worker=>worker.id==='commander').ready&&board.inbox.some(message=>message.text==='/agent reload'&&message.state==='sent'));
+  const before=await f.get('/api/missions/inspect?worker=commander');
+  assert.equal(before.session,session);
+  assert.ok(before.messages.some(message=>/Agent `commander` reloaded at definition/.test(message.text)),'the native reply confirms application');
+  const count=observed.length;
+  assert.equal(count,2,'the reload itself sends no model request');
+  await f.send({action:'worker.send',worker:'commander',text:'Confirm the updated working method.'});
+  await f.wait(board=>board.workers.find(worker=>worker.id==='commander').ready&&observed.length>count);
+  assert.ok(JSON.stringify(observed.at(-1)).includes(marker),'the next request uses the updated source');
+  assert.equal((await f.get('/api/missions/inspect?worker=commander')).session,session);
 });
 
 test('real commander and worker invoke the control CLI through native tools',options,async t=>{

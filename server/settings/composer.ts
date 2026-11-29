@@ -109,7 +109,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       if (id !== profile.vision && mapping.tool_call && (profile.vision_mode !== 'primary_direct' || mapping.image_input)) {
         providers.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
       }
-      if (id !== profile.primary && mapping.image_input && mapping.structured_output) secondary.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
+      if (id !== profile.primary && mapping.image_input) secondary.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
     }
     const {primaryImage, selection} = configuredVision(config, profile);
     function retained(id:string,list:ComposerProvider[]) {
@@ -138,9 +138,10 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     provider.model=model;
     if(nextEffort===null)delete mapping.reasoning_effort;
     else mapping.reasoning_effort=nextEffort;
+    const previous=Object.hasOwn(all,selected.id)?configTable(all[selected.id]):undefined;
+    const previousMapping=previous?configTable(mappings[String(previous.capability_mapping)]):undefined;
     // Imported connections use this Session's generations and never overwrite another provider's mapping.
-    if(Object.hasOwn(all,selected.id)) {
-      const previous=configTable(all[selected.id]),previousMapping=configTable(mappings[String(previous.capability_mapping)]);
+    if(previous&&previousMapping) {
       if(!selected.catalog&&isDeepStrictEqual(providerMeaning(provider,mapping),providerMeaning(previous,previousMapping)))return false;
       if(BigInt(previous.generation as number|bigint)>BigInt(provider.generation as number|bigint))provider.generation=previous.generation;
       if(BigInt(previousMapping.version as number|bigint)>BigInt(mapping.version as number|bigint))mapping.version=previousMapping.version;
@@ -155,6 +156,13 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       provider.model=model;
       if(nextEffort===null)delete imported.reasoning_effort;
       else imported.reasoning_effort=nextEffort;
+    }
+    // A fresh catalog may update capabilities, but unchanged semantics do not need a new runtime generation.
+    if(previous&&previousMapping&&isDeepStrictEqual(providerMeaning(provider,configTable(mappings[String(provider.capability_mapping)])),
+      providerMeaning(previous,previousMapping))) {
+      delete mappings[String(provider.capability_mapping)];
+      all[selected.id]=previous;
+      return false;
     }
     return true;
   }

@@ -1,6 +1,8 @@
 export type GuidanceGroup = 'persona' | 'work' | 'methods' | 'domains' | 'phases' | 'rules';
 export type AgentSource = {kind:'builtin';template:'research'|'technical_writing'} | {kind:'local';manifest_path:string};
 
+export interface OperatingGuide {text: string}
+
 export interface GuidanceEntry {
   id: string;
   group: GuidanceGroup;

@@ -20,11 +20,17 @@ export interface MemoryDoc {
   path: string; documents: string[]; text: string; revision: string; reason?: string;
 }
 export interface MemoryWrite { scope: MemoryScope; session: string | null; revision: string; text: string }
+export interface AgentReload {
+  session: string; manifest: string | null;
+  status: 'queued' | 'applying' | 'applied' | 'rejected' | 'cancelled' | 'failed';
+  message: string;
+}
 export interface WorkspaceState {
   project: string; session: string | null; connected: boolean; ready: boolean;
   composer: ComposerSelection | null;
   vision: VisionSelection | null;
   queuedComposer: ComposerSettings | null;
+  agentReload: AgentReload | null;
   sessions: SessionSummary[]; messages: Message[]; requests: RequestSummary[]; usage: Usage[];
   revision: number; demo: boolean; memory_identity: [string | null, string | null];
 }

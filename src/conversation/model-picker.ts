@@ -1,11 +1,14 @@
 import type {ComposerEdit, ComposerSettings} from '../../shared/composer.js';
-import {node} from '../dom.js';
-import {modelOptions,readModelCatalogs,type ModelRole} from './model-options.js';
+import {icon,node} from '../dom.js';
+import {modelOptions,readModelCatalogs,type ModelRole,type CatalogRead} from './model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 
 export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => void, refresh: () => Promise<void>, showError: (error:unknown) => void,
-    source: {id:string; read:(target:string)=>Promise<ComposerSettings>; models:(target:string,provider:string)=>Promise<CatalogModel[]>; save:(target:string,edit:ComposerEdit)=>Promise<unknown>; configure?:(target:string)=>void}) {
+    source: {id:string; read:(target:string)=>Promise<ComposerSettings>; models:(target:string,provider:string,refresh:boolean)=>Promise<CatalogModel[]>; save:(target:string,edit:ComposerEdit)=>Promise<unknown>; configure?:(target:string)=>void}) {
   const panel = node('div', 'composer-picker'), title = node('h3'), fields = node('div', 'picker-fields'), status = node('p');
+  const header=node('div','picker-heading'),reload=node('button','picker-refresh');
+  reload.type='button';reload.title='Refresh models';reload.setAttribute('aria-label','Refresh models');reload.append(icon('refresh'));
+  header.append(title,reload);
   panel.popover = 'auto';
   panel.id = source.id;
   panel.tabIndex = -1;
@@ -13,7 +16,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-labelledby', title.id);
   status.setAttribute('role', 'status');
-  panel.append(title, fields, status);
+  panel.append(header, fields, status);
   root.append(panel);
   let anchor: HTMLButtonElement | undefined, load = 0;
 
@@ -43,28 +46,33 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     if (Object.hasOwn(keys, event.key)) { event.preventDefault(); buttons[keys[event.key]].focus(); }
   };
   const close = () => panel.hidePopover();
-  return {close, async open(button: HTMLButtonElement, target: string, role: ModelRole) {
-    if (panel.matches(':popover-open')) {
-      close();
-      if (anchor === button) return;
-    }
-    const request = ++load;
-    anchor = button;
-    title.textContent = role === 'text' ? 'Text model' : 'Vision model';
-    fields.replaceChildren();
+  async function populate(button:HTMLButtonElement,target:string,role:ModelRole,force:boolean) {
+    const request=++load;
+    reload.disabled=true;fields.inert=true;
+    reload.onclick=()=>{void populate(button,target,role,true);};
     status.textContent = 'Reading model settings…';
-    button.setAttribute('aria-expanded', 'true');
-    panel.showPopover();
-    panel.focus({preventScroll:true});
-    position();
     try {
       const doc = await source.read(target);
       if (request !== load) return;
-      status.textContent='Reading available models…';
-      const catalogs=await readModelCatalogs(doc,role,provider=>source.models(target,provider));
-      if (request !== load) return;
+      let catalogs:CatalogRead,saving=false;
+      reload.disabled=false;
+      function render(next:CatalogRead) {
+        catalogs=next;
+        if(request!==load||saving)return;
+        const top=panel.scrollTop;
+        modelOptions(fields,doc,role,save,close,catalogs,source.configure&&(()=>source.configure!(target)));
+        fields.inert=doc.pendingReopen;
+        status.textContent=doc.pendingReopen?'Open Configuration to apply your saved settings first.':next.pending.size
+          ? 'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.'
+          : Object.keys(next.errors).length?'Some catalogs could not be loaded. Refresh models to retry; other connections remain available.'
+          : doc.queued?'Saved for your next message. The current task keeps its models.':'Changes apply to your next message. Reasoning levels follow each model’s catalog.';
+        panel.scrollTop=top;position();
+        if(!fields.inert&&document.activeElement===panel)fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
+      }
       async function save(edit: ComposerEdit) {
         const control = document.activeElement;
+        let failure:string|undefined;
+        saving=true;reload.disabled=true;
         fields.inert = true;
         status.textContent = 'Saving model settings…';
         busy(true);
@@ -72,25 +80,35 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           await source.save(target,edit);
           if (request === load) close();
         } catch (error) {
-          if (request === load) status.textContent = error instanceof Error ? error.message : String(error);
+          if (request === load) status.textContent = failure = error instanceof Error ? error.message : String(error);
           else showError(error);
         } finally {
           await refresh();
           busy(false);
           if (request === load) {
-            fields.inert = false;
+            saving=false;reload.disabled=false;render(catalogs);
+            if(failure)status.textContent=failure;
             if (control instanceof HTMLElement) control.focus({preventScroll:true});
           } else if (button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
         }
       }
-      modelOptions(fields, doc, role, save, close,catalogs,source.configure&&(()=>source.configure!(target)));
-      fields.inert = doc.pendingReopen;
-      status.textContent = doc.pendingReopen ? 'Open Configuration to apply your saved settings first.'
-        : doc.queued ? 'Saved for your next message. The current task keeps its models.' : 'Changes apply to your next message. Reasoning levels follow each model’s catalog.';
-      position();
-      if (!fields.inert) fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
+      await readModelCatalogs(doc,role,provider=>source.models(target,provider,force),render);
     } catch (error) {
-      if (request === load) status.textContent = error instanceof Error ? error.message : String(error);
+      if (request === load) {reload.disabled=false;status.textContent = error instanceof Error ? error.message : String(error);}
     }
+  }
+  return {close, async open(button: HTMLButtonElement, target: string, role: ModelRole) {
+    if (panel.matches(':popover-open')) {
+      close();
+      if (anchor === button) return;
+    }
+    anchor = button;
+    title.textContent = role === 'text' ? 'Text model' : 'Vision model';
+    fields.replaceChildren();
+    button.setAttribute('aria-expanded', 'true');
+    panel.showPopover();
+    panel.focus({preventScroll:true});
+    position();
+    await populate(button,target,role,false);
   }};
 }

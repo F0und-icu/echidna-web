@@ -19,6 +19,7 @@ import {GuidanceFiles} from '../storage/guidance.js';
 import {hasCode,ProjectFiles,unlinkChild} from '../storage/project-files.js';
 import type {SessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {composerEdit,composerSettings,providerSelection} from '../settings/composer.js';
+import {agentContext} from '../settings/agent-context.js';
 import {configTable,parseConfig,rebasePaths} from '../config.js';
 import {BadRequest,Conflict,errorMessage} from '../errors.js';
 import {Workbench} from '../workbench.js';
@@ -124,8 +125,9 @@ export class MissionControl {
   private sourceConfiguration() {
     return this.workbench.sharedResources;
   }
-  models(provider:string) {
-    return providerModels({binary:this.workbench.runtime.binary,project:this.workbench.runtime.project},this.sourceConfiguration(),provider);
+  models(provider:string,worker?:string,refresh=false) {
+    const project=worker===undefined?this.workbench.runtime.project:this.worker(worker).project;
+    return providerModels({binary:this.workbench.runtime.binary,project},this.sourceConfiguration(),provider,{refresh});
   }
   private file(worker:Worker) {
     const runtime=this.connections.get(worker.id)?.runtime;
@@ -210,6 +212,14 @@ export class MissionControl {
   guidance(id:string,document?:string) {
     const file=this.file(this.worker(id)),files=new GuidanceFiles(file.info().path,this.workbench.runtime.binary,file.origin);
     return document?files.read(document):files.list();
+  }
+  operatingGuide(id:string) {
+    const worker=this.worker(id),connection=this.connections.get(id);
+    if(connection?.runtime.session)return connection.workbench.operatingGuide(connection.runtime.session);
+    // A disconnected identity has source files, but no observed running binding.
+    return {text:agentContext({id:worker.id,session:null,source:{kind:'local',manifest_path:worker.definition},
+      research:null,memory:null},this.workbench.runtime.binary,worker.project,this.file(worker).info().path,
+    worker.commander?'commander':'worker')};
   }
   command(raw:unknown) {
     const input=object(raw),id=text(input.operation_id,'an operation ID'),action=text(input.action,'a command action');
@@ -493,8 +503,7 @@ export class MissionControl {
       case 'worker.settings':return this.settings(text(input.worker,'a worker ID'));
       case 'worker.guidance.read':return this.guidance(text(input.worker,'a worker ID'),optionalText(input.document,'a guidance document'));
       case 'worker.models': {
-        const worker=this.worker(input.worker);
-        return providerModels({binary:this.workbench.runtime.binary,project:worker.project},this.workbench.sharedResources,text(input.provider,'a provider ID'));
+        return this.models(text(input.provider,'a provider ID'),text(input.worker,'a worker ID'),boolean(input.refresh));
       }
       case 'worker.configure': {
         const worker=this.worker(input.worker);

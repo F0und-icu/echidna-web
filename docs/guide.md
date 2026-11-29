@@ -12,7 +12,7 @@ Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请
 
 ## 启动
 
-需要 macOS 或 Linux、Node.js 22.16+ 和支持 `chat --debug --output-format jsonl`、`model_request` / `model_response` 展示事件的 Echidna CLI。使用 nvm 时，可先在仓库根目录运行 `nvm use` 切换到 Node 22。
+需要 macOS 或 Linux、Node.js 22.16+ 和支持 `chat --debug --output-format jsonl`、`model_request` / `model_response` 展示事件、`/model reload` 及 `auth select-model --apply-available-capabilities` 的 Echidna CLI。使用 nvm 时，可先在仓库根目录运行 `nvm use` 切换到 Node 22。
 
 ```sh
 npm ci
@@ -145,11 +145,36 @@ Each task sent through Chat or Command Map also carries an Agent operating guide
 the native binding, authoring paths for persona/work/methods and Research prompts,
 and the correct inspect, edit and reload workflow. Source files are distinguished
 from the Session's durable loaded instructions and RSI revisions. Saving a file
-does not reload a running Session. In ordinary Chat, send `/agent reload` in the
-same conversation when idle; a commander uses `worker.send` to deliver that control
-to the selected child and checks its reply. Built-in research has no editable
+does not reload a running Session. In ordinary Chat, the Agent can request a reload
+through the local endpoint supplied in its operating guide. It returns immediately
+and applies the existing native `/agent reload` after the current turn completes.
+The commander uses `worker.send` to queue that exact control for itself or a child.
+Neither route interrupts tools or changes an in-flight request. Check the native
+reply before claiming application; queued or sent is not applied. Manual
+`/agent reload` remains available in the same conversation when idle. Built-in research has no editable
 source directory until explicitly exported. Unavailable authoring files are
 reported without preventing a durable Session from continuing.
+
+**Operating guide** in Agent content and Command Map Instructions shows that same
+platform guidance as read-only Markdown, including the current source paths and
+the update procedure. It previews the guide for subsequent ordinary input, not
+an old request or the Session's loaded persona. **Refresh source** only rereads
+the displayed file; it does not send `/agent reload`. The RSI labels describe the
+source settings; accepted RSI persona/method revisions can differ from those files.
+
+Chat and the commander proactively consider focused persona or method improvements
+when actual failures, user corrections or verified reusable procedures justify
+them. Preserve the user's role, task contract, model choices and fixed rules.
+Children report improvements to the commander. Source edits remain saved-only
+until a compatible reload. This ordinary file-update and
+reload workflow does not enable RSI or trigger its diagnostic/comparison calls.
+A built-in definition must be
+exported before source editing. Enabling RSI on a previously non-RSI identity
+requires a new Session; disabling RSI on a retained RSI-enabled Session does too.
+The operating guide reports that mismatch rather than claiming its text disabled
+the durable binding. This workflow does not silently enable RSI or migrate history.
+Native RSI changes persona/methods, not the work contract. No useful change is a
+valid outcome, and writing a revision does not prove better task performance.
 
 **Command map → New mission** starts the built-in commander using the selected
 text model and reasoning effort. The commander uses native tools and a local
@@ -167,7 +192,7 @@ the same Session can be reused, or a new Session can retain the identity and
 memory. Generated definitions optionally enable native RSI. Existing definitions
 must use the same stable ID, agent-scoped memory and an exposed `run_command`.
 Instruction source edits require explicit `/agent reload` to update a saved
-Session binding; RSI switch changes require a new Session.
+Session binding; changing RSI availability or active improvement requires a new Session.
 
 The coordinator starts only explicitly dispatched tasks whose dependencies have
 been accepted, while respecting declared exclusive resources and the mission's
@@ -223,7 +248,7 @@ Under **Configuration → Context budget**, drag a slider or enter an exact perc
 
 New Providers use **New text defaults** unless you select an existing capability mapping. Saving creates a separate editable mapping with a 1,048,576-token context window, text/streaming/tool calls/usage enabled, and image/structured output/incremental input disabled. Reasoning effort and maximum output remain at the service default. New mappings use the same initial values. These are editable configuration defaults, not a guarantee of the model's capacity; adjust them to the service's declared capabilities. Existing mappings and Session selections are preserved.
 
-**Configuration → Self-improvement (RSI)** shows the selected Agent source’s RSI enablement, persona/method scopes, active improvement switch, fixed rules and manifest path. These switches live in `[rsi]` in `agent.toml`, not the Provider configuration. This page shows the source configuration, not proof of the current Session's RSI binding. The view is read-only: source edits require a new session; reopening or `/agent reload` does not change an existing session’s RSI binding.
+**Configuration → Self-improvement (RSI)** shows the selected Agent source’s RSI enablement, persona/method scopes, active improvement switch, fixed rules and manifest path. These switches live in `[rsi]` in `agent.toml`, not the Provider configuration. This page shows the source configuration, not proof of the current Session's RSI binding. The view is read-only. Changing RSI availability or active improvement requires a new Session; a compatible source revision can be applied with `/agent reload`. The native result determines whether a change was applied.
 
 Under **Configuration → MCP servers**, choose **Add server** or **Edit server**. Select **Stdio** for a command, arguments, environment and working directory, or **HTTP** for an endpoint and optional bearer credential reference. **Test connection** runs Echidna’s native discovery using the displayed settings and timeouts, including unsaved edits. A Stdio test starts the configured process. The test reads the tool list. Existing argument and environment values stay masked. Finish the dialog and use **Save changes** to write the configuration for this session. [MCP server dialog](mcp-server.png)
 
@@ -273,6 +298,12 @@ The startup configuration is the shared provider and capability library for both
 Ordinary tasks carry a labeled model context containing the actual applied selection, available shared presets and usage guidance. It contains no credentials or connection URLs. The conversation collapses this context for readability; Requests retains the sent content. The commander reads current control help, designs each child's persona and methods, then discovers and applies a model using both Session and shared-resource revisions. Users continue to choose the main Session's own models.
 
 Write your task, then use **Text model** and **Vision model** below the message to choose a model and its **Reasoning effort** in the same picker. Models appear in a flat list with connection labels when needed. A dedicated vision provider keeps its own effort setting. When images use the text model, both roles use that model’s effort. **Automatic** routes images to the text model when it supports them, then to the configured vision provider if available. Selections preserve the message draft and attachment. While a task is running, changes are marked **Next** and apply before your next message; the current task continues with its original models. Idle changes apply immediately. Connections without catalog selection retain manual model ID entry. [Text model](composer-model.png) · [Vision model](composer-vision.png) · [Vision reasoning effort](composer-vision-effort.png)
+
+Model updates keep the current CLI process and conversation open. At an idle boundary, the CLI validates and applies the new model configuration without exporting or replaying the Session history. The next model request uses a fresh ProviderSession; old provider continuation IDs are not transferred. A rejected update leaves the running model intact and the saved configuration visibly pending.
+
+Model catalogs are reused for five minutes while the shared configuration is unchanged. Connections load independently, so a slow catalog does not block available choices. **Refresh models** fetches a fresh catalog; saving a selection still validates it against the provider's current catalog through the CLI.
+
+A dedicated vision model requires declared text, image and streaming support. JSON mode is optional: when it is not declared, the vision request uses the same explicit JSON instructions and strict result validation without sending an unsupported format parameter. **Automatic** uses only the chosen text and vision connections; select a dedicated provider explicitly before expecting it to receive images.
 
 <a id="interaction"></a>
 

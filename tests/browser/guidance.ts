@@ -80,6 +80,7 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
   const editButton = page.getByRole('button', {name:'Edit', exact:true});
   const menu = page.getByRole('group', {name:'File categories'});
   const entries = page.getByRole('group', {name:'Files in this category'});
+  const operating = menu.getByRole('button', {name:'Operating guide', exact:true});
   const choose = async (name: string) => {
     await menu.getByRole('button', {name, exact:true}).click();
     await preview.waitFor();
@@ -108,7 +109,14 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     assert.ok(await preview.isHidden());
     assert.equal(await work.getAttribute('aria-pressed'), 'true');
     assert.equal(await work.evaluate(el => el === document.activeElement), true);
-    await page.getByRole('button', {name:'Reload', exact:true}).click();
+    await operating.click();
+    await status.filter({hasText:'Read only · included with the next non-command message.'}).waitFor();
+    assert.ok((await preview.innerText()).includes(session));
+    assert.match(await page.locator('.guidance-path').innerText(),/not a historical request or loaded Agent instructions/);
+    assert.ok(await editButton.isHidden() && await text.isHidden() && await button.isHidden());
+    assert.equal(await operating.getAttribute('aria-pressed'),'true');
+    await work.click();
+    await page.getByRole('button', {name:'Refresh source', exact:true}).click();
     await preview.getByText(/Prepare excerpts/).waitFor();
     assert.equal(await preview.locator('a,img,script,iframe').count(), 0);
     assert.match(await preview.innerText(), /Archive cover/);
@@ -124,13 +132,33 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     assert.equal(await text.inputValue(), edit);
     assert.ok(await text.isVisible());
     assert.deepEqual(await text.evaluate(el => [(el as HTMLTextAreaElement).selectionStart, (el as HTMLTextAreaElement).selectionEnd]), [3,12]);
+    await page.getByRole('link', {name:'Billing'}).click();
+    await page.route('**/api/guidance?**',route=>route.fulfill({status:500,json:{error:'Fixture source catalog unavailable.'}}),{times:1});
+    await page.goBack();await status.filter({hasText:'Fixture source catalog unavailable.'}).waitFor();
+    assert.equal(await text.inputValue(),edit,'a source catalog failure preserves the unsaved editor');
+    assert.ok(await text.isVisible());
+    assert.deepEqual(await text.evaluate(el => [(el as HTMLTextAreaElement).selectionStart, (el as HTMLTextAreaElement).selectionEnd]), [3,12]);
     await page.getByRole('button', {name:'Preview', exact:true}).click();
     await preview.getByRole('heading', {name:'Citation rules'}).waitFor();
     assert.equal(await readFile(join(dir, 'citations.md'), 'utf8'), notes['citations.md']);
-    await activate(null);
-    await preview.getByText('You are a concise field notes editor.').waitFor();
-    assert.equal(await menu.getByRole('button').count(), 2);
+    let releaseGuide!:()=>void,guideEntered!:()=>void;
+    const blocked=new Promise<void>(resolve=>{releaseGuide=resolve;}),entered=new Promise<void>(resolve=>{guideEntered=resolve;});
+    await page.route('**/api/guidance/operating?**',async route=>{
+      const response=await route.fetch();guideEntered();await blocked;await route.fulfill({response});
+    },{times:1});
+    try {
+      await operating.click();await entered;
+      await activate(null);
+      await preview.getByText('You are a concise field notes editor.').waitFor();
+      const replied=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/guidance/operating');
+      releaseGuide();await(await replied).finished();
+      assert.equal(await preview.innerText(),'You are a concise field notes editor.','late platform guidance cannot replace another Session');
+      assert.equal(await menu.getByRole('button').count(), 3);
+    } finally {releaseGuide();}
     await activate(session);
+    await status.filter({hasText:'Read only · included with the next non-command message.'}).waitFor();
+    assert.ok((await preview.innerText()).includes(session));
+    await choose('Methods (draft)');
     await preview.getByRole('heading', {name:'Citation rules'}).waitFor();
     assert.equal(await menu.getByRole('button', {pressed:true}).getAttribute('title'), 'Methods · citations.md');
     await choose('Domains');
@@ -185,13 +213,27 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     await status.filter({hasText:/no Markdown/i}).waitFor({timeout:5000});
     assert.ok(await text.isHidden());
     assert.equal(await text.inputValue(), '');
-    assert.equal(await menu.getByRole('button').count(), 0);
-    assert.ok(await menu.isHidden());
+    assert.equal(await menu.getByRole('button').count(), 1);
+    assert.ok(await operating.isVisible(),'platform guidance remains available without Markdown source files');
 
     await bind(null);
     await page.locator('.guidance-reload').click();
     await status.filter({hasText:'Read only'}).waitFor();
     await preview.waitFor();
+    assert.ok(await editButton.isHidden() && await text.isHidden() && await button.isHidden());
+    const rsi=page.locator('.guidance-rsi');
+    assert.equal(await rsi.locator('summary').innerText(),'Source RSI disabled');
+    await rsi.locator('summary').click();
+    assert.match(await rsi.innerText(),/Persona: disabled · Methods: disabled · Active improvement: disabled/);
+    assert.match(await rsi.innerText(),/current Session binding may differ/);
+    assert.match(await rsi.innerText(),/external Agent definition and start a new Session/);
+    await page.route('**/api/guidance?**',route=>route.fulfill({status:500,json:{error:'Fixture source catalog unavailable.'}}),{times:1});
+    await page.getByRole('button',{name:'Refresh source',exact:true}).click();
+    await status.filter({hasText:'Fixture source catalog unavailable.'}).waitFor();
+    assert.ok(await operating.isVisible(),'source catalog failure retains the independent platform entry');
+    await operating.click();
+    await status.filter({hasText:'Read only · included with the next non-command message.'}).waitFor();
+    assert.match(await page.locator('.guidance-availability').innerText(),/Fixture source catalog unavailable/);
     assert.ok(await editButton.isHidden() && await text.isHidden() && await button.isHidden());
     assert.equal(externalRequests, 0);
   } finally {

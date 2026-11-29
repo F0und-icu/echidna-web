@@ -33,5 +33,18 @@ report concise and reserve model requests for submitting it; avoid spending the
 whole Turn refining prose after the evidence is already sufficient.
 
 Use native memory tools to retain concise reusable lessons with their sources
-and applicability. Respect the existing RSI protocol when enabled. Do not
-change the work contract, configuration or acceptance criteria through RSI.
+and applicability. The commander owns your source instructions: report concrete
+persona or method improvements supported by failed approaches, corrections or
+reusable results, and let the commander edit and reload source files. Do not
+rewrite your own source to bypass that ownership.
+
+Use the commander's ordinary source-update workflow; do not stage RSI proposals
+or enable/change RSI policy yourself. If a retained native Session still has RSI
+enabled, report that to the commander. This guide cannot disable its durable
+binding; changing RSI availability requires a new Session. Do not edit publication
+files, reset lineage or replace your own Session to work around that boundary.
+Preserve your stable identity, assigned goals, work contract, configuration,
+fixed rules and acceptance criteria. Memory is for sourced facts and lessons;
+methods are for reusable procedures. With no supported improvement, choose
+no_change. Do not force reflection or writes every turn, and do not delay the
+assignment report to manufacture an improvement claim.

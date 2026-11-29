@@ -44,7 +44,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
         const {setupModelPicker} = await import('./model-picker.js');
         picker ??= setupModelPicker(conversation, busy, refresh, showError, {
           id:'model-picker', read:session=>api<ComposerSettings>('/api/composer?'+new URLSearchParams({session})),
-          models:(session,provider)=>api('/api/models?'+new URLSearchParams({session,provider})),
+          models:(session,provider,refresh)=>api('/api/models?'+new URLSearchParams({session,provider,...(refresh?{refresh:'true'}:{})})),
           save:(session,edit)=>api('/api/composer','PUT',{session,...edit}),
         });
       }

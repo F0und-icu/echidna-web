@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {readFile,writeFile} from 'node:fs/promises';
+import {parse,stringify,type TomlTable} from 'smol-toml';
 import type {Locator, Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
@@ -194,5 +196,47 @@ export async function composerChecks(workspace: Page, folder?: string) {
       const response = await workspace.request.post('/api/session', {data:{id:original.session}});
       assert.ok(response.ok());
     }
+  }
+  await sharedVisionSelectionChecks(workspace);
+}
+
+export async function sharedVisionSelectionChecks(workspace:Page) {
+  const original=await state(workspace),resources=await resourceFixture(workspace),page=await workspace.context().newPage();
+  try {
+    const config=parse(await readFile(resources.doc.path,'utf8')),providers=config.providers as TomlTable,mappings=config.capability_mappings as TomlTable;
+    const primary=providers.primary as TomlTable,mapping=mappings[String(primary.capability_mapping)] as TomlTable;
+    const profile=(config.agent_profiles as TomlTable).default as TomlTable;
+    mapping.image_input=false;profile.vision_mode='auto';delete profile.vision;
+    providers['shared-image']={...primary,model:'fixture-vision',capability_mapping:'shared-image'};
+    const imageMapping:TomlTable={...mapping,structured_output:false};mappings['shared-image']=imageMapping;
+    await writeFile(resources.doc.path,stringify(config));
+    const opened=await page.request.post('/api/session',{data:{id:null}});assert.ok(opened.ok(),await opened.text());
+    const session=(await state(page)).session!;
+    imageMapping.image_input=true;
+    await writeFile(resources.doc.path,stringify(config));
+    const sessionSettings:SessionSettingsDoc=await(await page.request.get('/api/settings',{params:{session}})).json();
+    const before=parse(await readFile(sessionSettings.path,'utf8'));
+    assert.equal(((before.capability_mappings as TomlTable)['shared-image'] as TomlTable).image_input,false,'the existing Session retains its older mapping');
+    await page.goto('/');await ready(page);
+    const composer=page.locator('.composer'),input=composer.getByRole('textbox',{name:'Message Echidna'});
+    await input.fill('Keep this task draft while selecting shared vision.');
+    await composer.getByRole('button',{name:'Vision model',exact:true}).click();
+    const picker=page.getByRole('dialog',{name:'Vision model',exact:true});
+    await picker.getByText('Choose a dedicated vision model below.',{exact:true}).waitFor();
+    const model=picker.getByRole('button',{name:'fixture-vision',exact:true});await model.waitFor();
+    assert.ok(await model.isEnabled(),'an image provider without JSON-mode support remains selectable');
+    const [saved]=await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/composer'&&response.request().method()==='PUT'),model.click()]);
+    assert.ok(saved.ok(),await saved.text());
+    const selection:ComposerSettings=await saved.json();
+    assert.equal(selection.session,session);assert.equal(selection.vision.provider,'shared-image');assert.equal(selection.vision.route,'secondary_tool');
+    await picker.waitFor({state:'hidden'});await ready(page);
+    const after=parse(await readFile(sessionSettings.path,'utf8'));
+    const applied=(after.capability_mappings as TomlTable)[String(((after.providers as TomlTable)['shared-image'] as TomlTable).capability_mapping)] as TomlTable;
+    assert.equal(applied.image_input,true);assert.equal(applied.structured_output,false,'selection never invents JSON-mode support');
+    assert.equal(await input.inputValue(),'Keep this task draft while selecting shared vision.');
+    assert.equal((await state(page)).requests.length,0,'model selection does not submit a task');
+  } finally {
+    await page.close();await resources.restore();
+    const restored=await workspace.request.post('/api/session',{data:{id:original.session}});assert.ok(restored.ok(),await restored.text());
   }
 }

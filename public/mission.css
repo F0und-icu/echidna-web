@@ -247,6 +247,9 @@
 .mission-source-groups [aria-pressed=true] { background:#dfe5d5; border-color:#aebca0; color:#344d30; }
 .mission-research-status { display:flex; align-items:flex-start; gap:7px; margin:0 0 14px; color:#637357; font:12px/1.6 var(--sans); }
 .mission-research-status .icon { flex:none; margin-top:2px; }
+.mission-source-rsi { margin:0 0 12px; color:#637357; font:12px/1.6 var(--sans); }
+.mission-source-rsi summary { cursor:pointer; width:fit-content; }
+.mission-source-rsi p { margin:.3rem 0 0; }
 .mission-source-path { margin:15px 0; font:11px/1.5 ui-monospace,monospace; color:#8a806f; overflow-wrap:anywhere; }
 .mission-source-content { font-size:13px; line-height:1.8; overflow-wrap:anywhere; }.mission-source-content h1 { font-size:1.6em; }.mission-source-content h2 { font-size:1.3em; }
 .mission-source-actions { margin-top:20px; padding-top:16px; border-top:1px solid #ded7c9; }

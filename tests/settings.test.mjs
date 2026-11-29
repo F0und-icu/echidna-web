@@ -53,7 +53,7 @@ test('composer choices respect primary capabilities and native integer limits be
   }
 });
 
-test('auto selects the secondary only when the text model lacks image input; choices require full secondary capabilities', async t => {
+test('auto selects the configured secondary and image providers need not declare JSON mode', async t => {
   const doc = ['active_agent_profile="one"', '[agent_profiles.one]', 'primary="p"', 'vision="v"', 'vision_mode="auto"', 'generation=1',
     '[providers.p]', 'model="text"', 'generation=1', 'capability_mapping="text"',
     '[providers.v]', 'model="image"', 'generation=1', 'capability_mapping="image"',
@@ -64,15 +64,20 @@ test('auto selects the secondary only when the text model lacks image input; cho
   const {file} = fixture(t,doc), {revision} = file.read();
   const initial = await composerSettings(file,'session',revision);
   assert.deepEqual(initial.vision,{mode:'auto',route:'secondary_tool',model:'image',primaryImage:false,
-    provider:'v',current:{model:'image',effort:null},providers:[{id:'v',model:'image',effort:null}]});
+    provider:'v',current:{model:'image',effort:null},providers:[{id:'v',model:'image',effort:null},{id:'partial',model:'partial',effort:null}]});
   const edit = {role:'vision',revision,resourcesRevision:revision,mode:'auto',provider:null};
   await assert.rejects(composerSettings(file,'session',revision,{...edit,mode:'primary_direct'}),/does not declare image input/);
-  await assert.rejects(composerSettings(file,'session',revision,{...edit,provider:'partial'}),/compatible with the vision role/);
   const clear = await composerSettings(file,'session',revision,edit);
   assert.deepEqual(clear.vision,{...initial.vision,route:'unavailable',provider:null,model:null,current:null});
   const stored = parse(file.read().text).agent_profiles.one;
   assert.equal(stored.generation,2);
   assert.equal(stored.vision,undefined);
+  const selected=await composerSettings(file,'session',clear.revision,{...edit,revision:clear.revision,resourcesRevision:clear.resourcesRevision,mode:'secondary_tool',provider:'partial'});
+  assert.equal(selected.vision.route,'secondary_tool');
+  assert.equal(selected.vision.provider,'partial');
+  const configured=parse(file.read().text);
+  assert.equal(configured.capability_mappings[configured.providers.partial.capability_mapping].structured_output,false,
+    'selecting a vision provider never invents JSON-mode support');
 });
 const change = (path, value) => ({path, value});
 

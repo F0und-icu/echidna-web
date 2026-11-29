@@ -116,7 +116,7 @@ test('API-key catalogs enforce advertised efforts, import actual metadata and pr
   const before=file.read();
   await assert.rejects(select('fixture-text','medium'),/could not select/);
   assert.deepEqual(file.read(),before,'an unsupported advertised effort never publishes');
-  await assert.rejects(select('unknown-model','high'),/current provider catalog/);assert.deepEqual(file.read(),before);
+  await assert.rejects(select('unknown-model','high'),/could not select/);assert.deepEqual(file.read(),before);
   // Preserve explicit shared capability values when the model directory cannot establish replacements.
   const explicit=parse(resources.read().text);explicit.capability_mappings.fixture.context_window=333333;
   await writeFile(demo.config,stringify(explicit));
@@ -130,6 +130,6 @@ test('API-key catalogs enforce advertised efforts, import actual metadata and pr
   assert.deepEqual(parse(await readFile(demo.config,'utf8')),explicit,'selection never publishes into shared resources');
   const preserved=file.read();models.splice(0);
   await assert.rejects(providerModels(runtime,resources,'primary'),/could not load/);
-  await assert.rejects(select('id-only',null),/could not load/);assert.deepEqual(file.read(),preserved);
+  await assert.rejects(select('id-only',null),/could not select/);assert.deepEqual(file.read(),preserved);
   assert.equal((await readdir(demo.root)).some(name=>name.startsWith('.model-catalog-')),false);
 });

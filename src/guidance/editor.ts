@@ -1,4 +1,4 @@
-import type {GuidanceCatalog, GuidanceDocument, GuidanceEntry, GuidanceGroup} from '../../shared/guidance.js';
+import type {GuidanceCatalog, GuidanceDocument, GuidanceEntry, GuidanceGroup, OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
 import {at, icon, node, revealPaperContent} from '../dom.js';
 import {renderMarkdown} from './markdown.js';
@@ -18,11 +18,12 @@ export function setupGuidance(root: HTMLElement) {
           <div class="guidance-entries" role="group" aria-label="Files in this category" hidden></div>
         </fieldset>
         <p class="guidance-availability"></p>
+        <details class="guidance-rsi" hidden><summary></summary><p></p></details>
       </aside>
       <article class="guidance-document" id="guidance-document" aria-labelledby="guidance-title">
         <header><div><h2 id="guidance-title">Instructions</h2><p class="guidance-path"></p></div>
           <div class="guidance-actions"><button type="button" class="action-button guidance-edit" hidden>Edit</button>
-          <button type="button" class="action-button guidance-reload">Reload</button></div></header>
+          <button type="button" class="action-button guidance-reload">Refresh source</button></div></header>
         <div class="guidance-preview markdown-body" hidden></div>
         <label for="guidance-text" class="sr-only">Instruction text</label>
         <textarea id="guidance-text" spellcheck="false" hidden disabled></textarea>
@@ -37,10 +38,11 @@ export function setupGuidance(root: HTMLElement) {
   const text = find<HTMLTextAreaElement>('textarea'), save = find<HTMLButtonElement>('.guidance-save');
   const reload = find<HTMLButtonElement>('.guidance-reload');
   const edit = find<HTMLButtonElement>('.guidance-edit'), preview = find('.guidance-preview');
+  const availability = find('.guidance-availability'), rsi = find<HTMLDetailsElement>('.guidance-rsi');
   const drafts = new Map<string, {base: GuidanceDocument; value: string}>();
   const selected = new Map<string, string>();
-  let session: string | null = null, editing = false;
-  let catalog: GuidanceCatalog, current: GuidanceEntry | undefined, base: GuidanceDocument | undefined;
+  let session: string | null = null, editing = false, operating = false, operatingLoaded = false;
+  let catalog: GuidanceCatalog | undefined, current: GuidanceEntry | undefined, base: GuidanceDocument | undefined;
   let load = 0, saving = false, previewTop = 0;
   const draftKey = (id: string) => session + '\0' + id;
 
@@ -49,22 +51,32 @@ export function setupGuidance(root: HTMLElement) {
     text.hidden = !editing || !base;
     text.disabled = text.hidden;
     text.readOnly = saving;
-    preview.hidden = !base || editing;
+    preview.hidden = (operating ? !operatingLoaded : !base) || editing;
     edit.hidden = !base || catalog?.builtin === true;
     edit.disabled = saving;
     edit.textContent = editing ? 'Preview' : 'Edit';
     save.hidden = !base || catalog?.builtin === true || (!editing && !dirty);
     save.disabled = saving || !dirty;
     reload.disabled = saving || !session;
-    menu.disabled = saving;
+    reload.textContent = operating ? 'Refresh guide' : 'Refresh source';
+    menu.disabled = saving || !session;
   }
 
   function fileMenu() {
     const focused = menu.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.choice : undefined;
     groups.replaceChildren();
     entries.replaceChildren();
+    const guide = node('button', 'guidance-icon');
+    guide.type = 'button';
+    guide.dataset.choice = 'operating';
+    guide.setAttribute('aria-pressed', String(operating));
+    guide.setAttribute('aria-controls', 'guidance-document');
+    guide.title = 'Current platform operating guide · read only';
+    guide.append(icon('guidance'), node('span', '', 'Operating guide'));
+    guide.onclick = () => { if (!operating || !operatingLoaded) void openOperating(true); };
+    groups.append(guide);
     for (const group of Object.keys(sections) as GuidanceGroup[]) {
-      const files = catalog.documents.filter(file => file.group === group);
+      const files = catalog?.documents.filter(file => file.group === group) ?? [];
       if (!files.length) continue;
       const active = current?.group === group;
       const button = node('button', 'guidance-icon');
@@ -96,14 +108,47 @@ export function setupGuidance(root: HTMLElement) {
       }
     }
     entries.hidden = !entries.childElementCount;
-    menu.hidden = !groups.childElementCount;
+    menu.hidden = !session;
     if (focused) menu.querySelector<HTMLButtonElement>('[data-choice="' + CSS.escape(focused) + '"]')?.focus({preventScroll:true});
+  }
+
+  async function openOperating(fromPicker = false, top = 0) {
+    if (!session) return;
+    const turn = ++load;
+    operating = true;
+    operatingLoaded = false;
+    current = base = undefined;
+    editing = false;
+    text.value = '';
+    selected.set(session, 'operating');
+    title.textContent = 'Operating guide';
+    path.textContent = 'Current platform guidance · not a historical request or loaded Agent instructions.';
+    status.classList.remove('editor-saved');
+    status.textContent = 'Reading platform guidance…';
+    fileMenu();
+    controls();
+    try {
+      const guide = await api<OperatingGuide>('/api/guidance/operating?session=' + encodeURIComponent(session));
+      if (turn !== load) return;
+      renderMarkdown(preview, guide.text);
+      operatingLoaded = true;
+      status.textContent = 'Read only · included with the next non-command message.';
+    } catch (error) {
+      if (turn === load) status.textContent = 'Could not read platform guidance. ' + (error instanceof Error ? error.message : String(error));
+    } finally {
+      if (turn === load) {
+        controls();
+        root.scrollTop = top;
+        if (fromPicker && operatingLoaded) revealPaperContent(preview);
+      }
+    }
   }
 
   async function select(file: GuidanceEntry, fromPicker = false, top = 0) {
     if (!session) return;
     const turn = ++load;
     previewTop = top;
+    operating = operatingLoaded = false;
     current = file;
     selected.set(session, file.id);
     selected.set(draftKey(file.group), file.id);
@@ -123,7 +168,7 @@ export function setupGuidance(root: HTMLElement) {
       base = doc;
       text.value = draft?.value ?? doc.text;
       renderMarkdown(preview, text.value);
-      status.textContent = draft ? 'Unsaved changes' : catalog.builtin ? 'Built-in · Read only' : 'Saved on disk';
+      status.textContent = draft ? 'Unsaved changes' : catalog!.builtin ? 'Built-in · Read only' : 'Saved on disk';
     } catch (error) {
       if (turn === load) status.textContent = 'Could not open ' + file.label + '. ' + (error instanceof Error ? error.message : String(error));
     } finally {
@@ -136,17 +181,16 @@ export function setupGuidance(root: HTMLElement) {
   }
 
   function clearDocument(message: string) {
-    groups.replaceChildren();
-    entries.replaceChildren();
-    menu.hidden = true;
     current = undefined;
     base = undefined;
+    operating = operatingLoaded = false;
     editing = false;
     preview.replaceChildren();
     title.textContent = 'Instructions';
     path.textContent = text.value = '';
     status.classList.remove('editor-saved');
     status.textContent = message;
+    fileMenu();
     controls();
   }
 
@@ -170,12 +214,20 @@ export function setupGuidance(root: HTMLElement) {
       catalog = next;
       find('#guidance-name').textContent = next.name;
       const research = next.research.enabled;
-      find('.guidance-availability').textContent = (research
+      availability.textContent = (research
         ? 'Research source enabled · source defaults: '+next.research.domain+' / '+next.research.phase+'. '
         : 'Research is not enabled in this source definition; no domain or phase files are declared. ')+(next.builtin
         ? 'These instructions ship with Echidna. Select an external agent definition in Configuration to edit its files.'
         : 'Editing changes the shared source. The running Session keeps its loaded instructions until /agent reload.');
+      rsi.hidden = false;
+      rsi.querySelector('summary')!.textContent = 'Source RSI ' + (next.rsi.enabled ? 'enabled' : 'disabled');
+      rsi.querySelector('p')!.textContent = 'Persona: ' + (next.rsi.persona ? 'enabled' : 'disabled')
+        + ' · Methods: ' + (next.rsi.methods ? 'enabled' : 'disabled')
+        + ' · Active improvement: ' + (next.rsi.improvement ? 'enabled' : 'disabled')
+        + '. Source settings only; the current Session binding may differ. Changing RSI availability or active improvement requires a new Session.'
+        + (next.builtin ? ' To enable RSI, use an external Agent definition and start a new Session.' : '');
       const last = selected.get(session);
+      if (last === 'operating') { await openOperating(false, top); return; }
       const file = next.documents.find(file => file.id === last) ?? next.documents[0];
       if (file && base?.id === file.id) {
         fileMenu();
@@ -186,8 +238,11 @@ export function setupGuidance(root: HTMLElement) {
     } catch (error) {
       if (turn !== load) return;
       const message = error instanceof Error ? error.message : String(error);
+      availability.textContent = 'Could not read Agent sources. ' + message;
+      rsi.hidden = true;
       if (base) status.textContent = message;
-      else clearDocument(message);
+      else { catalog = undefined; clearDocument(message); }
+      if (selected.get(session) === 'operating') await openOperating(false, top);
     }
   }
 
@@ -196,8 +251,11 @@ export function setupGuidance(root: HTMLElement) {
     session = id;
     ++load;
     saving = false;
+    catalog = undefined;
     find('#guidance-name').textContent = 'Agent definition';
-    find('.guidance-availability').textContent = '';
+    availability.textContent = '';
+    rsi.hidden = true;
+    rsi.open = false;
     clearDocument('');
     if (!root.hidden) void show();
   }

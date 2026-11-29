@@ -315,7 +315,8 @@ export async function missionChecks(page:Page,screenshots?:string) {
   const composer=page.locator('.mission-chat-composer'),textButton=composer.getByRole('button',{name:'Text model',exact:true}),
     visionButton=composer.getByRole('button',{name:'Vision model',exact:true});
   const modelPicker=page.getByRole('dialog',{name:'Text model',exact:true}),visionPicker=page.getByRole('dialog',{name:'Vision model',exact:true});
-  let idOnlyCatalog=false;
+  let idOnlyCatalog=false,refreshedCatalog=false,releaseCatalog!:()=>void;
+  const slowCatalog=new Promise<void>(resolve=>{releaseCatalog=resolve;});
   const catalogBoundary=async(route:import('playwright-core').Route)=>{
     const command=route.request().postDataJSON();
     if(command.action==='worker.settings') {
@@ -323,21 +324,35 @@ export async function missionChecks(page:Page,screenshots?:string) {
       settings.current.effort='medium';
       settings.providers.push({id:'mission-unavailable',model:'unavailable-model',effort:null,catalog:true});
       await route.fulfill({json:settings});
-    } else if(command.action==='worker.models'&&command.provider==='mission-unavailable') {
+    } else await route.fallback();
+  };
+  const modelsBoundary=async(route:import('playwright-core').Route)=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('refresh')==='true')refreshedCatalog=true;
+    if(query.get('provider')==='mission-unavailable') {
+      await slowCatalog;
       await route.fulfill({status:400,json:{error:'Offline Mission catalog unavailable.'}});
-    } else if(command.action==='worker.models'&&idOnlyCatalog) {
+    } else if(idOnlyCatalog) {
       const response=await route.fetch(),models:import('../../shared/model-catalog.js').CatalogModel[]=await response.json();
       await route.fulfill({json:models.map(({slug,display_name})=>({slug,display_name}))});
     } else await route.fallback();
   };
   await page.route('**/api/missions/command',catalogBoundary);
+  await page.route('**/api/missions/models?*',modelsBoundary);
   try {
     await textButton.click();
+    await modelPicker.getByRole('button',{name:'High',exact:true}).waitFor();
+    await modelPicker.getByRole('status').filter({hasText:'mission-unavailable · Reading models…'}).waitFor();
+    assert.ok(await modelPicker.getByRole('button',{name:'High',exact:true}).isEnabled(),'the main Session can use a ready connection while another catalog is pending');
+    releaseCatalog();
     await modelPicker.getByRole('status').filter({hasText:'mission-unavailable · Offline Mission catalog unavailable.'}).waitFor();
     assert.ok(await modelPicker.getByRole('button',{name:'Medium',exact:true,pressed:true}).isDisabled());
     const effortGroup=modelPicker.getByRole('group',{name:'Reasoning effort',exact:true});
     assert.deepEqual(await effortGroup.getByRole('button',{disabled:false}).allTextContents(),['Provider default','Low','High','Max']);
     assert.equal(await modelPicker.getByRole('button',{name:'Extra high',exact:true}).count(),0);
+    const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions/models'&&new URL(response.url()).searchParams.get('refresh')==='true');
+    await modelPicker.getByRole('button',{name:'Refresh models',exact:true}).click();await refreshed;
+    await modelPicker.getByRole('button',{name:'High',exact:true}).waitFor();assert.equal(refreshedCatalog,true);
     await screenshot(page,screenshots,'mission-catalog-partial-error.png');
     await page.keyboard.press('Escape');idOnlyCatalog=true;await textButton.click();
     await modelPicker.getByText('This model does not advertise reasoning levels. Only the provider default can be selected here.',{exact:true}).waitFor();
@@ -345,7 +360,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
     assert.ok(await modelPicker.getByRole('button',{name:'Medium',exact:true,pressed:true}).isDisabled());
     assert.ok(await modelPicker.getByRole('button',{name:'Provider default',exact:true}).isEnabled());
     await page.keyboard.press('Escape');
-  } finally {await page.unroute('**/api/missions/command',catalogBoundary);}
+  } finally {releaseCatalog();await page.unroute('**/api/missions/command',catalogBoundary);await page.unroute('**/api/missions/models?*',modelsBoundary);}
   await textButton.click();
   await modelPicker.getByRole('heading',{name:'Reasoning effort',exact:true}).waitFor();
   assert.equal(await modelPicker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),0);

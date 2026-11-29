@@ -9,6 +9,7 @@ import {commandChild} from '../storage/command-output.js';
 import {configurationRoutes,payload} from '../http/configuration-routes.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
+import {catalogRefresh} from '../cli/model-catalog.js';
 
 export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:AbortSignal) {
   let control:MissionControl|undefined;
@@ -36,10 +37,13 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
     service(request).request(text(request.query.worker,'a worker ID'),text(request.query.session,'a Session ID'),text(request.query.id,'a request ID'))
       ?? reply.code(404).send({error:'No request record belongs to this Session.'}));
   app.get('/api/missions',request=>service(request).snapshot());
-  app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID')));
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID'),
+    optionalText(request.query.worker,'a worker ID'),catalogRefresh(request.query.refresh)));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/memory',request=>service(request).memory(text(request.query.worker,'a worker ID'),
     memoryScope(request.query.scope??'agent'),memoryPath(request.query.path)));
-  app.get<{Querystring:Record<string,unknown>}>('/api/missions/guidance',request=>service(request).guidance(text(request.query.worker,'a worker ID'),optionalText(request.query.document,'a document ID')));
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/guidance',request=>request.query.operating==='true'
+    ? service(request).operatingGuide(text(request.query.worker,'a worker ID'))
+    : service(request).guidance(text(request.query.worker,'a worker ID'),optionalText(request.query.document,'a document ID')));
   app.get('/api/missions/help',async()=>({version:1,guide:await readFile(new URL('../../../assets/mission/capability.md',import.meta.url),'utf8')}));
   app.post('/api/missions/command',request=>service(request).command(request.body));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/output',async(request,reply)=>{

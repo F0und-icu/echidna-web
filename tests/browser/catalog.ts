@@ -8,7 +8,8 @@ import {ready,resourceFixture,state,screenshot} from './support.ts';
 export async function catalogChecks(workspace:Page,folder?:string) {
   const original=await state(workspace),page=await workspace.context().newPage();
   const resources=await resourceFixture(page);
-  let fail=false,companion=false,companionWorks=false,idOnly=false,legacyEffort:string|undefined;
+  let fail=false,companion=false,companionWorks=false,idOnly=false,manual=false,legacyEffort:string|undefined;
+  let companionWait:Promise<void>|undefined;const refreshed:string[]=[];
   const models=[{slug:'fixture-text',display_name:'Current fixture',default_reasoning_level:'high',input_modalities:['text','image'],
     supported_reasoning_levels:[{effort:'low',description:'Fast'},{effort:'high',description:'Careful'},{effort:'max',description:'Maximum'}]},
     {slug:'catalog-image',display_name:'Advertised image model',default_reasoning_level:'high',input_modalities:['text','image'],context_window:500000,
@@ -18,7 +19,8 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     const session=(await state(page)).session!;
     await page.route('**/api/composer?*',async route=>{
       const response=await route.fetch(),doc:ComposerSettings=await response.json();
-      doc.providers.find(p=>p.id===doc.provider)!.catalog=true;
+      const primary=doc.providers.find(p=>p.id===doc.provider)!;
+      if(manual)delete primary.catalog;else primary.catalog=true;
       if(legacyEffort!==undefined)doc.current.effort=legacyEffort;
       if(companion)doc.providers.push({id:'__proto__',model:'companion-only',effort:null,catalog:true});
       await route.fulfill({json:doc});
@@ -27,7 +29,11 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       const url=new URL(route.request().url());
       assert.equal(url.searchParams.get('session'),session);
       const provider=url.searchParams.get('provider');
-      if(provider==='__proto__')await route.fulfill(companionWorks?{json:[{slug:'companion-only',display_name:'Companion model'}]}:{status:400,json:{error:'Offline companion catalog unavailable.'}});
+      if(url.searchParams.get('refresh')==='true')refreshed.push(provider!);
+      if(provider==='__proto__'){
+        await companionWait;
+        await route.fulfill(companionWorks?{json:[{slug:'companion-only',display_name:'Companion model'}]}:{status:400,json:{error:'Offline companion catalog unavailable.'}});
+      }
       else {
         assert.equal(provider,'primary');
         await route.fulfill(fail?{status:400,json:{error:'Offline catalog unavailable.'}}:{json:idOnly?models.map(({slug,display_name})=>({slug,display_name})):models});
@@ -50,6 +56,38 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       return response.request().postDataJSON();
     }
     await page.keyboard.press('Escape');
+    companion=companionWorks=true;
+    let releaseCompanion!:()=>void;
+    companionWait=new Promise<void>(resolve=>{releaseCompanion=resolve;});
+    try {
+      await text.click();
+      await picker.getByRole('button',{name:'catalog-image · primary',exact:true}).waitFor();
+      await picker.getByRole('status').filter({hasText:'__proto__ · Reading models…'}).waitFor();
+      const high=picker.getByRole('button',{name:'High',exact:true});
+      assert.ok(await high.isEnabled(),'a slow connection does not block a loaded model or its reasoning levels');
+      await high.focus();releaseCompanion();
+      await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).waitFor();
+      assert.ok(await high.evaluate(button=>button===document.activeElement),'later connections preserve keyboard focus');
+      fail=true;
+      await picker.getByRole('button',{name:'Refresh models',exact:true}).click();
+      await picker.getByRole('status').filter({hasText:'primary · Offline catalog unavailable.'}).waitFor();
+      assert.equal(await picker.getByRole('button',{name:'catalog-image · primary',exact:true}).count(),0,'failed refresh never displays stale catalog success');
+      assert.ok(refreshed.includes('primary')&&refreshed.includes('__proto__'));
+      fail=false;
+      await picker.getByRole('button',{name:'Refresh models',exact:true}).click();
+      await picker.getByRole('button',{name:'catalog-image · primary',exact:true}).waitFor();
+      assert.equal(await input.inputValue(),'Preserve this catalog selection draft.');
+      await page.keyboard.press('Escape');manual=true;
+      companionWait=new Promise<void>(resolve=>{releaseCompanion=resolve;});
+      await text.click();await picker.getByRole('button',{name:'Custom model ID…',exact:true}).click();
+      const custom=picker.getByRole('textbox',{name:'Model ID',exact:true});await custom.fill('unfinished-custom-model');
+      await custom.evaluate(input=>(input as HTMLInputElement).setSelectionRange(4,10));
+      releaseCompanion();await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).waitFor();
+      assert.equal(await custom.inputValue(),'unfinished-custom-model');
+      assert.ok(await custom.evaluate(input=>input===document.activeElement));
+      assert.deepEqual(await custom.evaluate(input=>[(input as HTMLInputElement).selectionStart,(input as HTMLInputElement).selectionEnd]),[4,10]);
+      await page.keyboard.press('Escape');
+    } finally {releaseCompanion();companionWait=undefined;companion=companionWorks=manual=false;fail=false;}
     for(const [value,label] of [['medium','Medium'],['xhigh','Extra high']]) {
       legacyEffort=value;await text.click();
       const saved=picker.getByRole('button',{name:label,exact:true,pressed:true});

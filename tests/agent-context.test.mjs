@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
+import {mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -19,8 +19,11 @@ test('builtin operating guide explains export and same-Session reload without in
   assert.equal(data(render({...binding,source:{kind:'builtin',template:'technical_writing'}})).export_template,'technical-writing');
   assert.match(text,/Slash commands are input to the existing Session/);
   assert.match(text,/do not apply changes to this running Session/);
-  assert.match(text,/pending_path/);
+  assert.match(text,/Do not enable RSI, stage proposals or reset a source lineage/);
   assert.match(text,/Notes are not automatically all loaded/);
+  assert.match(text,/Preserve the bound Agent ID, Memory scope, Research enablement and initial domain\/phase selections/);
+  assert.match(text,/keep RSI disabled for a compatible same-Session reload/);
+  assert.match(text,/An export is not an active definition or enabled RSI/);
 });
 
 test('external guide uses declared absolute authoring paths and surfaces lost sources without stopping a durable Session',t=>{
@@ -56,6 +59,14 @@ fixed_rules_file="fixed.md"
   assert.equal(result.authoring.rsi.enabled,true);
   assert.match(text,/not proof of the currently loaded prompt/);
   assert.match(text,/accepted persona\/method revisions may live in evolution storage/);
+  const preview=render({...source,session:null,research:null,memory:null}),previewData=data(preview);
+  assert.equal(previewData.agent.session,null);
+  assert.equal(previewData.agent.research,null);
+  assert.equal(previewData.agent.memory,null);
+  assert.equal(previewData.authoring.rsi.enabled,true);
+  assert.match(preview,/configured source preview; no active Session binding is confirmed/);
+  assert.match(preview,/Source RSI settings do not establish enabled runtime capabilities/);
+  assert.doesNotMatch(preview,/Agent navigation below reports the native Session binding/);
   rmSync(manifest);
   assert.match(data(render(source)).authoring.unavailable,/ENOENT/);
   writeFileSync(manifest,'broken = [');
@@ -64,13 +75,74 @@ fixed_rules_file="fixed.md"
 
 test('operating guide distinguishes Chat, commander and child instruction ownership',()=>{
   const chat=render(),commander=render(binding,'commander'),worker=render(binding,'worker');
-  assert.match(chat,/The user manages this Chat identity/);
+  assert.match(chat,/The user owns this Chat identity and has authorized proactive improvement/);
   assert.doesNotMatch(chat,/worker.guidance.read|You manage child identities/);
   assert.match(commander,/worker.guidance.read/);
   assert.match(commander,/worker.send with text "\/agent reload"/);
   assert.match(commander,/inspect its actual reply/);
-  assert.match(commander,/The user manages your own source instructions/);
+  assert.match(commander,/The user owns your mission identity and has authorized proactive improvement/);
+  for(const text of [chat,commander]) {
+    assert.match(text,/without waiting for a separate request each time/);
+    assert.doesNotMatch(text,/edit them only when explicitly asked|When asked to revise instructions/);
+  }
   assert.match(worker,/The commander manages your source instructions/);
+  assert.match(worker,/let the commander edit and reload source files/);
+  assert.match(worker,/Do not stage RSI proposals for this workflow/);
+  assert.match(worker,/Do not enable RSI or change its policy yourself/);
   assert.doesNotMatch(worker,/worker.guidance.read|You manage child identities/);
   assert.equal(data(render({id:null,session:null,source:null,research:null,memory:null})).agent.source,null);
+});
+
+test('self reload guide uses the live Chat endpoint or commander queue without waiting on its own turn',()=>{
+  const reload={url:'http://127.0.0.1:8765/api/agent/reload',session:binding.session};
+  const chat=agentContext(binding,'/bin/echidna','/project','/configuration.toml','chat',reload);
+  assert.deepEqual(data(chat).reload,reload);
+  assert.match(chat,/endpoint returns immediately/);
+  assert.match(chat,/queued or applying is not applied/);
+  assert.match(chat,/never poll or wait for your own turn to finish/);
+  assert.match(chat,/absolute agent\.toml path/);
+  assert.match(chat,/Keep native RSI disabled/);
+  assert.match(render(),/No active workbench reload endpoint/);
+  const commander=agentContext(binding,'/bin/echidna','/project','/configuration.toml','commander',reload);
+  assert.equal(data(commander).reload,null);
+  assert.match(commander,/worker="commander" and the exact text "\/agent reload"/);
+  assert.match(commander,/inbox sent state only means input was written/);
+  const worker=agentContext(binding,'/bin/echidna','/project','/configuration.toml','worker',reload);
+  assert.equal(data(worker).reload,null);
+  assert.match(worker,/Do not use another Session reload endpoint/);
+});
+
+test('proactive improvement retains evidence, task and model boundaries without mandatory reflection',()=>{
+  for(const role of ['chat','commander','worker']) {
+    const text=render(binding,role);
+    assert.match(text,/Diagnose actual failed approaches, operator corrections and demonstrated reusable methods/);
+    assert.match(text,/With no supported durable improvement, choose no_change/);
+    assert.match(text,/Do not force a reflection, rewrite or memory entry every turn/);
+    assert.match(text,/Store durable facts, preferences and sourced lessons in scoped memory/);
+    assert.match(text,/Work remains the assigned task contract/);
+    assert.match(text,/Preserve your stable identity, assigned goals, work and acceptance criteria, model\/provider choices, reasoning effort and fixed rules/);
+    assert.match(text,/A proposed improvement is not proof of greater ability/);
+  }
+});
+
+test('source updates keep RSI disabled and do not pretend older durable bindings were migrated',()=>{
+  for(const role of ['chat','commander','worker']) {
+    const text=render(binding,role);
+    assert.match(text,/Do not enable RSI, stage proposals or reset a source lineage/);
+    assert.match(text,/changing source configuration or this guide does not disable that binding/);
+    assert.match(text,/switching RSI off requires a new Session/);
+    assert.doesNotMatch(text,/you may stage proposals|follow the native runtime-provided pending_path/);
+    assert.match(text,/For an RSI-disabled external definition, Chat and commander may proactively save/);
+    assert.match(text,/Source edits are not active until a successful compatible reload; they do not enable RSI/);
+    assert.match(text,/RSI enablement\/improvement.*new Session/);
+    assert.match(text,/Do not switch the current task to a new Session merely to enable improvement/);
+  }
+});
+
+test('mission templates use source updates without retaining instructions to stage RSI proposals',()=>{
+  for(const name of ['commander','worker','capability']) {
+    const text=readFileSync(new URL('../assets/mission/'+name+'.md',import.meta.url),'utf8');
+    assert.doesNotMatch(text,/native file or RSI proposal path|use its proposal protocol|Follow its actual pending_path|you may stage proposals/);
+    assert.match(text,/requires a new Session/);
+  }
 });

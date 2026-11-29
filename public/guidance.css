@@ -35,6 +35,9 @@
 }
 .guidance-availability { flex-basis: 100%; margin: 0; color: var(--muted); font: .83rem/1.5 var(--sans); }
 .guidance-availability:empty { display: none; }
+.guidance-rsi { flex-basis:100%; color:var(--muted); font:.8rem/1.5 var(--sans); }
+.guidance-rsi summary { cursor:pointer; width:fit-content; }
+.guidance-rsi p { margin:.3rem 0 0; }
 .guidance-document { overflow: hidden; }
 .guidance-document > header, .guidance-document > footer {
   display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .8rem 1.4rem;

@@ -60,6 +60,15 @@ test('enabled Research instructions reach physical requests and editable sources
   };
   await send('/api/session',{id:null});const {session}=await get('/api/state');
   assert.equal(workbench.runtime.researchEnabled,true);
+  const requestCount=requests.length,operatingPath='/api/guidance/operating?session='+session;
+  const operating=await get(operatingPath);
+  assert.match(operating.text,/Agent navigation/);
+  assert.equal(requests.length,requestCount,'viewing the operating guide does not sample the model');
+  assert.equal((await fetch(origin+'/api/guidance/operating?session=stale')).status,409);
+  const writeGuide=await fetch(origin+'/api/guidance/operating',{method:'PUT',headers:{'content-type':'application/json'},
+    body:JSON.stringify({session,text:'Replace the platform guide',revision:'none'})});
+  assert.equal(writeGuide.status,409,'the existing source-write path rejects the non-document identifier');
+  assert.deepEqual(await get(operatingPath),operating,'platform guidance cannot be replaced through source editing');
   const nativeManifest=await realpath(join(definition,'agent.toml'));
   const navigation=wire=>{
     const guide=wire.input.flatMap(item=>item.content??[]).findLast(part=>part.text?.includes('Agent operating guide:'))?.text;
@@ -83,6 +92,7 @@ test('enabled Research instructions reach physical requests and editable sources
     for(const marker of ['WEB','HYPOTHESIS'])assert.ok(!wire.instructions.includes('RESEARCH_GUIDANCE_'+marker+'_V1'));
     assert.ok(wire.tools.some(tool=>tool.name==='read_file'));
     const guide=navigation(wire);
+    assert.ok(guide.text.includes(operating.text),'the read-only view uses the actual request guide owner');
     assert.equal(guide.agent.session,session);
     assert.deepEqual(guide.agent.source,{kind:'local',manifest_path:nativeManifest});
     for(const path of Object.values(slots))assert.ok(guide.text.includes(await realpath(join(definition,path))));
@@ -124,6 +134,8 @@ test('enabled Research instructions reach physical requests and editable sources
   const missingManifest=nativeManifest+'.temporarily-missing';
   await rename(nativeManifest,missingManifest);
   try {
+    const unavailable=await get(operatingPath);
+    assert.match(unavailable.text,/ENOENT/,'the guide remains available when its authoring source is missing');
     const retained=await sample('Continue using the durable Session instructions without editing source files.');
     assert.equal((await get('/api/state')).session,session);
     for(const wire of retained) {

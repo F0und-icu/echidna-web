@@ -10,6 +10,14 @@ import type {ConfigurationFile} from '../storage/configuration.js';
 
 const run=promisify(execFile);
 export interface CatalogRuntime {binary:string;project:string}
+const catalogTtl=5*60*1000;
+const catalogs=new Map<string,{result:Promise<CatalogModel[]>;expires:number|null}>();
+
+export function catalogRefresh(value:unknown):boolean {
+  if(value===undefined||value==='false')return false;
+  if(value==='true')return true;
+  throw new BadRequest('Use refresh=true to reload the model catalog.');
+}
 
 export function hasModelCatalog(provider:TomlTable):boolean {
   return provider.codex_subscription!==undefined||provider.api_key!==undefined||provider.credential_ref!==undefined;
@@ -53,24 +61,26 @@ async function stagedCommand(runtime:CatalogRuntime,file:ConfigurationFile,confi
   } finally {await rm(stage,{recursive:true,force:true});}
 }
 
-export async function providerModels(runtime:CatalogRuntime,file:ConfigurationFile,provider:string):Promise<CatalogModel[]> {
-  const config=parseConfig(Buffer.from(file.read().text));
+export async function providerModels(runtime:CatalogRuntime,file:ConfigurationFile,provider:string,{refresh=false}:{refresh?:boolean}={}):Promise<CatalogModel[]> {
+  const document=file.read(),config=parseConfig(Buffer.from(document.text));
   if(!Object.hasOwn(configTable(config.providers),provider))throw new BadRequest('Choose a saved provider.');
-  return decodeCatalog((await stagedCommand(runtime,file,config,['models','--provider',provider])).stdout);
+  const now=Date.now();
+  for(const [key,entry] of catalogs)if(entry.expires!==null&&entry.expires<=now)catalogs.delete(key);
+  const key=JSON.stringify([runtime.binary,runtime.project,file.origin,document.revision,provider]),cached=catalogs.get(key);
+  if(cached&&(!refresh||cached.expires===null))return cached.result;
+  const entry:{result:Promise<CatalogModel[]>;expires:number|null}={expires:null,
+    result:stagedCommand(runtime,file,config,['models','--provider',provider]).then(({stdout})=>{
+      const models=decodeCatalog(stdout);entry.expires=Date.now()+catalogTtl;return models;
+    }).catch(error=>{if(catalogs.get(key)===entry)catalogs.delete(key);throw error;})};
+  catalogs.set(key,entry);
+  return entry.result;
 }
 
 export async function selectCatalogModel(runtime:CatalogRuntime,file:ConfigurationFile,config:TomlTable,provider:string,model:string,effort:string|null) {
   const original=configTable(configTable(config.providers)[provider]);
   const args=['select-model','--provider',provider,'--model',model];
   if(original.codex_subscription!==undefined)args.push('--apply-capabilities');
-  else {
-    const catalog=decodeCatalog((await stagedCommand(runtime,file,config,['models','--provider',provider])).stdout);
-    const selected=catalog.find(entry=>entry.slug===model);
-    if(!selected)throw new BadRequest('Choose a model from the current provider catalog.');
-    // ID-only catalogs establish no capabilities. Native selection still validates the
-    // current catalog and effort; only advertised metadata opts into its import contract.
-    if(selected.context_window!==undefined||selected.input_modalities!==undefined)args.push('--apply-capabilities');
-  }
+  else args.push('--apply-available-capabilities');
   if(effort!==null)args.push('--reasoning-effort',effort);
   const result=await stagedCommand(runtime,file,config,args);
   const selected=configTable(configTable(result.config.providers)[provider]);

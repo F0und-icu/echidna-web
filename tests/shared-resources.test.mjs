@@ -29,7 +29,7 @@ const args=process.argv.slice(2),[flag,path,auth,action,providerFlag,provider]=a
 assert.equal(flag,'--config');assert.equal(auth,'auth');assert.equal(providerFlag,'--provider');
 const models=JSON.parse(readFileSync(${JSON.stringify(catalogPath)},'utf8'));
 if(action==='models'){console.log(JSON.stringify(models));process.exit(0);}
-assert.equal(action,'select-model');assert.ok(args.includes('--apply-capabilities'));
+assert.equal(action,'select-model');assert.ok(args.includes('--apply-available-capabilities'));
 const model=models.find(model=>model.slug===args[args.indexOf('--model')+1]);assert.ok(model);
 const effort=args.includes('--reasoning-effort')?args[args.indexOf('--reasoning-effort')+1]:null;
 assert.ok(effort===null||model.supported_reasoning_levels.some(level=>level.effort===effort));
@@ -76,7 +76,7 @@ test('shared choices remain available while Session selections and other mapping
 
 test('catalog reselection refreshes advertised capabilities and imports a changed shared connection',async t=>{
   const f=await fixture(t),initial=await f.read();
-  const refreshed=await f.select({},initial);assert.notEqual(refreshed.revision,initial.revision);assert.equal(refreshed.pendingReopen,true);
+  const refreshed=await f.select({},initial);assert.equal(refreshed.revision,initial.revision);assert.equal(refreshed.pendingReopen,false);
   await f.select({model:'chosen',effort:'high'});
   const selected=await f.read(),before=f.file.read();
   await f.catalog(models=>{models.find(model=>model.slug==='chosen').context_window=180000;});

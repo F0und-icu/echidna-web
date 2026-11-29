@@ -2,11 +2,11 @@ import type {Mission, MissionSnapshot, WorkerView, WorkItem} from '../../shared/
 import type {Message,OutputReply,ChildListReply} from '../../shared/conversation.js';
 import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
-import type {GuidanceCatalog,GuidanceDocument} from '../../shared/guidance.js';
+import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
 import {node,icon,at} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
-import {modelOptions,readModelCatalogs,renderModelLabels} from '../conversation/model-options.js';
+import {modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
@@ -36,6 +36,8 @@ const lines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
 const label=(value:string)=>value.replaceAll('_',' ');
 const short=(value:string)=>value.length>28?value.slice(0,16)+'…'+value.slice(-8):value;
 const count=(value:number)=>new Intl.NumberFormat(undefined,{notation:value>=10000?'compact':'standard'}).format(value);
+const missionModels=(provider:string,worker?:string,refresh=false)=>api<CatalogModel[]>('/api/missions/models?'
+  +new URLSearchParams({provider,...(worker?{worker}:{}),...(refresh?{refresh:'true'}:{})}));
 
 function field(name:string,title:string,multiline=false,value='',required=true) {
   const wrap=node('label','mission-field'),input=multiline?node('textarea'):node('input');
@@ -108,7 +110,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   });
   const picker=setupModelPicker(root,value=>{const composer=detail.querySelector<HTMLElement>('.mission-chat-composer');if(composer)composer.inert=value;},refresh,onError,{
     id:'mission-model-picker',read:async worker=>await command({action:'worker.settings',worker}) as ComposerSettings,
-    models:async(worker,provider)=>await command({action:'worker.models',worker,provider}) as CatalogModel[],
+    models:(worker,provider,refresh)=>missionModels(provider,worker,refresh),
     save:(worker,selection)=>command({action:'worker.configure',worker,selection}),
     configure:id=>{const worker=state!.workers.find(worker=>worker.id===id)!;fullConfiguration(worker,worker.session!);},
   });
@@ -118,9 +120,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   missionModelChoice.setAttribute('aria-haspopup','dialog');missionModelChoice.setAttribute('aria-expanded','false');
   const missionPicker=setupModelPicker(missionModelHost,()=>{},async()=>{},onError,{
     id:'mission-start-model-picker',read:async()=>missionDraft,
-    models:async(_,provider)=>missionModelWorker
-      ? await command({action:'worker.models',worker:missionModelWorker,provider}) as CatalogModel[]
-      : await api<CatalogModel[]>('/api/missions/models?'+new URLSearchParams({provider})),
+    models:(_,provider,refresh)=>missionModels(provider,missionModelWorker,refresh),
     save:async(_,edit)=>{
       // This picker is opened only for the text role; edits stay in the new-mission draft.
       const selection=edit as Extract<ComposerEdit,{role?:'text'}>;
@@ -256,17 +256,22 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const tabs=node('div','mission-actions'),body=node('div','mission-model-options'),status=node('p','mission-form-error');
     tabs.append(button('Text model',()=>configure(worker,'text')),button('Vision model',()=>configure(worker,'vision')));
     dialog.append(heading,tabs,body,status);dialog.scrollTop=0;
-    status.textContent='Reading available models…';
-    void readModelCatalogs(settings,role,async provider=>await command({action:'worker.models',worker:worker.id,provider}) as CatalogModel[])
-      .then(catalogs=>{
-        if(!body.isConnected)return;
-        status.textContent='';
-        modelOptions(body,settings,role,async selection=>{
-          body.inert=true;
-          try{await command({action:'worker.configure',worker:worker.id,selection});if(dialog.open&&body.isConnected)configure(state!.workers.find(w=>w.id===worker.id)!,role);}
-          catch(error){if(dialog.open&&body.isConnected){status.textContent=error instanceof Error?error.message:String(error);body.inert=false;}else onError(error);}
-        },()=>dialog.close(),catalogs,()=>fullConfiguration(worker,worker.session!));
-      },error=>{status.textContent=error instanceof Error?error.message:String(error);});
+    let request=0,saving=false,catalogs:CatalogRead;
+    const reload=button('Refresh models',()=>load(true));reload.prepend(icon('refresh'));tabs.append(reload);
+    function render(next:CatalogRead){
+      catalogs=next;if(saving||!body.isConnected)return;
+      modelOptions(body,settings!,role,async selection=>{
+        saving=true;body.inert=true;reload.disabled=true;
+        try{await command({action:'worker.configure',worker:worker.id,selection});if(dialog.open&&body.isConnected)configure(state!.workers.find(w=>w.id===worker.id)!,role);}
+        catch(error){if(dialog.open&&body.isConnected){saving=false;body.inert=false;reload.disabled=false;render(catalogs);status.textContent=error instanceof Error?error.message:String(error);}else onError(error);}
+      },()=>dialog.close(),catalogs,()=>fullConfiguration(worker,worker.session!));
+      status.textContent=next.pending.size?'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.':'';
+    }
+    async function load(force=false){
+      const turn=++request;
+      await readModelCatalogs(settings!,role,provider=>missionModels(provider,worker.id,force),next=>{if(turn===request)render(next);});
+    }
+    void load().catch(error=>{if(body.isConnected)status.textContent=error instanceof Error?error.message:String(error);});
     if(!dialog.open)dialog.showModal();
   }
   async function memory(worker:WorkerView,scope:MemoryScope='agent',path='core.md') {
@@ -297,40 +302,69 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       : 'Current identity sources and configuration · shared across this identity’s Sessions.');
   }
   async function guidance(worker:WorkerView,session:string|null,document?:string) {
-    const base='/api/missions/guidance?worker='+encodeURIComponent(worker.id);
+    const base='/api/missions/guidance?worker='+encodeURIComponent(worker.id),operating=document==='operating';
     const result=await readDialog(worker.name+' · Instructions',async()=>{
-      const catalog=await api<GuidanceCatalog>(base),selected=document??catalog.documents[0]?.id;
-      if(!selected)throw new Error('This definition has no instruction documents.');
-      const doc=await api<GuidanceDocument>(base+'&document='+encodeURIComponent(selected));
-      return {catalog,selected,doc};
+      let catalog:GuidanceCatalog|undefined,sourceError:string|undefined;
+      try{catalog=await api<GuidanceCatalog>(base);}
+      catch(error){sourceError='Could not read Agent sources. '+(error instanceof Error?error.message:String(error));}
+      const selected=document??catalog?.documents[0]?.id;
+      let doc:GuidanceDocument|undefined,guide:OperatingGuide|undefined,readError:string|undefined;
+      try{
+        if(operating)guide=await api<OperatingGuide>(base+'&operating=true');
+        else if(selected&&catalog)doc=await api<GuidanceDocument>(base+'&document='+encodeURIComponent(selected));
+      }catch(error){readError=error instanceof Error?error.message:String(error);}
+      return {catalog,selected,doc,guide,sourceError,readError};
     });
-    if(!result)return;const {catalog,selected,doc}=result.value,dialog=result.surface;
+    if(!result)return;const {catalog,selected,doc,guide,sourceError,readError}=result.value,dialog=result.surface;
     dialog.replaceChildren();dialog.classList.remove('mission-dialog-configuration','mission-dialog-billing');dialog.classList.add('mission-dialog-reader');
     const heading=node('header'),chooser=node('nav','mission-source-documents'),body=node('div','mission-source-content markdown-body');
-    heading.append(node('h2','',worker.name+' · Instructions'),button('Close',()=>closeReader(dialog),'mission-dialog-close'));
+    heading.append(node('h2','',worker.name+' · Instructions'),
+      button(operating?'Refresh guide':'Refresh source',()=>guidance(worker,session,document)),
+      button('Close',()=>closeReader(dialog),'mission-dialog-close'));
     chooser.setAttribute('aria-label','Instruction documents');
-    const groups=node('nav','mission-source-groups'),current=catalog.documents.find(entry=>entry.id===selected)!;
+    const groups=node('nav','mission-source-groups'),current=catalog?.documents.find(entry=>entry.id===selected);
     groups.setAttribute('aria-label','Instruction categories');
+    const platform=button('Operating guide',()=>guidance(worker,session,'operating'));
+    platform.prepend(icon('guidance'));platform.setAttribute('aria-pressed',String(operating));groups.append(platform);
     for(const group of ['persona','work','methods','domains','phases','rules'] as const) {
-      const entries=catalog.documents.filter(entry=>entry.group===group);
+      const entries=catalog?.documents.filter(entry=>entry.group===group)??[];
       if(!entries.length)continue;
       const choose=button(group[0].toUpperCase()+group.slice(1),()=>guidance(worker,session,entries[0].id));
-      choose.prepend(icon(group));choose.setAttribute('aria-pressed',String(current.group===group));groups.append(choose);
-      if(current.group===group&&entries.length>1)for(const entry of entries) {
+      choose.prepend(icon(group));choose.setAttribute('aria-pressed',String(current?.group===group));groups.append(choose);
+      if(current?.group===group&&entries.length>1)for(const entry of entries) {
         const file=button(entry.label,()=>guidance(worker,session,entry.id));file.title=entry.path;
         file.setAttribute('aria-pressed',String(entry.id===selected));chooser.append(file);
       }
     }
     chooser.hidden=!chooser.childElementCount;
-    const research=catalog.research.enabled;
-    const researchStatus=node('p','mission-research-status',research
-      ?'Research source enabled · source defaults: '+catalog.research.domain+' / '+catalog.research.phase+'. Source edits require /agent reload in the same Session.'
-      :'Research is not enabled in this source definition. No domain or phase instructions are declared.');
-    researchStatus.prepend(icon('domains'));
-    renderMarkdown(body,doc.text);
-    dialog.append(heading,sourceCaption(worker,session),node('p','mission-source-access',worker.commander?'You manage the main Session’s instructions.':'Read only · the main Session manages this specialist’s persona and methods.'),
-      researchStatus,groups,chooser,node('p','mission-source-path',doc.path),body);
-    if(worker.commander){const actions=node('div','mission-actions mission-source-actions');actions.append(button('Edit source',()=>{
+    dialog.append(heading,operating
+      ?node('p','mission-source-caption','Current platform guidance · not a historical request or loaded Agent instructions.')
+      :sourceCaption(worker,session));
+    if(sourceError)dialog.append(node('p','mission-form-error',sourceError));
+    if(!operating&&catalog){
+      const research=catalog.research.enabled;
+      const researchStatus=node('p','mission-research-status',research
+        ?'Research source enabled · source defaults: '+catalog.research.domain+' / '+catalog.research.phase+'. Source edits require /agent reload in the same Session.'
+        :'Research is not enabled in this source definition. No domain or phase instructions are declared.');
+      researchStatus.prepend(icon('domains'));
+      const rsi=node('details','mission-source-rsi');
+      rsi.append(node('summary','','Source RSI '+(catalog.rsi.enabled?'enabled':'disabled')),
+        node('p','','Persona: '+(catalog.rsi.persona?'enabled':'disabled')+' · Methods: '+(catalog.rsi.methods?'enabled':'disabled')
+          +' · Active improvement: '+(catalog.rsi.improvement?'enabled':'disabled')
+          +'. Source settings only; the current Session binding may differ. Changing RSI availability or active improvement requires a new Session.'
+          +(catalog.builtin?' To enable RSI, use an external Agent definition and start a new Session.':'')));
+      dialog.append(node('p','mission-source-access',catalog.builtin?'Built-in instructions · read only.':worker.commander?'You manage the main Session’s instructions.':'Read only · the main Session manages this specialist’s persona and methods.'),researchStatus,rsi);
+    }
+    dialog.append(groups,chooser);
+    if(guide){
+      dialog.append(node('p','mission-source-access','Read only · included with the next non-command message.'));
+      renderMarkdown(body,guide.text);
+    }else if(doc){
+      dialog.append(node('p','mission-source-path',doc.path));
+      renderMarkdown(body,doc.text);
+    }else body.append(node('p','mission-form-error',readError??sourceError??'This definition has no Markdown instruction documents.'));
+    dialog.append(body);
+    if(doc&&worker.commander&&catalog&&!catalog.builtin){const actions=node('div','mission-actions mission-source-actions');actions.append(button('Edit source',()=>{
       if(dialog instanceof HTMLDialogElement)dialog.close();
       form(worker.name+' · Edit '+doc.path,[sourceCaption(worker,session),
         node('p','mission-source-caption','Save the source, then send /agent reload in the main conversation to adopt the revised instructions.'),field('text','Instruction source',true,doc.text)],async get=>{

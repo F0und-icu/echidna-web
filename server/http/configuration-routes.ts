@@ -4,6 +4,7 @@ import type {Workbench} from '../workbench.js';
 import {BadRequest,errorMessage} from '../errors.js';
 import {deferred} from '../cli/process.js';
 import type {SettingsScope} from '../../shared/settings.js';
+import {catalogRefresh} from '../cli/model-catalog.js';
 
 export function payload(input:unknown):Record<string,unknown> {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new BadRequest('Expected a JSON object.');
@@ -23,7 +24,7 @@ export function configurationRoutes(app:FastifyInstance,prefix:string,
   app.get<Query>(prefix+'/models',async request=>{
     const provider=first(request.query.provider);
     if(!provider)throw new BadRequest('Choose a provider for the model catalog.');
-    return (await select(request,false)).models(first(request.query.session),provider);
+    return (await select(request,false)).models(first(request.query.session),provider,catalogRefresh(first(request.query.refresh)));
   });
   app.get<Query>(prefix+'/subscription',async request=>{
     const provider=first(request.query.provider);
@@ -62,4 +63,5 @@ export function configurationRoutes(app:FastifyInstance,prefix:string,
     return (await select(request,true)).testMcp(session,revision,server,changes);
   });
   app.get<Query>(prefix+'/guidance',async request=>(await select(request,false)).guidanceCatalog(first(request.query.session)));
+  app.get<Query>(prefix+'/guidance/operating',async request=>(await select(request,false)).operatingGuide(first(request.query.session)));
 }

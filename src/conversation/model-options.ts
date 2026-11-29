@@ -4,7 +4,7 @@ import {effortLabel, effortScale} from '../configuration/fields.js';
 import {icon, node} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision';
-interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>}
+export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
 
 /** Both conversation entrances describe the same model selection and display state. */
 export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vision:VisionSelection|null,queued:boolean) {
@@ -24,16 +24,18 @@ export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vis
   options.dataset.queued=String(queued);
 }
 
-export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>):Promise<CatalogRead> {
+export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>,
+    changed?:(state:CatalogRead)=>void):Promise<CatalogRead> {
   const providers=role==='text'?doc.providers:[...doc.vision.providers,...doc.providers.filter(p=>p.id===doc.provider)];
   const ids=[...new Set(providers.filter(p=>p.catalog&&!p.retained).map(p=>p.id))];
-  const results=await Promise.allSettled(ids.map(read));
-  const catalogs:ModelCatalogs=Object.create(null),errors:Record<string,string>=Object.create(null);
-  results.forEach((result,index)=>{
-    if(result.status==='fulfilled')catalogs[ids[index]]=result.value;
-    else errors[ids[index]]=result.reason instanceof Error?result.reason.message:String(result.reason);
-  });
-  return {catalogs,errors};
+  const state:CatalogRead={catalogs:Object.create(null),errors:Object.create(null),pending:new Set(ids)};
+  changed?.(state);
+  await Promise.all(ids.map(async id=>{
+    try{state.catalogs[id]=await read(id);}
+    catch(error){state.errors[id]=error instanceof Error?error.message:String(error);}
+    state.pending.delete(id);changed?.(state);
+  }));
+  return state;
 }
 
 function option(label: string, active: boolean, click: () => void, symbol?: string) {
@@ -46,7 +48,7 @@ function option(label: string, active: boolean, click: () => void, symbol?: stri
   return button;
 }
 
-function modelList(providers: ComposerProvider[], selected: string | null, selection:ComposerSelection|null, role: ModelRole,{catalogs,errors}:CatalogRead,choose: (item: ComposerProvider, model: string,effort:string|null) => void) {
+function modelList(providers: ComposerProvider[], selected: string | null, selection:ComposerSelection|null, role: ModelRole,{catalogs,errors,pending}:CatalogRead,choose: (item: ComposerProvider, model: string,effort:string|null) => void) {
   const list = node('div', 'picker-models');
   for (const item of providers) {
     if(item.retained) {
@@ -55,6 +57,10 @@ function modelList(providers: ComposerProvider[], selected: string | null, selec
       list.append(row);continue;
     }
     if(item.catalog) {
+      if(pending.has(item.id)) {
+        const notice=node('p','picker-note',item.id+' · Reading models…');notice.setAttribute('role','status');
+        list.append(notice);continue;
+      }
       if(Object.hasOwn(errors,item.id)) {
         const notice=node('p','picker-note',item.id+' · '+errors[item.id]);notice.setAttribute('role','status');
         list.append(notice);continue;
@@ -68,6 +74,7 @@ function modelList(providers: ComposerProvider[], selected: string | null, selec
           supported.some(level=>level.effort===model.default_reasoning_level)?model.default_reasoning_level!:null;
         const button=option(model.slug+(providers.length>1?' · '+item.id:''),item.id===selected&&selection?.model===model.slug,
           ()=>choose(item,model.slug,effort),role);
+        button.dataset.modelChoice=JSON.stringify(['model',item.id,model.slug]);
         button.title=[model.display_name,model.context_window?model.context_window.toLocaleString()+' token context':null,
           model.input_modalities?.join(' + ')].filter(Boolean).join(' · ');
         if(model.input_modalities&&!model.input_modalities.includes(role==='vision'?'image':'text'))button.disabled=true;
@@ -76,13 +83,16 @@ function modelList(providers: ComposerProvider[], selected: string | null, selec
     } else {
       const duplicate = providers.some(other => other !== item && other.model === item.model);
       const active=item.id===selected&&item.model===selection?.model;
-      list.append(option(item.model + (duplicate ? ' · ' + item.id : ''), active, () => choose(item, item.model,active?selection!.effort:item.effort), role));
+      const button=option(item.model + (duplicate ? ' · ' + item.id : ''), active, () => choose(item, item.model,active?selection!.effort:item.effort), role);
+      button.dataset.modelChoice=JSON.stringify(['model',item.id,item.model]);list.append(button);
     }
   }
   const current = providers.find(item => item.id === selected);
   if (!current||current.catalog||current.retained) return list;
   const custom = node('form', 'picker-custom'), label = node('label', '', 'Model ID'), box = node('input');
+  custom.dataset.provider=current.id;
   const edit = option('Custom model ID…', false, () => { custom.hidden = false; box.focus(); box.select(); }, 'plus');
+  edit.dataset.modelChoice=JSON.stringify(['custom',current.id]);
   custom.hidden = true;
   box.value = selection?.model??current.model;
   box.autocomplete = 'off';
@@ -105,9 +115,10 @@ function modelList(providers: ComposerProvider[], selected: string | null, selec
   return list;
 }
 
-function effortOptions(current: ComposerProvider,{catalogs,errors}:CatalogRead,choose: (effort: string | null) => void) {
+function effortOptions(current: ComposerProvider,{catalogs,errors,pending}:CatalogRead,choose: (effort: string | null) => void) {
   if(current.retained)return [node('p','picker-note','Choose a shared connection to change this Session’s model settings.')];
-  if(Object.hasOwn(errors,current.id))return [node('p','picker-note','Reopen this picker to retry the model catalog before changing reasoning effort.')];
+  if(pending.has(current.id))return [node('p','picker-note','Reading this model’s advertised reasoning levels…')];
+  if(Object.hasOwn(errors,current.id))return [node('p','picker-note','Refresh models to retry this connection before changing reasoning effort.')];
   const catalog=current.catalog?catalogs[current.id].find(model=>model.slug===current.model):undefined;
   const levels=catalog?.supported_reasoning_levels?.map(level=>level.effort)??[];
   const notes:HTMLElement[]=[];
@@ -118,6 +129,7 @@ function effortOptions(current: ComposerProvider,{catalogs,errors}:CatalogRead,c
   if(catalog?.default_reasoning_level)notes.push(node('p','picker-note','Provider default · '+effortLabel(catalog.default_reasoning_level)));
   return [...notes,...[...new Set([null, ...levels, current.effort])].map(level => {
     const row = option(level ? effortLabel(level) : 'Provider default', level === current.effort, () => choose(level));
+    row.dataset.modelChoice=JSON.stringify(['effort',current.id,level]);
     row.disabled=!!current.catalog&&!catalog||level!==null&&!levels.includes(level);
     if(row.disabled)row.title='Not advertised by the current model catalog.';
     else if(level)row.title=catalog?.supported_reasoning_levels?.find(item=>item.effort===level)?.description??'';
@@ -139,6 +151,17 @@ function sections(root: HTMLElement, label: string, main: () => Node[], effort?:
 }
 
 export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void,catalogs:CatalogRead,onConfigure?:()=>void) {
+  const focus=root.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.modelChoice:undefined;
+  const form=root.querySelector<HTMLFormElement>('.picker-custom'),input=form?.querySelector('input');
+  const draft=form&&!form.hidden&&input?{provider:form.dataset.provider,value:input.value,start:input.selectionStart,end:input.selectionEnd,focused:input===document.activeElement}:null;
+  function restore() {
+    const next=root.querySelector<HTMLFormElement>('.picker-custom');
+    if(draft&&next&&next.dataset.provider===draft.provider){
+      const input=next.querySelector('input')!;next.hidden=false;input.value=draft.value;input.setSelectionRange(draft.start,draft.end);
+      if(draft.focused)input.focus({preventScroll:true});
+    }
+    if(focus)root.querySelector<HTMLElement>('[data-model-choice="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});
+  }
   const current = {...doc.providers.find(provider => provider.id === doc.provider)!,...doc.current};
   const {revision,resourcesRevision} = doc;
   if (role === 'text') {
@@ -149,6 +172,7 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
       node('p','picker-note','Current · '+current.model+' · '+(current.effort?effortLabel(current.effort):'Provider default')),
       modelList(doc.providers, doc.provider, current, role,catalogs, choose)],
       () => effortOptions(current,catalogs, effort => choose(current, current.model, effort)));
+    restore();
     return;
   }
 
@@ -171,12 +195,13 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
       }
       save({role:'vision', revision, resourcesRevision, mode, provider});
     }, symbol);
+    button.dataset.modelChoice=JSON.stringify(['route',mode]);
     button.disabled = (mode === 'primary_direct' && !vision.primaryImage) || (mode === 'secondary_tool' && !vision.providers.length);
     modes.append(button);
   }
   const description = vision.route === 'primary_direct' ? 'Images use the text model · ' + vision.model
     : vision.route === 'secondary_tool' ? 'Images use the dedicated model · ' + vision.model
-    : vision.route === 'disabled' ? 'Image input is off.' : 'No configured provider can receive images.';
+    : vision.route === 'disabled' ? 'Image input is off.' : vision.providers.length?'Choose a dedicated vision model below.':'No configured provider can receive images.';
   let link:HTMLElement;
   if(onConfigure){
     const button=node('button','picker-config-link','Configure an image-capable provider');button.type='button';
@@ -194,4 +219,5 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
         else save({role:'vision', revision, resourcesRevision, provider:active.id, mode:vision.mode, model:active.model, effort});
       }),
     ]));
+  restore();
 }
