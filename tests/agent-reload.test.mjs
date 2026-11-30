@@ -99,7 +99,7 @@ read.on('line',line=>{
   const received=async()=>(await readFile(join(root,'received'),'utf8')).split('\n');
   const blockedDoctor=async()=>{
     const saved=await workbench.settings('fixture');
-    const saving=workbench.settings('fixture',{revision:saved.revision,changes:[{path:['runtime','auto_compact'],value:true}]});
+    const saving=workbench.settings('fixture',{revision:saved.revision,changes:[{path:['runtime','context_budget','pressure_bps'],value:8100}]});
     const deadline=Date.now()+5000;
     let pid;
     while(!pid){

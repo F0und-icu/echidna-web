@@ -196,7 +196,7 @@ function applyState(next: WorkspaceState) {
   const switched = !old || old.session !== next.session;
   at('#project-name').textContent = next.project;
   at('#session-label').textContent = at('#session-label').title = next.session || '';
-  configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title, !next.connected || next.ready);
+  configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title, !next.connected || next.ready,next.configurationUpdate);
   guidance.setSession(next.session);
   if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status'])) renderSessions(next);
   if (!workspacePanels.hidden) refreshPanels(next);

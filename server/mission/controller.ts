@@ -33,6 +33,7 @@ type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:s
 const now=()=>new Date().toISOString();
 const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
 const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='queued';
+const defaultsSyncMessage='Saved Session configuration has not been synchronized to worker defaults. Retry worker.configure before opening or sending new work.';
 async function resource(path:string):Promise<string> {
   if(!isAbsolute(path))return path;
   try{return await realpath(path);}
@@ -138,12 +139,13 @@ export class MissionControl {
   async settings(id:string) {
     return this.workerSettings(this.worker(id));
   }
-  private workerSettings(worker:Worker) {
+  private async workerSettings(worker:Worker) {
     if(worker.session!==null)this.withArchive(worker,archive=>archive.assertReadable(worker.session!));
     const connection=this.connections.get(worker.id);
-    if(connection?.runtime.session)return connection.workbench.composer(connection.runtime.session);
-    const file=this.file(worker);
-    return composerSettings(file,worker.session??'',file.read().revision,undefined,undefined,this.workbench.sharedResources);
+    const file=this.file(worker),settings=connection?.runtime.session?await connection.workbench.composer(connection.runtime.session):
+      await composerSettings(file,worker.session??'',file.read().revision,undefined,undefined,this.workbench.sharedResources);
+    return worker.defaultsSyncSession===undefined?settings:{...settings,pendingReopen:false,
+      update:settings.update.status==='failed'?settings.update:{revision:settings.revision,status:'failed' as const,message:defaultsSyncMessage}};
   }
   snapshot():Promise<MissionSnapshot> {
     return this.readSnapshot();
@@ -265,6 +267,7 @@ export class MissionControl {
           const current=member(data.workers,worker.id,'worker');
           if(action!=='restore'&&current.session===id)current.session=null;
           if(action==='restore'&&current.session===null&&current.sessions.at(-1)===id)current.session=id;
+          if(action==='delete'&&current.defaultsSyncSession===id)delete current.defaultsSyncSession;
         });
         return result;
       } finally {if(temporary){await connection.runtime.close();connection.archive.close();}}
@@ -317,6 +320,9 @@ export class MissionControl {
   private async open(worker:Worker,newSession=false) {
     if(worker.session!==null)this.withArchive(worker,archive=>archive.assertReadable(worker.session!));
     let connection=this.connections.get(worker.id);
+    if(worker.defaultsSyncSession!==undefined&&(newSession||!connection?.runtime.active||connection.runtime.session!==worker.session)) {
+      throw new Conflict(defaultsSyncMessage);
+    }
     if(!connection) {
       await writeContext(worker,this.origin,this.workbench.runtime.project);
       const archive=new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'));
@@ -338,15 +344,55 @@ export class MissionControl {
   }
   private async configure(worker:Worker,selection:Record<string,unknown>,initial=false) {
     const current=await this.settings(worker.id),file=this.file(worker);
+    if(worker.defaultsSyncSession!==undefined&&worker.defaultsSyncSession!==current.session) {
+      throw new Conflict('Restore the Session awaiting worker defaults synchronization before retrying worker.configure.');
+    }
     const edit=composerEdit(initial?{...selection,revision:selection.revision??current.revision,resourcesRevision:selection.resourcesRevision??current.resourcesRevision}:selection);
     const connection=this.connections.get(worker.id);
-    if(connection?.runtime.session)await connection.workbench.composer(current.session,edit);
-    else await composerSettings(file,current.session,current.revision,edit,{binary:this.workbench.runtime.binary,project:worker.project},this.workbench.sharedResources);
-    if(file.info().path!==worker.config) {
+    const previousRevision=file.read().revision,alreadyPending=worker.defaultsSyncSession!==undefined;
+    let marked=false;
+    const clearPending=()=>{if(this.worker(worker.id).defaultsSyncSession!==undefined)this.update('worker.defaults_synchronized','Synchronized worker defaults',{worker:worker.id},data=>{
+      delete member(data.workers,worker.id,'worker').defaultsSyncSession;
+    });};
+    const beforeSave=()=>{if(file.info().path!==worker.config) {
+      this.update('worker.defaults_pending','Session configuration requires worker defaults synchronization',{worker:worker.id},data=>{
+        member(data.workers,worker.id,'worker').defaultsSyncSession=current.session;
+      });marked=true;
+    }};
+    const syncDefaults=async(expectedRevision?:string)=>{if(file.info().path!==worker.config) {
       const defaults=new ConfigurationFile(worker.config,this.workbench.runtime.binary,worker.project),previous=defaults.read();
-      let text=file.read().text;
+      const source=file.read();
+      if(expectedRevision!==undefined&&source.revision!==expectedRevision)throw new Conflict('Session settings changed before worker defaults could be synchronized.');
+      let text=source.text;
       if(file.origin!==defaults.origin){const config=parseConfig(Buffer.from(text));rebasePaths(config,file.origin);text=stringify(config);}
-      await defaults.save(text,previous.revision);
+      await defaults.save(text,previous.revision,()=>{
+        if(file.read().revision!==source.revision)throw new Conflict('Session settings changed before worker defaults could be synchronized.');
+      });
+    }clearPending();};
+    if(alreadyPending&&connection&&['stopped','cancelled'].includes(connection.runtime.lastTurn??'')) {
+      if(edit.revision!==current.revision||edit.resourcesRevision!==current.resourcesRevision)throw new Conflict('Settings changed. Read worker.settings before repairing defaults.');
+      let sameSelection:boolean;
+      if(edit.role==='vision') {
+        const config=parseConfig(Buffer.from(file.read().text)),profile=configTable(configTable(config.agent_profiles)[String(config.active_agent_profile)]);
+        const dedicated=typeof profile.vision==='string'?providerSelection(config,configTable(configTable(config.providers)[profile.vision])):null;
+        sameSelection=edit.mode===current.vision.mode&&edit.provider===current.vision.provider&&
+          (edit.provider===null||((edit.model===undefined||edit.model===dedicated!.model)&&(edit.effort===undefined||edit.effort===dedicated!.effort)));
+      } else sameSelection=edit.provider===current.provider&&edit.model===current.current.model&&edit.effort===current.current.effort;
+      if(!sameSelection)throw new Conflict('A stopped or cancelled Turn can only repair worker defaults for the exact saved selection. No Session settings were changed.');
+      await connection.workbench.synchronizeWorkerDefaults(current.session,current.revision,()=>syncDefaults(current.revision));
+      return this.settings(worker.id);
+    }
+    try {
+      if(connection?.runtime.session) {
+        await connection.workbench.composer(current.session,edit,syncDefaults,beforeSave);
+        if(this.worker(worker.id).defaultsSyncSession!==undefined)await syncDefaults();
+      } else {
+        await composerSettings(file,current.session,current.revision,edit,{binary:this.workbench.runtime.binary,project:worker.project},this.workbench.sharedResources,beforeSave);
+        await syncDefaults();
+      }
+    } catch(error) {
+      if(marked&&!alreadyPending&&file.read().revision===previousRevision)clearPending();
+      throw error;
     }
     this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
     return this.settings(worker.id);
@@ -415,6 +461,7 @@ export class MissionControl {
   private eligible(item:WorkItem,data:MissionData) {
     const mission=member(data.missions,item.mission,'mission');
     if(mission.state!=='active'||item.state!=='queued'||!item.dispatched)return false;
+    if(member(data.workers,item.worker,'worker').defaultsSyncSession!==undefined)return false;
     const runtime=this.connections.get(item.worker)?.runtime;
     if(runtime?.active&&!runtime.ready)return false;
     if(runtime&&['cancelled','stopped'].includes(runtime.lastTurn??''))return false;
@@ -428,6 +475,7 @@ export class MissionControl {
   private async pump() {
     let data=this.store.read();
     for(const message of data.inbox.filter(row=>row.state==='queued')) {
+      if(member(data.workers,message.worker,'worker').defaultsSyncSession!==undefined)continue;
       if(data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&i.worker===message.worker))))continue;
       const connection=this.connections.get(message.worker);
       if(!connection?.runtime.ready)continue;
@@ -514,10 +562,14 @@ export class MissionControl {
         const worker=this.worker(input.worker);
         this.manageWorker(worker,input.actor);
         if(this.store.read().attempts.some(a=>a.worker===worker.id&&live(a)))throw new Conflict('Inspect and resolve the current attempt before opening another Session.');
-        await this.open(worker,boolean(input.new_session));return this.worker(worker.id);
+        const fresh=boolean(input.new_session),runtime=this.connections.get(worker.id)?.runtime,
+          alreadyOpen=!fresh&&runtime?.active&&runtime.session===worker.session;
+        await this.open(worker,fresh);
+        return {...this.worker(worker.id),opened:!alreadyOpen,configuration:await this.settings(worker.id)};
       }
       case 'worker.send': {
         const worker=this.worker(input.worker),message=text(input.text,'a message');
+        if(worker.defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!worker.commander)this.manageWorker(worker,input.actor);
         const sender=input.actor===undefined?null:this.worker(input.actor);
         const control=['/resume','/context','/agent reload'].includes(message.trim());
@@ -595,6 +647,7 @@ export class MissionControl {
       }
       case 'task.dispatch': {
         const data=this.store.read(),item=member(data.items,input.item,'task');
+        if(this.worker(item.worker).defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Resolve or review the current attempt before dispatching again.');
         if(boolean(input.new_session)) {
           if(data.attempts.some(a=>a.worker===item.worker&&live(a)))throw new Conflict('Resolve the worker’s existing attempt before rotating Sessions.');

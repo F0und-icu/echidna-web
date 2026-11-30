@@ -26,10 +26,11 @@ execFileSync(${JSON.stringify(binary)},args,{stdio:'inherit'});
   const archive=new Archive(join(demo.root,'display','display.sqlite3')),notice=new EventEmitter();
   const workbench=new Workbench(wrapper,demo.project,demo.config,archive,true,()=>notice.emit('change'));
   t.after(async()=>{try{await workbench.runtime.close();}finally{archive.close();await demo.close();}});
-  async function ready(){const signal=AbortSignal.timeout(30000);while(!workbench.runtime.ready)await once(notice,'change',{signal});}
+  async function until(predicate){const signal=AbortSignal.timeout(30000);while(!predicate())await once(notice,'change',{signal});}
+  const ready=()=>until(()=>workbench.runtime.ready);
   const calls=async()=> (await readFile(log,'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
   await workbench.switch(null);
-  return {demo,workbench,ready,calls};
+  return {demo,workbench,ready,calls,until};
 }
 
 test('model and effort switches keep the process, conversation and Session while the next request uses the new selection',options,async t=>{
@@ -71,7 +72,7 @@ test('model and effort switches keep the process, conversation and Session while
 test('a rejected model update retains the running selection and a visible pending configuration',options,async t=>{
   const {workbench}=await fixture(t),runtime=workbench.runtime,session=runtime.session;
   const current=runtime.configuration.read(),applied=runtime.appliedRevision,before=runtime.state().composer;
-  const config=parse(current.text);config.runtime={...config.runtime,auto_compact:true};
+  const config=parse(current.text);config.runtime={...config.runtime,context_budget:{pressure_bps:8100}};
   await writeFile(current.path,stringify(config));
   const saved=runtime.configuration.read();
   await assert.rejects(runtime.reloadModels(session,saved.revision),/model|configuration|runtime/i);
@@ -81,20 +82,152 @@ test('a rejected model update retains the running selection and a visible pendin
   await assert.rejects(runtime.send('/model reload '+current.path),/model picker/);
 });
 
-test('a model selected during an active task waits for the next input boundary',options,async t=>{
+test('a queued model applies once at normal completion without another input or model request',options,async t=>{
   const entered=Promise.withResolvers(),release=Promise.withResolvers();
-  const {workbench,ready,calls}=await fixture(t,async(wire,n)=>{if(n===1){entered.resolve();await release.promise;}return demoEvents(wire,n);});
+  let requests=0;
+  const {workbench,ready,calls,until}=await fixture(t,async(wire,n)=>{requests++;if(n===1){entered.resolve();await release.promise;}return demoEvents(wire,n);});
   const runtime=workbench.runtime,session=runtime.session;
   t.after(()=>release.resolve());
   await workbench.send(session,'Read the field notes.');await entered.promise;
   const before=runtime.state().composer,settings=await workbench.composer(session);
   try {
     const queued=await workbench.composer(session,{revision:settings.revision,resourcesRevision:settings.resourcesRevision,provider:settings.provider,model:'fixture-alternate',effort:'high'});
-    assert.equal(queued.queued,true);assert.deepEqual(runtime.state().composer,before);
+    assert.equal(queued.queued,true);assert.equal(queued.update.status,'queued');assert.deepEqual(queued.applied.current,before);
+    assert.deepEqual(runtime.state().composer,before);
   } finally {release.resolve();}
-  await ready();
+  await until(()=>workbench.state().configurationUpdate.status==='applied');
+  assert.equal(requests,3,'only the original task samples; configuration application does not sample');
+  assert.deepEqual(runtime.state().composer,{model:'fixture-alternate',effort:'high'});
   await workbench.send(session,'Continue with the selected model.');await ready();
   assert.deepEqual(runtime.state().composer,{model:'fixture-alternate',effort:'high'});
+  assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
+});
+
+test('all Runtime hot settings are acknowledged and zero really removes the finite request limit',options,async t=>{
+  let requests=0;
+  const {workbench,ready,calls}=await fixture(t,(wire,n)=>{requests++;return demoEvents(wire,n);});
+  const runtime=workbench.runtime,session=runtime.session;
+  const change=async values=>workbench.settings(session,{revision:runtime.configuration.read().revision,
+    changes:Object.entries(values).map(([key,value])=>({path:['runtime',key],value}))});
+  const limited=await change({model_request_limit_per_turn:1,auto_compact:true,compaction_reasoning_effort:'high',task_selection_reasoning_effort:'low'});
+  assert.equal(limited.update.status,'applied');assert.equal(limited.pendingReopen,false);
+  assert.deepEqual(limited.applied.runtime,{model_request_limit_per_turn:1,auto_compact:true,compaction_reasoning_effort:'high',task_selection_reasoning_effort:'low'});
+  const unlimited=await change({model_request_limit_per_turn:0});
+  assert.equal(unlimited.applied.runtime.model_request_limit_per_turn,0);assert.equal(requests,0);
+  await workbench.send(session,'Read the field notes.');await ready();
+  assert.equal(runtime.lastTurn,'completed');assert.equal(requests,3);
+  assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
+});
+
+test('a stopped Turn rejects model and Runtime edits before either file is saved',options,async t=>{
+  const {workbench,ready}=await fixture(t,demoEvents,async demo=>{
+    const config=parse(await readFile(demo.config,'utf8'));config.runtime={model_request_limit_per_turn:2};await writeFile(demo.config,stringify(config));
+  });
+  const runtime=workbench.runtime,session=runtime.session;
+  await workbench.send(session,'Read the field notes.');await ready();assert.equal(runtime.lastTurn,'stopped');
+  const before=runtime.configuration.read(),settings=await workbench.composer(session),requests=runtime.state().requests.length;
+  await assert.rejects(workbench.composer(session,{revision:settings.revision,resourcesRevision:settings.resourcesRevision,
+    provider:settings.provider,model:'fixture-alternate',effort:'high'}),/did not complete normally/);
+  await assert.rejects(workbench.settings(session,{revision:before.revision,changes:[{path:['runtime','model_request_limit_per_turn'],value:0}]}),/did not complete normally/);
+  assert.deepEqual(runtime.configuration.read(),before);assert.equal(runtime.state().requests.length,requests);
+  assert.deepEqual(runtime.state().composer,{model:'fixture-text',effort:null});
+  const resource=await workbench.settings(session,{revision:workbench.sharedResources.read().revision,
+    changes:[{path:['providers','primary','api_key'],value:'updated-offline-fixture-key'}]},'resources');
+  assert.equal(resource.resourcesSaved,true);assert.equal(resource.update.status,'rejected');
+  assert.match(resource.update.message,/Shared resources were saved/);
+  assert.deepEqual(runtime.configuration.read(),before,'the shared library save does not refresh the stopped Session');
+  const reopen=await workbench.settings(session,{revision:before.revision,changes:[{path:['runtime','context_budget','pressure_bps'],value:8100}]});
+  assert.equal(reopen.update.status,'pending_reopen');assert.equal(reopen.pendingReopen,true);
+  assert.equal(runtime.lastTurn,'stopped');assert.equal(runtime.state().requests.length,requests,'unsupported settings still require explicit reopen and never recover the Turn automatically');
+});
+
+test('a queued update is rejected when its Turn stops and same-session navigation does not recover it',options,async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();t.after(()=>release.resolve());
+  let requests=0,reloads=0;
+  const {workbench,until,calls}=await fixture(t,async(wire,n)=>{requests++;if(n===1){entered.resolve();await release.promise;}return demoEvents(wire,n);},async demo=>{
+    const config=parse(await readFile(demo.config,'utf8'));config.runtime={model_request_limit_per_turn:2};await writeFile(demo.config,stringify(config));
+  });
+  const runtime=workbench.runtime,session=runtime.session,reload=runtime.reloadModels.bind(runtime);
+  runtime.reloadModels=(...args)=>{reloads++;return reload(...args);};
+  await workbench.send(session,'Read the field notes.');await entered.promise;
+  const settings=await workbench.composer(session);
+  await workbench.composer(session,{revision:settings.revision,resourcesRevision:settings.resourcesRevision,provider:settings.provider,model:'fixture-alternate',effort:'high'});
+  release.resolve();await until(()=>runtime.ready&&workbench.state().configurationUpdate.status==='rejected');
+  assert.equal(runtime.lastTurn,'stopped');assert.equal(reloads,0);assert.equal(requests,2);
+  assert.equal((await workbench.composer(session)).current.model,'fixture-alternate');
+  assert.equal((await workbench.composer(session)).applied.current.model,'fixture-text');
+  await workbench.switch(session);
+  assert.equal(workbench.state().configurationUpdate.status,'rejected');assert.equal(requests,2);
+  await assert.rejects(workbench.send(session,'Do not send this task.'),/not applied/);
+  assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
+});
+
+test('an external edit invalidates a queued revision without silently applying or retrying it',options,async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();t.after(()=>release.resolve());
+  const {workbench,until}=await fixture(t,async(wire,n)=>{if(n===1){entered.resolve();await release.promise;}return demoEvents(wire,n);});
+  const runtime=workbench.runtime,session=runtime.session;
+  await workbench.send(session,'Read the field notes.');await entered.promise;
+  const settings=await workbench.composer(session);
+  const queued=await workbench.composer(session,{revision:settings.revision,resourcesRevision:settings.resourcesRevision,provider:settings.provider,model:'fixture-alternate',effort:'high'});
+  const saved=runtime.configuration.read();await writeFile(saved.path,saved.text+'\n# external edit\n');
+  release.resolve();await until(()=>workbench.state().configurationUpdate.message.includes('Previous update:')&&runtime.ready);
+  const current=await workbench.composer(session);
+  assert.notEqual(current.update.revision,queued.revision);assert.equal(current.update.revision,runtime.configuration.read().revision);
+  assert.equal(current.pendingReopen,true);assert.match(current.update.message,/Previous update:.*changed/);
+  assert.equal(current.applied.current.model,'fixture-text');assert.equal(runtime.lastTurn,'completed');
+  await assert.rejects(workbench.send(session,'Do not send this task.'),/not applied/);
+  const failed=runtime.configuration.read();await writeFile(failed.path,failed.text+'\n# edited after failure\n');
+  const updated=await workbench.composer(session);
+  assert.equal(updated.update.status,'pending_reopen');assert.equal(updated.pendingReopen,true);
+  assert.equal(updated.update.revision,runtime.configuration.read().revision);assert.match(updated.update.message,/Previous update:/);
+});
+
+test('shared connection saves refresh only the selected Session and retain its chosen model and mapping',options,async t=>{
+  let firstRequests=0,secondRequests=0;
+  const {workbench,ready}=await fixture(t,(wire,n)=>{firstRequests++;return demoEvents(wire,n);});
+  const second=await startDemo(binary,{events:(wire,n)=>{secondRequests++;return demoEvents(wire,n);}});t.after(()=>second.close());
+  const runtime=workbench.runtime,old=runtime.configuration.read();await workbench.switch(null);
+  const session=runtime.session,choices=await workbench.composer(session);
+  await workbench.composer(session,{revision:choices.revision,resourcesRevision:choices.resourcesRevision,provider:choices.provider,model:'fixture-alternate',effort:'high'});
+  const before=parse(runtime.configuration.read().text),shared=workbench.sharedResources.read(),other=parse(await readFile(second.config,'utf8'));
+  const saved=await workbench.settings(session,{revision:shared.revision,changes:[
+    {path:['providers','primary','base_url'],value:other.providers.primary.base_url},
+    {path:['providers','primary','api_key'],value:'new-offline-fixture-key'},
+  ]},'resources');
+  assert.equal(saved.resourcesSaved,true);assert.equal(saved.update.status,'applied');
+  const after=parse(runtime.configuration.read().text);
+  assert.equal(after.providers.primary.model,'fixture-alternate');assert.equal(after.providers.primary.capability_mapping,before.providers.primary.capability_mapping);
+  assert.deepEqual(after.capability_mappings,before.capability_mappings);
+  assert.equal(await readFile(old.path,'utf8'),old.text,'another Session is not refreshed');
+  assert.equal(firstRequests+secondRequests,0,'connection refresh does not sample');
+  await workbench.send(session,'Read the field notes.');await ready();assert.equal(firstRequests,0);assert.equal(secondRequests,3);
+});
+
+test('MCP settings start discovery and remove the active connection through the same process hot update',options,async t=>{
+  const {demo,workbench,calls}=await fixture(t),runtime=workbench.runtime,session=runtime.session;
+  const peer=join(demo.root,'mcp-peer.mjs'),log=join(demo.root,'mcp-peer.jsonl');
+  await writeFile(peer,`import {appendFileSync} from 'node:fs';
+import {createInterface} from 'node:readline';
+for await (const line of createInterface({input:process.stdin})) {
+  const {method,id}=JSON.parse(line);
+  appendFileSync(${JSON.stringify(log)},JSON.stringify({method,pid:process.pid})+'\\n');
+  if(id===undefined)continue;
+  const result=method==='initialize'?{protocolVersion:'2025-11-25',capabilities:{tools:{}}}:{tools:[{name:'fixture.ping',description:'Return a fixture response.',inputSchema:{type:'object',properties:{}}}]};
+  console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+}`);
+  const added=await workbench.settings(session,{revision:runtime.configuration.read().revision,changes:[
+    {path:['mcp_servers','fixture'],value:{}},
+    {path:['mcp_servers','fixture','command'],value:process.execPath},
+    {path:['mcp_servers','fixture','args'],value:[peer]},
+    {path:['mcp_servers','fixture','protocol_version'],value:'2025-11-25'},
+  ]});
+  assert.equal(added.update.status,'applied');assert.equal(added.pendingReopen,false);
+  const observed=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(observed.map(row=>row.method),['initialize','notifications/initialized','tools/list']);
+  process.kill(observed[0].pid,0);
+  const removed=await workbench.settings(session,{revision:added.revision,changes:[{path:['mcp_servers','fixture'],value:null}]});
+  assert.equal(removed.update.status,'applied');assert.equal(runtime.session,session);assert.equal(runtime.state().requests.length,0);
+  assert.deepEqual((await readFile(log,'utf8')).trim().split('\n').map(JSON.parse),observed,'the removed server is not discovered again');
   assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
 });
 

@@ -157,10 +157,11 @@ test('failed native resume leaves that session editable until an explicit retry'
     assert.equal(workbench.state().session,id);
     const failed = await workbench.settings(id);
     assert.equal(failed.revision,before.revision);
-    assert.equal(failed.pendingReopen,true);
+    assert.equal(failed.pendingReopen,false);assert.equal(failed.update.status,'saved');assert.equal(failed.applied,null);
     const saved = await workbench.settings(id,{revision:failed.revision,changes:[
       {path:['runtime','auto_compact'],value:true},
     ]});
+    assert.equal(saved.update.status,'saved');assert.equal(saved.applied,null);
     await runtime.close();
     await workbench.switch(id,true);
     const reopened = await workbench.settings(id);

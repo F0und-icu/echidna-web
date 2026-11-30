@@ -1,6 +1,6 @@
 import type {TomlTable, TomlValue} from 'smol-toml';
 import {isDeepStrictEqual} from 'node:util';
-import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, VisionMode, VisionSelection} from '../../shared/composer.js';
+import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, RuntimeSettings, VisionMode, VisionSelection} from '../../shared/composer.js';
 import {configTable, parseConfig} from '../config.js';
 import {BadRequest, Conflict} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
@@ -14,6 +14,15 @@ export function providerSelection(config: TomlTable, provider: TomlTable): Compo
     ? tableAt(config, ['capability_mappings', provider.capability_mapping, 'reasoning_effort']) : undefined;
   if (effort !== undefined && typeof effort !== 'string') throw new BadRequest('Expected a text reasoning effort in the capability mapping.');
   return {model:provider.model, effort:effort ?? null};
+}
+
+/** These omissions have explicit native Runtime defaults; applied input has passed native validation. */
+export function runtimeSettings(config: TomlTable): RuntimeSettings {
+  const runtime=config.runtime===undefined?{}:configTable(config.runtime);
+  return {model_request_limit_per_turn:(runtime.model_request_limit_per_turn??0) as number,
+    auto_compact:(runtime.auto_compact??false) as boolean,
+    compaction_reasoning_effort:(runtime.compaction_reasoning_effort??null) as string|null,
+    task_selection_reasoning_effort:(runtime.task_selection_reasoning_effort??null) as string|null};
 }
 
 export function advance(value: TomlValue, max = (1n << 63n) - 1n) {
@@ -86,8 +95,31 @@ function providerMeaning(provider:TomlTable,mapping:TomlTable) {
   return structuredClone({connection,capabilities});
 }
 
+/** Refresh selected connections while retaining this Session's model-specific declarations. */
+export async function refreshSelectedConnections(file:ConfigurationFile,resources:ConfigurationFile,beforeSave:()=>void) {
+  const current=file.read(),shared=resources.read(),config=parseConfig(Buffer.from(current.text)),library=parseConfig(Buffer.from(shared.text));
+  const profile=configTable(configTable(config.agent_profiles)[String(config.active_agent_profile)]),providers=configTable(config.providers),mappings=configTable(config.capability_mappings);
+  const available=configTable(library.providers);
+  let changed=false;
+  for(const id of new Set([String(profile.primary),...(typeof profile.vision==='string'?[profile.vision]:[])])) {
+    // Removing a shared preset retains the existing Session-only connection.
+    if(!Object.hasOwn(available,id))continue;
+    const previous=configTable(providers[id]),mapping=configTable(mappings[String(previous.capability_mapping)]);
+    const imported:TomlTable=Object.assign(Object.create(null),configTable(available[id]),{model:previous.model,capability_mapping:previous.capability_mapping});
+    if(isDeepStrictEqual(providerMeaning(previous,mapping),providerMeaning(imported,mapping)))continue;
+    imported.generation=advance(previous.generation);
+    providers[id]=imported;changed=true;
+  }
+  if(!changed)return {revision:current.revision,changed:false};
+  const saved=await savePatchedConfig(file,current,config,()=>{
+    if(resources.read().revision!==shared.revision)throw new Conflict('Shared resources changed before their connections could be applied.');
+    beforeSave();
+  });
+  return {revision:saved.revision,changed:true};
+}
+
 export async function composerSettings(file: ConfigurationFile, session: string, applied: string | null, edit?: ComposerEdit,
-    native?:CatalogRuntime, resources:ConfigurationFile=file): Promise<ComposerSettings> {
+    native?:CatalogRuntime, resources:ConfigurationFile=file,beforeSave?:()=>void): Promise<ComposerSettings> {
   const current = file.read(), pendingReopen = current.revision !== applied;
   const resourceDocument = resources.read();
   if (edit && edit.revision !== current.revision) throw new Conflict('Settings changed. Reopen the model picker.');
@@ -121,7 +153,8 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     const selected=retained(String(profile.primary),providers);
     const visionProvider=typeof profile.vision==='string'?profile.vision:null;
     const dedicated=visionProvider===null?null:retained(visionProvider,secondary);
-    return {session, revision, resourcesRevision, pendingReopen:pending, queued:false, provider:String(profile.primary), current:selected, providers,
+    return {session, revision, resourcesRevision, pendingReopen:pending, queued:false, applied:null,
+      update:{revision,status:'saved',message:'Saved selection; no running configuration is confirmed.'},provider:String(profile.primary), current:selected, providers,
       vision:{...selection, current:selection.route==='primary_direct'?selected:selection.route==='secondary_tool'?dedicated:null,
         primaryImage, provider:visionProvider, providers:secondary}};
   }
@@ -192,7 +225,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
   if (!profileChanged && !modelChanged) return result;
   if (profileChanged) profile.generation = advance(profile.generation);
   checkResources();
-  const saved = await savePatchedConfig(file,current,config,checkResources);
+  const saved = await savePatchedConfig(file,current,config,()=>{checkResources();beforeSave?.();});
   const sharedFile=file.info().path===resources.info().path;
   if(sharedFile)resourceConfig=config;
   return choices(saved.revision, true,sharedFile?saved.revision:resourceDocument.revision);

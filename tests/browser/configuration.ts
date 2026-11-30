@@ -21,7 +21,7 @@ async function save(page: Page, code = 200) {
     page.getByRole('button', {name:'Save changes'}).click(),
   ]);
   assert.equal(response.status(), code);
-  if (code === 200) await status(page).filter({hasText:/saved/i}).waitFor();
+  if (code === 200) await page.locator('#config-status.editor-saved').waitFor();
   return response;
 }
 
@@ -112,7 +112,14 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await selectCategory(page, 'runtime');
     await pick(setting(page, 'runtime', 'auto_compact'), 'true');
     const secondSaved: SessionSettingsDoc = await (await save(page)).json();
+    assert.equal(secondSaved.update.status,'applied');
+    assert.equal(secondSaved.applied!.runtime.auto_compact,true);
+    assert.equal(secondSaved.pendingReopen,false,'Runtime changes apply without reopening the Session');
     assert.equal((await disk()).runtime?.auto_compact, initial.runtime?.auto_compact);
+    await selectCategory(page,'context');
+    await setting(page,'runtime','context_budget','compaction_reference_items').locator('input').fill('65');
+    const contextSaved:SessionSettingsDoc=await(await save(page)).json();
+    assert.equal(contextSaved.update.status,'pending_reopen','context budget changes retain their explicit reopen boundary');
     await selectCategory(page, 'providers');
     await primary(page, 'model').fill('second-session-draft');
     assert.ok(await page.locator('#config-apply').isHidden(),'shared resources do not offer Session reopen');
@@ -122,7 +129,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
       page.getByRole('button', {name:'Reopen to apply'}).click(),
     ]);
     assert.ok(reopen.ok());
-    assert.deepEqual(reopen.request().postDataJSON(), {id:second, reopen:true, revision:secondSaved.revision});
+    assert.deepEqual(reopen.request().postDataJSON(), {id:second, reopen:true, revision:contextSaved.revision});
     await page.locator('#config-apply').waitFor({state:'hidden'});
     await selectCategory(page,'providers');
     await status(page).filter({hasText:'unsaved change'}).waitFor();

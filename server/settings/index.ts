@@ -121,7 +121,13 @@ export function mcpTestConfig(file: ConfigurationFile, revision: string, server:
   return candidate;
 }
 
-export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown,native?:CatalogRuntime,scope?:SettingsScope): Promise<SettingsDoc> {
+export function hotSettingsChanges(changes:unknown):boolean {
+  const fields=edits(changes);
+  return fields.length>0&&fields.every(({path})=>path[0]==='mcp_servers'||(path.length===2&&path[0]==='runtime'&&
+    ['model_request_limit_per_turn','auto_compact','compaction_reasoning_effort','task_selection_reasoning_effort'].includes(path[1])));
+}
+
+export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown,native?:CatalogRuntime,scope?:SettingsScope,beforeSave?:()=>void): Promise<SettingsDoc> {
   const current = file.read();
   if (current.revision !== revision) throw new Conflict('Configuration changed on disk. Reload before saving.');
   const config = parseConfig(Buffer.from(current.text));
@@ -177,7 +183,7 @@ export async function saveSettings(file: ConfigurationFile, revision: string, ch
     const effort=tableAt(config,['capability_mappings',String(provider.capability_mapping),'reasoning_effort']) as string|undefined;
     await selectCatalogModel(native,file,config,path[1],value as string,effort??null);
   }
-  const saved = await savePatchedConfig(file, current, config);
+  const saved = await savePatchedConfig(file, current, config,beforeSave);
   return redacted(saved, config);
 }
 

@@ -64,7 +64,8 @@ function project(messages: Message[]) {
     if (msg.role === 'system') {
       if (msg.state === 'stopped') stopped = true;
       const notice = ['error','stopped','cancelled'].includes(msg.state || '') ||
-        msg.state === null && msg.text.startsWith('Task input not accepted or saved:');
+        msg.state === null && msg.text.startsWith('Task input not accepted or saved:') ||
+        (msg.state === null || msg.state === 'diagnostic') && msg.text.startsWith('[task selection] ');
       const reply = msg.time && (command || stopped) && (msg.state === null || msg.state === 'diagnostic') &&
         msg.text.trim() && !msg.text.startsWith('[request budget]');
       if (!notice && !reply) continue;

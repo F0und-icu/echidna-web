@@ -20,7 +20,7 @@ test('link sign-in creates or converts a provider only after OAuth succeeds', op
   let archive, bench, app;
   t.after(async () => { try { await app?.close(); await bench?.runtime.close(); } finally { archive?.close(); await demo.close(); } });
   const cli = join(demo.root,'fixture-cli'), notice = join(demo.project,'sign-in.json');
-  // Only OAuth is substituted. The real CLI validates each staged binding; Session choices stay unchanged.
+  // Only OAuth is substituted. The real CLI validates selected connection changes without a model request.
   await writeFile(cli,`#!/bin/sh
 if [ "$3" = auth ] && { [ "$4" = logout ] || { [ "$4" = login ] && [ "$6" != native-callback ] && [ "$6" != native-codex ]; }; }; then exec "$0.mjs" "$@"; fi
 exec "$ECHIDNA_BIN" "$@"
@@ -94,6 +94,8 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.equal((await request({})).status,409);
   assert.match((await stale.finish('allow')).error,/settings changed/);
   assert.equal((await disk()).providers.primary.api_key,original.providers.primary.api_key);
+  const beforeGrant=bench.runtime.configuration.read();
+  assert.equal(parse(beforeGrant.text).providers.primary.read_timeout_ms,20000,'the accepted shared connection edit refreshes this Session');
   const grant = await login();
   assert.deepEqual(grant.candidate.providers.primary.codex_subscription, first.codex_subscription);
   assert.deepEqual(await grant.finish('allow'),{status:{account:'primary',state:'connected'}});
@@ -105,7 +107,9 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.deepEqual(converted.capability_mappings.fixture,original.capability_mappings.fixture);
   assert.equal(converted.capability_mappings[primary.capability_mapping].max_output_tokens,undefined);
   assert.equal((await settings()).pendingReopen,false);
-  assert.deepEqual(bench.runtime.configuration.read(),sessionBefore,'shared login does not change or reopen the Session');
+  assert.deepEqual(bench.runtime.configuration.read(),beforeGrant,'an incompatible Session max-output mapping rejects conversion before publishing the Session file');
+  assert.equal((await settings()).update.status,'failed');
+  assert.match((await settings()).update.message,/Shared resources were saved.*not refreshed/);
 
   const id = 'account'.repeat(11);
   const adding = await login({provider:id,kind:'chatgpt_subscription',create:true});
@@ -181,5 +185,5 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   assert.equal(next.candidate.providers.primary.codex_subscription.auth_store,custom,'another Session reuses the configured subscription store');
   assert.deepEqual(await next.finish('deny'),{error:'Echidna could not complete subscription sign-in.'});
   assert.notEqual(await readFile(demo.config,'utf8'),startup,'shared changes are saved once in the startup configuration');
-  assert.equal(await readFile(sessionBefore.path,'utf8'),sessionBefore.text);
+  assert.equal(await readFile(sessionBefore.path,'utf8'),beforeGrant.text);
 });

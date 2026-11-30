@@ -61,11 +61,11 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
         if(request!==load||saving)return;
         const top=panel.scrollTop;
         modelOptions(fields,doc,role,save,close,catalogs,source.configure&&(()=>source.configure!(target)));
-        fields.inert=doc.pendingReopen;
-        status.textContent=doc.pendingReopen?'Open Configuration to apply your saved settings first.':next.pending.size
+        fields.inert=doc.pendingReopen||doc.update.status==='applying';
+        status.textContent=doc.update.status!=='applied'&&doc.update.status!=='saved'?doc.update.message:next.pending.size
           ? 'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.'
           : Object.keys(next.errors).length?'Some catalogs could not be loaded. Refresh models to retry; other connections remain available.'
-          : doc.queued?'Saved for your next message. The current task keeps its models.':'Changes apply to your next message. Reasoning levels follow each model’s catalog.';
+          : doc.update.status==='saved'?doc.update.message:'Changes apply when the current task completes. Reasoning levels follow each model’s catalog.';
         panel.scrollTop=top;position();
         if(!fields.inert&&document.activeElement===panel)fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
       }

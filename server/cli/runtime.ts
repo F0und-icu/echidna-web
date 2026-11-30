@@ -8,6 +8,8 @@ import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type Runnin
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
 import {modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
+import {configTable,parseConfig} from '../config.js';
+import {runtimeSettings} from '../settings/composer.js';
 import {HistoryCache} from './history-cache.js';
 import {TurnDisplay} from './turn-display.js';
 import {withoutModelContext} from '../settings/model-context.js';
@@ -24,6 +26,8 @@ const now = () => new Date().toISOString();
 export class WorkspaceClosing extends Conflict {
   constructor() { super('The workspace is closing.'); }
 }
+
+export class ModelReloadRejected extends Conflict {}
 
 export class Runtime {
   readonly binary: string;
@@ -288,7 +292,7 @@ export class Runtime {
         this.appliedRevision=reload.revision;
         previous.close();
         reload.done.resolve();
-      } else reload.done.reject(new Conflict(reload.result.message));
+      } else reload.done.reject(new ModelReloadRejected(reload.result.message));
       this.inputReady=true;
     } else if (this.image) this.image.resolve(this.imageReply);
     else if (this.binding === 'needed') {
@@ -403,6 +407,21 @@ export class Runtime {
         }
         const selected=(row.status==='applied'?reload.running:this.running!).selections.get('primary')!;
         if(row.model!==selected.model||row.reasoning_effort!==selected.effort)throw new Error('Echidna confirmed a different model selection.');
+        const running=row.status==='applied'?reload.running:this.running!,
+          snapshot=row.status==='applied'?reload.snapshot:this.appliedSnapshot!;
+        const config=parseConfig(snapshot.bytes),profile=configTable(configTable(config.agent_profiles)[String(config.active_agent_profile)]);
+        const vision=running.selections.get('vision');
+        if(row.vision_mode!==profile.vision_mode||row.vision_model!==(vision?.model??null)||row.vision_reasoning_effort!==(vision?.effort??null)) {
+          throw new Error('Echidna confirmed a different vision configuration.');
+        }
+        for(const [key,value] of Object.entries(runtimeSettings(config)))if(row[key]!==value)throw new Error('Echidna confirmed a different Runtime setting: '+key+'.');
+        const servers=Object.keys(config.mcp_servers===undefined?{}:configTable(config.mcp_servers)).sort();
+        if(!Array.isArray(row.mcp_servers)||row.mcp_servers.length!==servers.length||row.mcp_servers.some((name,index)=>name!==servers[index])) {
+          throw new Error('Echidna confirmed different MCP servers.');
+        }
+        if(!Array.isArray(row.mcp_tools)||row.mcp_tools.some((name,index,tools)=>typeof name!=='string'||!name||index>0&&String(tools[index-1])>=name)) {
+          throw new Error('Echidna did not confirm a sorted MCP tool catalog.');
+        }
         reload.result={status:row.status,message:stringField(row,'message')};
         break;
       }

@@ -1,3 +1,5 @@
+import type {AppliedConfiguration, ConfigurationUpdate} from './composer.js';
+
 export type SettingKind = 'text' | 'secret' | 'select' | 'number' | 'boolean' | 'list' | 'secretMap';
 export type SettingValue = string | number | boolean | string[];
 export interface SettingField {
@@ -30,7 +32,10 @@ export type SettingsScope = 'session' | 'resources';
 export interface SessionSettingsDoc extends SettingsDoc {
   session: string;
   scope: SettingsScope;
+  resourcesSaved: boolean;
   pendingReopen: boolean;
+  applied: AppliedConfiguration | null;
+  update: ConfigurationUpdate;
 }
 export interface SettingChange {
   path: string[];

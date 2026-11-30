@@ -10,6 +10,7 @@ import {budgetChecks} from './budget.ts';
 import {composerChecks} from './composer.ts';
 import {catalogChecks} from './catalog.ts';
 import {configurationChecks} from './configuration.ts';
+import {configurationStatusChecks} from './configuration-status.ts';
 import {commandOutputChecks, conversationChecks, outputStateChecks, selectionChecks} from './conversation.ts';
 import {guidanceChecks} from './guidance.ts';
 import {desktopLayout, legacyLayout, mobileLayout, viewport} from './layout.ts';
@@ -90,6 +91,7 @@ try {
   await budgetChecks(page, values.screenshots);
   await guidanceChecks(page, values.binary ? resolve(values.binary) : process.env.ECHIDNA_BIN ?? 'echidna', values.screenshots);
   await missionChecks(page,values.screenshots);
+  await configurationStatusChecks(page);
   await missionNavigationChecks(page,values.screenshots);
   await missionPresentationChecks(page,values.screenshots);
   await missionResearchGuidanceChecks(page,values.screenshots);

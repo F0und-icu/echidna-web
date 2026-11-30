@@ -106,7 +106,7 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
     spec('usage_reporting', 'Usage reporting', 'boolean',false,{defaultValue:true}),
   ]);
   const runtime = group('runtime', 'Runtime', ['runtime'], [
-    spec('model_request_limit_per_turn', 'Model requests per turn', 'number', true, {defaultValue:32, description:'Set to 0 for unlimited requests.'}),
+    spec('model_request_limit_per_turn', 'Model requests per turn', 'number', true, {defaultValue:0, description:'Defaults to 0 (unlimited requests).'}),
     spec('auto_compact', 'Automatic compaction', 'boolean', true, {defaultValue:false}),
     spec('compaction_reasoning_effort', 'Compaction reasoning effort', 'text', true),
     spec('task_selection_reasoning_effort', 'Task selection reasoning effort', 'text', true),

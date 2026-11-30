@@ -1,6 +1,6 @@
 import {isAbsolute} from 'node:path';
 import type {AgentReload, MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
-import type {ComposerEdit, ComposerSettings} from '../shared/composer.js';
+import type {AppliedConfiguration, ComposerEdit, ComposerSettings, ConfigurationUpdate} from '../shared/composer.js';
 import type {SettingsScope} from '../shared/settings.js';
 import type {Archive} from './storage/archive.js';
 import {configTable, parseConfig} from './config.js';
@@ -13,13 +13,13 @@ import {testMcp} from './cli/mcp-test.js';
 import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from './settings/subscription.js';
 import {WorkspaceEvents} from './http/events.js';
 import {Memory,configuredMemory,memoryPath} from './storage/memory.js';
-import {mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
-import {composerSettings,configuredVision,providerSelection} from './settings/composer.js';
+import {hotSettingsChanges,mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
+import {composerSettings,configuredVision,providerSelection,refreshSelectedConnections,runtimeSettings} from './settings/composer.js';
 import {withModelContext} from './settings/model-context.js';
 import {agentContext} from './settings/agent-context.js';
 import {ConfigurationFile} from './storage/configuration.js';
 import {GuidanceFiles} from './storage/guidance.js';
-import {Runtime} from './cli/runtime.js';
+import {ModelReloadRejected,Runtime} from './cli/runtime.js';
 import type {HistoryCache} from './cli/history-cache.js';
 import type {SessionLifecycleInput} from './storage/session-lifecycle.js';
 import type {ProjectFiles} from './storage/project-files.js';
@@ -36,6 +36,9 @@ export class Workbench {
   readonly sharedResources: ConfigurationFile;
   private testingMcp = false;
   private queuedComposer: ComposerSettings | null = null;
+  private configurationRequest: {session:string;state:ConfigurationUpdate} | null = null;
+  private pendingDefaults: {session:string;message:string} | null = null;
+  private applyingConfiguration = false;
   private control: Promise<unknown> = Promise.resolve();
   agentReloadUrl: string | null = null;
   private reloadRequest?: {state:AgentReload};
@@ -46,6 +49,7 @@ export class Workbench {
     this.events=new WorkspaceEvents(onChange);
     this.runtime = new Runtime(binary, project, config, archive, () => {
       this.advanceAgentReload();
+      this.advanceConfiguration();
       this.events.changed();
     },history);
     this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
@@ -58,7 +62,9 @@ export class Workbench {
   }
 
   state(): WorkspaceState {
+    const session=this.runtime.session;
     return {...this.runtime.state(), queuedComposer:this.queuedComposer?.session === this.runtime.session ? this.queuedComposer : null,
+      configurationUpdate:session&&this.runtime.hasConfiguration?this.configurationState(session,this.runtime.configuration.read().revision):null,
       agentReload:this.reloadRequest?.state ?? null,
       revision:this.events.revision, demo:this.demo,
       memory_identity:[this.runtime.agentId, this.runtime.effectiveScope]};
@@ -76,6 +82,86 @@ export class Workbench {
     if (!current) throw new Conflict('Open a session first.');
     if (id !== current) throw new Conflict('The active session changed. Refresh the workspace.');
     return current;
+  }
+
+  private appliedConfiguration():AppliedConfiguration|null {
+    if(!this.runtime.acceptingCommands||!this.runtime.appliedRevision)return null;
+    const config=parseConfig(this.runtime.appliedConfiguration.bytes),profile=configTable(configTable(config.agent_profiles)[String(config.active_agent_profile)]);
+    const providers=configTable(config.providers),provider=String(profile.primary),current=providerSelection(config,configTable(providers[provider]));
+    if(!current)throw new Error('The applied Session provider requires a model.');
+    const visionProvider=typeof profile.vision==='string'?profile.vision:null,{selection}=configuredVision(config,profile);
+    const vision=visionProvider===null?null:providerSelection(config,configTable(providers[visionProvider]));
+    return {revision:this.runtime.appliedRevision,provider,current,runtime:runtimeSettings(config),
+      vision:{...selection,provider:visionProvider,current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?vision:null}};
+  }
+
+  private configurationState(session:string,revision:string):ConfigurationUpdate {
+    if(this.pendingDefaults?.session===session)return {revision,status:'failed',message:this.pendingDefaults.message};
+    const request=this.configurationRequest;
+    if(request?.session===session&&request.state.revision===revision&&
+      (this.runtime.acceptingCommands||request.state.status!=='applied'))return request.state;
+    if(!this.runtime.acceptingCommands)return {revision,status:'saved',message:'Saved settings; this Session is disconnected.'};
+    if(request?.session===session&&['failed','rejected'].includes(request.state.status))return {revision,status:'pending_reopen',
+      message:'Saved settings changed after the previous update '+request.state.status+'. Reopen this Session explicitly. Previous update: '+request.state.message};
+    return revision===this.runtime.appliedRevision
+      ? {revision,status:'applied',message:'The running Session uses these settings.'}
+      : {revision,status:'pending_reopen',message:'Saved settings have not been applied. Reopen this Session explicitly.'};
+  }
+
+  private checkConfigurationEdit(repairDefaults=false) {
+    if(this.runtime.lastTurn==='stopped'||this.runtime.lastTurn==='cancelled')throw new Conflict('The Turn did not complete normally. Configuration was not changed; inspect the stopped Session first.');
+    if(this.runtime.active&&!this.runtime.acceptingCommands)throw new Conflict('The Session is disconnected or closing. Configuration was not changed.');
+    if(this.pendingDefaults?.session===this.runtime.session&&!repairDefaults)throw new Conflict(this.pendingDefaults.message);
+  }
+
+  private canApplyConfiguration(session:string,revision:string) {
+    if(this.pendingDefaults?.session===session)return false;
+    const request=this.configurationRequest;
+    return revision===this.runtime.appliedRevision||(request?.session===session&&request.state.revision===revision&&
+      ['queued','applying','failed','rejected'].includes(request.state.status));
+  }
+
+  private queueConfiguration(session:string,revision:string) {
+    this.configurationRequest={session,state:{revision,status:this.runtime.acceptingCommands?'queued':'saved',
+      message:this.runtime.acceptingCommands?'Saved; waiting for the current Turn to complete normally.':'Saved settings; this Session is disconnected.'}};
+    this.events.changed();
+  }
+
+  private readyConfiguration() {
+    const request=this.configurationRequest;
+    if(!request||request.state.status!=='queued')return;
+    if(request.session!==this.runtime.session||!this.runtime.acceptingCommands||this.runtime.lastTurn==='cancelled'||this.runtime.lastTurn==='stopped'||
+        (this.runtime.ready&&this.runtime.turnInProgress)) {
+      request.state={...request.state,status:'rejected',message:'Saved settings were not applied: the Session changed, disconnected, or the Turn did not complete normally. No recovery or retry was started.'};
+      this.queuedComposer=null;
+      return;
+    }
+    if(this.runtime.ready&&!this.runtime.turnInProgress)return request;
+  }
+
+  private advanceConfiguration() {
+    if(!this.readyConfiguration()||this.applyingConfiguration)return;
+    this.applyingConfiguration=true;
+    void this.exclusive(()=>this.applyConfiguration()).finally(()=>{
+      this.applyingConfiguration=false;
+      this.advanceConfiguration();
+      this.events.changed();
+    });
+  }
+
+  // The same serial owner is used by idle observations, edits and new input.
+  private async applyConfiguration() {
+    const request=this.readyConfiguration();
+    if(!request)return;
+    request.state={...request.state,status:'applying',message:'Applying saved settings; waiting for the native acknowledgement.'};
+    this.events.changed();
+    try {
+      await this.runtime.reloadModels(request.session,request.state.revision);
+      request.state={...request.state,status:'applied',message:'The running Session confirmed the saved settings.'};
+    } catch(error) {
+      request.state={...request.state,status:error instanceof ModelReloadRejected?'rejected':'failed',message:errorMessage(error)};
+    } finally {this.queuedComposer=null;this.events.changed();}
+    return request.state;
   }
 
   async agentReload(id:unknown,manifest?:unknown) {
@@ -140,6 +226,9 @@ export class Workbench {
 
   switch(id: string | null, reopen = false, expectedRevision?: string) {
     return this.exclusive(async () => {
+      if(this.pendingDefaults?.session===this.runtime.session&&(reopen||id!==this.runtime.session||!this.runtime.active)) {
+        throw new Conflict(this.pendingDefaults.message);
+      }
       if (reopen) {
         this.active(id);
         if (this.runtime.active && !this.runtime.ready) throw new Conflict('Wait for the session to be ready before reopening.');
@@ -149,7 +238,7 @@ export class Workbench {
       }
       const sameProcess = this.runtime.active && this.runtime.session === id && !reopen;
       await this.runtime.switch(id, reopen, expectedRevision);
-      if (!sameProcess) this.queuedComposer = null;
+      if (!sameProcess) {this.queuedComposer = null;this.configurationRequest=null;this.pendingDefaults=null;}
       if (!sameProcess) this.memory = this.configuredMemory(this.runtime.configuration.info().path);
     });
   }
@@ -158,7 +247,7 @@ export class Workbench {
     return this.exclusive(async()=>{
       const selected=this.runtime.session===input.id;
       await this.runtime.manageSession(input,prepareAttemptRemoval);
-      if(selected&&input.action!=='restore'){this.queuedComposer=null;this.guidance=undefined;}
+      if(selected&&input.action!=='restore'){this.queuedComposer=null;this.configurationRequest=null;this.pendingDefaults=null;this.guidance=undefined;}
       if(this.ledger?.session===input.id&&input.action==='delete')this.ledger=undefined;
       this.events.changed();
       return {id:input.id,status:this.archive.status(input.id)};
@@ -168,10 +257,45 @@ export class Workbench {
   settings(id: unknown, edit?: {revision:string; changes:unknown},scope:SettingsScope='session') {
     return this.exclusive(async () => {
       const session = this.active(id), file = scope==='resources'?this.sharedResources:this.runtime.configuration;
-      const doc = edit ? await saveSettings(file, edit.revision, edit.changes,{binary:this.runtime.binary,project:this.runtime.project},scope) : readSettings(file);
-      if (edit) { if(scope==='session')this.queuedComposer = null; this.events.changed(); }
-      return {...doc, session, scope, pendingReopen:scope==='session'&&doc.revision !== this.runtime.appliedRevision};
+      const hot=scope==='session'&&edit!==undefined&&hotSettingsChanges(edit.changes),before=file.read();
+      const canApply=hot&&this.canApplyConfiguration(session,before.revision);
+      if(hot)this.checkConfigurationEdit();
+      const doc = edit ? await saveSettings(file, edit.revision, edit.changes,{binary:this.runtime.binary,project:this.runtime.project},scope,
+        hot?()=>this.checkConfigurationEdit():undefined) : readSettings(file);
+      if(edit&&scope==='session') {
+        this.queuedComposer=null;
+        if(doc.revision!==this.runtime.appliedRevision&&canApply) {
+          this.queueConfiguration(session,doc.revision);
+          await this.applyConfiguration();
+        } else this.configurationRequest={session,state:{revision:doc.revision,status:!this.runtime.acceptingCommands?'saved':doc.revision===this.runtime.appliedRevision?'applied':'pending_reopen',
+          message:!this.runtime.acceptingCommands?'Saved settings; this Session is disconnected.':doc.revision===this.runtime.appliedRevision?'The running Session uses these settings.':'Saved settings include changes that require an explicit Session reopen.'}};
+      }
+      if(edit&&scope==='resources')await this.refreshSharedConnections(session);
+      if(edit)this.events.changed();
+      const update=this.configurationState(session,scope==='resources'?this.runtime.configuration.read().revision:doc.revision);
+      return {...doc, session, scope, pendingReopen:scope==='session'&&update.status==='pending_reopen',
+        resourcesSaved:scope==='resources'&&edit!==undefined,applied:this.appliedConfiguration(),update};
     });
+  }
+
+  private async refreshSharedConnections(session:string) {
+    const selected=this.runtime.configuration.read(),canApply=this.canApplyConfiguration(session,selected.revision);
+    try {
+      this.checkConfigurationEdit();
+      const refreshed=await refreshSelectedConnections(this.runtime.configuration,this.sharedResources,()=>this.checkConfigurationEdit());
+      if(refreshed.changed) {
+        this.queuedComposer=null;
+        if(canApply) {
+          this.queueConfiguration(session,refreshed.revision);
+          await this.applyConfiguration();
+        } else this.configurationRequest={session,state:{revision:refreshed.revision,status:this.runtime.acceptingCommands?'pending_reopen':'saved',
+          message:this.runtime.acceptingCommands?'Shared resources and selected connections were saved. Earlier unapplied Session changes still require an explicit reopen.':'Shared resources and selected connections were saved; this Session is disconnected.'}};
+      }
+    } catch(error) {
+      this.configurationRequest={session,state:{revision:this.runtime.configuration.read().revision,
+        status:this.runtime.lastTurn==='stopped'||this.runtime.lastTurn==='cancelled'?'rejected':'failed',
+        message:'Shared resources were saved, but this Session was not refreshed: '+errorMessage(error)}};
+    }
   }
 
   async testMcp(id: unknown, revision: string, server: string, changes: unknown) {
@@ -231,43 +355,57 @@ export class Workbench {
           throw new Conflict('Signed in. The session or settings changed, so the connection was not applied.');
         }
         await savePatchedConfig(file,current,config);
+        await this.refreshSharedConnections(session);
         this.events.changed();
       });
       return status;
     } finally { signingIn.delete(file); }
   }
 
-  composer(id: unknown, edit?: ComposerEdit) {
+  composer(id: unknown, edit?: ComposerEdit, saved?:()=>Promise<void>,beforeSave?:()=>void) {
     const readOrEdit=async () => {
       const session = this.active(id);
-      const queued = this.queuedComposer?.session === session ? this.queuedComposer : null;
-      const selection = await composerSettings(this.runtime.configuration, session, queued?.revision ?? this.runtime.appliedRevision, edit,
-        {binary:this.runtime.binary,project:this.runtime.project},this.sharedResources);
-      if (!edit || !selection.pendingReopen) return {...selection, queued:!!queued && !selection.pendingReopen};
-      this.queuedComposer = {...selection, pendingReopen:false, queued:true};
-      this.events.changed();
-      if (!this.runtime.ready) return this.queuedComposer;
-      await this.applyComposer(session);
-      return composerSettings(this.runtime.configuration, session, this.runtime.appliedRevision,undefined,undefined,this.sharedResources);
+      const current=this.runtime.configuration.read(),repairDefaults=!!saved&&this.pendingDefaults?.session===session,
+        canApply=repairDefaults||this.canApplyConfiguration(session,current.revision);
+      if(edit)this.checkConfigurationEdit(repairDefaults);
+      let selection = await composerSettings(this.runtime.configuration, session, canApply?current.revision:this.runtime.appliedRevision, edit,
+        {binary:this.runtime.binary,project:this.runtime.project},this.sharedResources,()=>{this.checkConfigurationEdit(repairDefaults);beforeSave?.();});
+      if(edit&&(selection.pendingReopen||repairDefaults)) {
+        try {await saved?.();this.pendingDefaults=null;}
+        catch(error) {
+          const message='Session settings were saved, but worker defaults could not be synchronized. Retry worker.configure after fixing the defaults file: '+errorMessage(error);
+          this.pendingDefaults={session,message};
+          this.queuedComposer=null;
+          this.configurationRequest={session,state:{revision:selection.revision,status:'failed',message}};
+          this.events.changed();throw error;
+        }
+        this.queueConfiguration(session,selection.revision);
+        this.queuedComposer=this.runtime.acceptingCommands?{...selection,pendingReopen:false,queued:true}:null;
+        const result=await this.applyConfiguration();
+        if(result&&(result.status==='failed'||result.status==='rejected'))throw new Conflict('Settings were saved, but the update was not applied. '+result.message);
+        selection=await composerSettings(this.runtime.configuration,session,this.runtime.appliedRevision,undefined,undefined,this.sharedResources);
+      }
+      const update=this.configurationState(session,selection.revision),pending=update.status==='queued'||update.status==='applying';
+      return {...selection,queued:pending,pendingReopen:update.status==='pending_reopen',applied:this.appliedConfiguration(),update};
     };
     return edit ? this.exclusive(readOrEdit) : readOrEdit();
+  }
+
+  synchronizeWorkerDefaults(id:string,revision:string,synchronize:()=>Promise<void>) {
+    return this.exclusive(async()=>{
+      const session=this.active(id);
+      if(this.runtime.configuration.read().revision!==revision)throw new Conflict('Session settings changed before worker defaults could be synchronized.');
+      await synchronize();
+      this.pendingDefaults=null;this.queuedComposer=null;
+      this.configurationRequest={session,state:{revision,status:'pending_reopen',
+        message:'Worker defaults were synchronized. The running Session still uses its previous settings; inspect the stopped or cancelled Turn and explicitly reopen to apply the saved configuration.'}};
+      this.events.changed();
+    });
   }
 
   models(id: unknown, provider: string, refresh = false) {
     this.active(id);
     return providerModels({binary:this.runtime.binary,project:this.runtime.project},this.sharedResources,provider,{refresh});
-  }
-
-  private async applyComposer(session: string) {
-    const selection = this.queuedComposer;
-    if (!selection || selection.session !== session) return;
-    // Apply only at an idle input boundary. A rejected update stays visible and is not retried by the next send.
-    this.queuedComposer = null;
-    try { await this.runtime.reloadModels(session, selection.revision); }
-    catch (error) {
-      this.events.changed();
-      throw new Conflict('Settings were saved, but the model update failed. Review the session in Configuration. ' + errorMessage(error), {cause:error});
-    }
   }
 
   private selectedGuidance(session: unknown) {
@@ -315,7 +453,15 @@ export class Workbench {
             (reload.status==='rejected'?'was rejected: ':'could not be confirmed: ')+reload.message);
         }
       }
-      await this.applyComposer(session);
+      if(!text.trimStart().startsWith('/')) {
+        await this.applyConfiguration();
+        const state=this.configurationState(session,this.runtime.configuration.read().revision);
+        const request=this.configurationRequest;
+        if(['queued','applying','failed','rejected'].includes(state.status)||
+          (request?.session===session&&['failed','rejected'].includes(request.state.status))) {
+          throw new Conflict('Task was not sent because the saved configuration is not applied. '+state.message);
+        }
+      }
       if(!text.trimStart().startsWith('/')) {
         const settings=await this.composer(session),applied=parseConfig(this.runtime.appliedConfiguration.bytes);
         const profile=configTable(configTable(applied.agent_profiles)[String(applied.active_agent_profile)]),providers=configTable(applied.providers);

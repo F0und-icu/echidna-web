@@ -265,7 +265,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         try{await command({action:'worker.configure',worker:worker.id,selection});if(dialog.open&&body.isConnected)configure(state!.workers.find(w=>w.id===worker.id)!,role);}
         catch(error){if(dialog.open&&body.isConnected){saving=false;body.inert=false;reload.disabled=false;render(catalogs);status.textContent=error instanceof Error?error.message:String(error);}else onError(error);}
       },()=>dialog.close(),catalogs,()=>fullConfiguration(worker,worker.session!));
-      status.textContent=next.pending.size?'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.':'';
+      body.inert=settings!.pendingReopen||settings!.update.status==='applying';
+      status.textContent=!['applied','saved'].includes(settings!.update.status)?settings!.update.message:
+        next.pending.size?'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.':'';
     }
     async function load(force=false){
       const turn=++request;
@@ -380,17 +382,20 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       api<GuidanceCatalog>('/api/missions/guidance?worker='+encodeURIComponent(worker.id)),
     ]));
     if(!result)return;const [settings,catalog]=result.value,dialog=result.surface;
-    const text=settings.current,vision=settings.vision;
+    const text=settings.applied?.current??settings.current,vision=settings.applied?.vision??settings.vision;
     const image=vision.current;
     const route={primary_direct:'Use text model',secondary_tool:'Dedicated vision model',disabled:'Off',unavailable:'Unavailable'}[vision.route];
     dialog.replaceChildren();dialog.classList.remove('mission-dialog-configuration','mission-dialog-billing');dialog.classList.add('mission-dialog-reader');
     const heading=node('header'),body=node('div','mission-configuration-content');
     heading.append(node('h2','',worker.name+' · Configuration'),button('Close',()=>closeReader(dialog),'mission-dialog-close'));
-    body.append(pair('Identity',worker.id),pair('Purpose',worker.purpose),pair('Text model',text.model),
-      pair('Text reasoning',text.effort?effortLabel(text.effort):'Provider default'),pair('Text provider',settings.provider),
+    body.append(pair('Identity',worker.id),pair('Purpose',worker.purpose),pair(settings.applied?'Active text model':'Saved text model',text.model),
+      pair('Text reasoning',text.effort?effortLabel(text.effort):'Provider default'),pair('Text provider',settings.applied?.provider??settings.provider),
       pair('Vision routing',(vision.mode==='auto'?'Automatic · ':'')+route),pair('Vision model',vision.model??'Not active'),
       pair('Vision reasoning',image?(image.effort?effortLabel(image.effort):'Provider default'):'Not active'),
-      pair('Saved settings',settings.queued?'Queued for the next input boundary':settings.pendingReopen?'Pending Session reopen':worker.connected?'Active selection':'Saved selection'),
+      pair('Configuration status',settings.update.message),
+      ...(settings.applied&&settings.update.status!=='applied'?[pair('Saved text model',settings.current.model),
+        pair('Saved text reasoning',settings.current.effort?effortLabel(settings.current.effort):'Provider default'),
+        pair('Saved vision model',settings.vision.model??'Off')]:[]),
       pair('Persona RSI',catalog.rsi.persona?'Enabled':'Disabled'),pair('Method RSI',catalog.rsi.methods?'Enabled':'Disabled'),
       pair('Improvement RSI',catalog.rsi.improvement?'Enabled':'Disabled'),pair('Agent definition',worker.definition),
       pair('Configuration file',worker.config),pair('Execution project',worker.project));
@@ -420,7 +425,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     dialog.append(heading,sourceCaption(worker,session),editor.root);
     dialog.scrollTop=0;
     activeConfiguration={editor,worker:worker.id,session};
-    editor.describe(worker.name,worker.ready);editor.show();
+    editor.describe(worker.name,worker.ready,worker.settings?.update);editor.show();
     showReader(dialog);
   }
   async function billing(worker:WorkerView,session:string,byTask=false) {
@@ -723,8 +728,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       note.textContent=queued?queued+' message(s) queued for the next input boundary':worker.ready?'':'Working · new messages wait for the next input boundary';}
     const options=detail.querySelector<HTMLElement>('.mission-model-controls');
     if(options)options.hidden=!worker.settings;
-    if(options&&worker.settings){const settings=worker.settings,text=settings.current;
-      renderModelLabels(options,text,settings.vision,settings.queued);
+    if(options&&worker.settings){const settings=worker.settings;
+      renderModelLabels(options,settings.applied?.current??settings.current,settings.applied?.vision??settings.vision,settings.update,settings.applied!==null);
     }
   }
   function renderExperience() {
@@ -740,7 +745,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   function render() {
     if(!state)return;loading.hidden=true;navigation.hidden=root.hidden;
     if(activeConfiguration){const worker=state.workers.find(worker=>worker.id===activeConfiguration!.worker)!;
-      activeConfiguration.editor.describe(worker.name,worker.ready&&worker.session===activeConfiguration.session);}
+      activeConfiguration.editor.describe(worker.name,worker.ready&&worker.session===activeConfiguration.session,worker.settings?.update);}
     if(!selectedMission)selectedMission=state.missions.at(-1)?.id??null;
     const mission=state.missions.find(m=>m.id===selectedMission);
     renderHeader(mission);renderOverview(mission);
@@ -757,7 +762,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     windows.refresh();
     if(view!=='requests')requests.hide();
     if(pageView){
-      const context=inspectedIdentity(mission),key=JSON.stringify([view,context?.worker.id,context?.session,view==='configuration'&&context?.worker.connected]);
+      const context=inspectedIdentity(mission);
+      const configurationReader=view==='configuration'&&context&&
+        !(context.worker.commander&&context.worker.connected&&context.session===context.worker.session);
+      const settings=configurationReader?context.worker.settings:null;
+      const key=JSON.stringify([view,context?.worker.id,context?.session,view==='configuration'&&context?.worker.connected,
+        settings&&[settings.revision,settings.applied?.revision,settings.update]]);
       if(!context){requests.hide();readerPage.hidden=true;pageNotice.hidden=false;pageNotice.textContent='Start a mission to see its Sessions.';return;}
       const {worker,session}=context;
       if(view==='requests'){

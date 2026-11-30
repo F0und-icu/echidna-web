@@ -127,6 +127,39 @@ export async function selectionChecks(page: Page) {
   assert.ok(result.started);
   assert.deepEqual(result.stopped, [false,false,false,false]);
   assert.ok(!result.nextUser && !result.nextSample && !result.disconnected);
+
+  const notices = await page.evaluate(async path => {
+    const {createConversationRenderer}: Renderer = await import(path);
+    const log = document.createElement('div');
+    document.body.append(log);
+    try {
+      const retry = '[task selection] rejected: Invalid fixture decision; retrying (1/2).';
+      const fallback = '[task selection] rejected: Invalid fixture decision; continuing with previous conversation.';
+      const messages: Message[] = [
+        {role:'user', text:'Original task.', time:null, state:null},
+        {role:'assistant', text:'Prior answer.', time:null, state:null},
+        {role:'user', text:'Continue from the prior answer.', time:null, state:null},
+        {role:'system', text:retry, time:'2026-11-30T00:00:00Z', state:null},
+        {role:'system', text:'[request budget] 2 admitted.', time:null, state:'diagnostic'},
+        {role:'system', text:fallback, time:'2026-11-30T00:00:01Z', state:'diagnostic'},
+        {role:'system', text:'Unrelated internal diagnostic.', time:null, state:'diagnostic'},
+      ];
+      const render = createConversationRenderer(log, {onError: error => { throw error; }});
+      const view = {session:'selection-recovery', switched:true, ready:false, connected:true};
+      render(messages, view);
+      const before = [...log.children];
+      const visible = [...log.querySelectorAll('.chat-entry.system .message-body')].map(row => row.textContent);
+      const expected = [retry, fallback];
+      messages.push({role:'assistant', text:'Continued response.', time:null, state:null});
+      render(messages, {...view, switched:false, ready:true});
+      return {visible, expected, retained:before.every((row, index) => row === log.children[index]),
+        transcript:[...log.querySelectorAll('.chat-entry .message-body')].map(row => row.textContent!.trim())};
+    } finally { log.remove(); }
+  }, timelinePath);
+  assert.deepEqual(notices.visible, notices.expected, 'normal tasks show retry and fallback notices without unrelated diagnostics');
+  assert.ok(notices.retained, 'completion keeps the existing conversation and recovery notices');
+  assert.deepEqual(notices.transcript, ['Original task.', 'Prior answer.', 'Continue from the prior answer.',
+    ...notices.expected, 'Continued response.']);
 }
 
 export async function commandOutputChecks(page: Page) {

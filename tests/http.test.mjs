@@ -157,7 +157,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   assert.deepEqual((await state()).composer,{model:'edited-model',effort:null});
   const restored = await reset.json();
   const other = await send('/api/settings',{session,revision:restored.revision,
-    changes:[{path:['runtime','auto_compact'],value:true}]},'PUT');
+    changes:[{path:['runtime','context_budget','pressure_bps'],value:8100}]},'PUT');
   assert.equal(other.status,200);
   const pending = await read();
   assert.equal(pending.pendingReopen,true);
@@ -538,7 +538,7 @@ test('session settings survive switches and workbench restarts and isolate physi
   assert.equal((await send('/api/session',{id:a,reopen:true})).status,409);
   await verifyModel(b, 'fixture-text');
   await selectModel(b,'model-b');
-  await save(await settings(b),[{path:['runtime','auto_compact'],value:true}]);
+  await save(await settings(b),[{path:['runtime','context_budget','pressure_bps'],value:8100}]);
   await json(await send('/api/session',{id:b,reopen:true}));
   assert.equal((await settings(b)).pendingReopen,false);
   await verifyModel(b,'model-b');

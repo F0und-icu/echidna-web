@@ -1,5 +1,5 @@
 import type {Message} from './conversation.js';
-import type {ComposerSelection, ComposerSettings, VisionSelection} from './composer.js';
+import type {ComposerSelection, ComposerSettings, ConfigurationUpdate, VisionSelection} from './composer.js';
 import type {ModelResponse,RequestCapture} from './model-observation.js';
 
 export type SessionStatus = 'active' | 'archived' | 'deleting' | 'deleted';
@@ -30,6 +30,7 @@ export interface WorkspaceState {
   composer: ComposerSelection | null;
   vision: VisionSelection | null;
   queuedComposer: ComposerSettings | null;
+  configurationUpdate: ConfigurationUpdate | null;
   agentReload: AgentReload | null;
   sessions: SessionSummary[]; messages: Message[]; requests: RequestSummary[]; usage: Usage[];
   revision: number; demo: boolean; memory_identity: [string | null, string | null];

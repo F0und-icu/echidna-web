@@ -1,4 +1,5 @@
 import type {SessionSettingsDoc, SettingChange, SettingField, SettingGroup} from '../../shared/settings.js';
+import type {ConfigurationUpdate} from '../../shared/composer.js';
 import type {SubscriptionAttempt} from './subscription.js';
 import type {GuidanceCatalog} from '../../shared/guidance.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
@@ -8,13 +9,13 @@ import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
 
 const descriptions: Record<string,string> = {
-  providers:'Shared by Chat and Command Map. Configure each connection once, then choose a model separately in each Session.',
+  providers:'Shared by Chat and Command Map. Connection changes refresh this Session’s selected providers; each Session keeps its own model and reasoning choice.',
   capabilities:'Shared model capabilities and limits. Each Session keeps its own model and reasoning selection.',
-  runtime:'Adjust request limits and compaction for this session.',
+  runtime:'Request limits and compaction changes apply when this Session’s current task completes.',
   rsi:'RSI switches belong to the Agent definition. This view shows the source file, not the saved binding of an existing session.',
   context:'Drag a slider or enter a percentage to two decimal places.',
   prompts:'Choose the agent definition and files used to assemble instructions.',
-  mcp:'Connect tools through local processes or HTTP endpoints.',
+  mcp:'Connect tools through local processes or HTTP endpoints. Changes apply when this Session’s current task completes.',
 };
 const singular: Record<string,string> = {
   providers:'Provider', capabilities:'Mapping', mcp:'Server',
@@ -81,14 +82,14 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       field.unit === 'bps' && typeof changes.get(key(field.path))?.value === 'string');
     save.disabled = !doc || !count || !!invalid || !!busy || stale || !confirm.hidden;
     reload.disabled = !!busy || !confirm.hidden;
-    apply.hidden = doc?.scope!=='session'||!doc.pendingReopen;
+    apply.hidden = doc?.scope!=='session'||doc.update.status!=='pending_reopen';
     apply.disabled = !ready || !!busy || !confirm.hidden;
     layout.inert = !!busy || !confirm.hidden;
     const label = busy || error || (invalid ? 'Check ' + invalid.label + ' in Context budget.' : '') || message
       || (count ? count + (count === 1 ? ' unsaved change' : ' unsaved changes')
-      : doc?.pendingReopen ? 'Saved. Reopen this session to apply settings.' : 'All changes saved');
+      : doc ? (doc.scope==='resources'?'Current Session · ':'')+doc.update.message : 'All changes saved');
     if (status.textContent !== label) status.textContent = label;
-    status.classList.toggle('config-error', !!error || !!invalid);
+    status.classList.toggle('config-error', !!error || !!invalid || (!count&&doc&&['rejected','failed'].includes(doc.update.status)));
     status.classList.toggle('config-dirty', !!count && !busy && !error && !invalid);
   }
 
@@ -442,7 +443,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       if (mode === 'reopened' && changes.size) {
         // Applying the saved file does not also rebase an unrelated writer's changes.
         stale = next.revision !== doc!.revision;
-        doc = {...doc!, pendingReopen:next.pendingReopen};
+        doc = {...doc!, pendingReopen:next.pendingReopen,update:next.update,applied:next.applied};
         if (stale) error = 'Changed on disk. Your edits are here. Reload to review the latest file.';
         return;
       }
@@ -486,8 +487,8 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       changes.clear();
       if(next.scope==='resources')auth.clear();
       showDocument(next);
-      message = next.scope==='resources'?'Shared configuration saved. Select a model in any Session to use it.'
-        :next.pendingReopen ? 'Saved. Reopen this session to apply settings.' : 'Settings saved for this session.';
+      message = next.scope==='resources'?'Shared configuration saved. '+next.update.message
+        :next.update.message;
       status.classList.add('editor-saved');
       revealPaperContent(status);
     } catch (cause) {
@@ -548,11 +549,17 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     get dirty() { return changes.size > 0||[...drafts].some(([scope,draft])=>scope!==doc?.scope&&draft.changes.length>0); },
     get signingIn() { return logins.size > 0; },
     show() { if (!busy && !changes.size && !logins.size) void load(); },
-    describe(title: string | undefined, sessionReady: boolean) {
+    describe(title: string | undefined, sessionReady: boolean, update?:ConfigurationUpdate|null) {
       const label = title || session, id = title && title !== session ? session : '';
       if (sessionTitle.textContent !== label) sessionTitle.textContent = label;
       if (sessionId.textContent !== id) sessionId.textContent = id;
-      if (ready !== sessionReady) { ready = sessionReady; updateStatus(); }
+      ready=sessionReady;
+      if(doc&&update&&(doc.scope==='session'?update.revision===doc.revision:update.revision===doc.update.revision)&&
+        (doc.update.status!==update.status||doc.update.message!==update.message)) {
+        doc={...doc,update,pendingReopen:update.status==='pending_reopen'};
+        message='';
+      }
+      updateStatus();
     },
     save() { if (section !== 'rsi' && !save.disabled) save.click(); },
   };
@@ -575,7 +582,7 @@ export function setupConfiguration(root: HTMLElement) {
     if (current?.dirty || current?.signingIn || [...drafts.values()].some(draft => draft.dirty || draft.signingIn)) { event.preventDefault(); event.returnValue = ''; }
   });
   return {
-    setSession(next: string | null, title?: string, ready = false) {
+    setSession(next: string | null, title?: string, ready = false, update?:ConfigurationUpdate|null) {
       if (next !== id) {
         // An in-flight reply can only update the editor for its originating session.
         current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close();
@@ -586,7 +593,7 @@ export function setupConfiguration(root: HTMLElement) {
         root.replaceChildren(current?.root ?? empty);
         if (!root.hidden) current?.show();
       }
-      current?.describe(title, ready);
+      current?.describe(title, ready,update);
     },
     show() { root.hidden = false; current?.show(); },
     hide() { current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close(); root.hidden = true; },

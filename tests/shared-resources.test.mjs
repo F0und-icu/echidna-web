@@ -5,7 +5,7 @@ import {join} from 'node:path';
 import test from 'node:test';
 import {parse,stringify} from 'smol-toml';
 import {ConfigurationFile} from '../dist/server/storage/configuration.js';
-import {composerEdit,composerSettings} from '../dist/server/settings/composer.js';
+import {composerEdit,composerSettings,refreshSelectedConnections} from '../dist/server/settings/composer.js';
 import {saveSettings} from '../dist/server/settings/index.js';
 
 const source={active_agent_profile:'one',agent_profiles:{one:{primary:'p',vision:'v',vision_mode:'secondary_tool',generation:1}},
@@ -139,4 +139,28 @@ test('resource and Session settings reject writes to the other scope before doct
   await assert.rejects(saveSettings(f.file,f.file.read().revision,[{path:['providers','p','model'],value:'wrong'}],undefined,'session'),/Shared resources/);
   const saved=await saveSettings(f.resources,document.revision,[{path:['providers','p','base_url'],value:'https://shared.invalid'}],undefined,'resources');
   assert.notEqual(saved.revision,document.revision);assert.equal(parse(f.file.read().text).providers.p.base_url,'https://first.invalid');
+});
+
+test('connection refresh retains selected models and their capabilities and guards its final save',async t=>{
+  const f=await fixture(t);await f.select({model:'chosen',effort:'high'});
+  const before=parse(f.file.read().text);
+  await f.shared(config=>{
+    config.providers.p.base_url='https://changed.invalid';config.providers.p.api_key='changed-fixture-secret';
+    config.providers.p.model='new-preset';config.capability_mappings.m.reasoning_effort='low';
+    config.providers.v.base_url='https://changed-vision.invalid';
+  });
+  let checks=0;
+  const refreshed=await refreshSelectedConnections(f.file,f.resources,()=>{checks++;});
+  assert.equal(refreshed.changed,true);assert.equal(checks,1);
+  const after=parse(f.file.read().text);
+  assert.equal(after.providers.p.base_url,'https://changed.invalid');assert.equal(after.providers.p.model,'chosen');
+  assert.equal(after.providers.p.capability_mapping,before.providers.p.capability_mapping);
+  assert.equal(after.providers.v.base_url,'https://changed-vision.invalid');assert.equal(after.providers.v.model,'vision');
+  assert.deepEqual(after.capability_mappings,before.capability_mappings);
+  assert.equal((await refreshSelectedConnections(f.file,f.resources,()=>{checks++;})).changed,false);
+  assert.equal(checks,1,'unchanged connections do not publish another revision');
+  await f.shared(config=>{config.providers.p.base_url='https://blocked.invalid';});
+  const committed=f.file.read();
+  await assert.rejects(refreshSelectedConnections(f.file,f.resources,()=>{throw new Error('Turn stopped before commit');}),/Turn stopped/);
+  assert.deepEqual(f.file.read(),committed);
 });

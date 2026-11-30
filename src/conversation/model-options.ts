@@ -1,4 +1,4 @@
-import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, VisionSelection} from '../../shared/composer.js';
+import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, ConfigurationUpdate, VisionSelection} from '../../shared/composer.js';
 import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
 import {effortLabel, effortScale} from '../configuration/fields.js';
 import {icon, node} from '../dom.js';
@@ -7,8 +7,8 @@ export type ModelRole = 'text' | 'vision';
 export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
 
 /** Both conversation entrances describe the same model selection and display state. */
-export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vision:VisionSelection|null,queued:boolean) {
-  const prefix=queued?'Next message · ':'';
+export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vision:VisionSelection|null,update:ConfigurationUpdate,applied:boolean) {
+  const prefix=applied?'Active · ':'Saved · ';
   function label(role:ModelRole,name:string,detail:string,title:string) {
     const button=options.querySelector<HTMLButtonElement>(`[data-role=${role}]`)!;
     button.querySelector('.composer-option-label')!.textContent=name;
@@ -21,7 +21,13 @@ export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vis
   const detail=shared?'Text model':vision?.route==='unavailable'?'Unavailable':vision?.model?'Vision':'Off';
   label('vision',shared?'Vision':vision?.model??'Vision',detail,
     shared?'Vision · Shared with text model · '+text.model+' · '+effort:'Vision model · '+(vision?.model??detail));
-  options.dataset.queued=String(queued);
+  options.dataset.queued=String(update.status==='queued');
+  options.dataset.update=update.status;
+  let status=options.querySelector<HTMLElement>('.composer-configuration-status');
+  if(!status){status=node('span','composer-configuration-status');status.setAttribute('role','status');options.prepend(status);}
+  const labels:Record<ConfigurationUpdate['status'],string>={saved:'Saved only',queued:'Update queued',applying:'Applying…',applied:'Applied',
+    rejected:'Not applied',failed:'Update failed',pending_reopen:'Reopen needed'};
+  status.textContent=labels[update.status];status.title=update.message;status.hidden=update.status==='applied';
 }
 
 export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>,
@@ -169,7 +175,9 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
       save({role:'text', revision, resourcesRevision, provider:item.id, model, effort});
     }
     sections(root, 'Model', () => [node('p','picker-note','Shared connections · selection applies only to this Session.'),
-      node('p','picker-note','Current · '+current.model+' · '+(current.effort?effortLabel(current.effort):'Provider default')),
+      node('p','picker-note','Selected · '+current.model+' · '+(current.effort?effortLabel(current.effort):'Provider default')),
+      ...(doc.applied&&doc.update.status!=='applied'?[node('p','picker-note','Active · '+doc.applied.current.model+' · '+
+        (doc.applied.current.effort?effortLabel(doc.applied.current.effort):'Provider default'))]:[]),
       modelList(doc.providers, doc.provider, current, role,catalogs, choose)],
       () => effortOptions(current,catalogs, effort => choose(current, current.model, effort)));
     restore();
@@ -211,7 +219,10 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
   }
   const direct = vision.route === 'primary_direct';
   const active = direct ? current : vision.route === 'secondary_tool' ? {...vision.providers.find(item => item.id === vision.provider)!,...vision.current!} : undefined;
-  sections(root, 'Image routing', () => [modes, node('p', 'picker-note', description), node('h4', '', 'Dedicated vision providers'),
+  sections(root, 'Image routing', () => [modes, node('p', 'picker-note', description),
+    ...(doc.applied&&doc.update.status!=='applied'?[node('p','picker-note','Active vision · '+(doc.applied.vision.model??'Off')+' · '+
+      (doc.applied.vision.current?.effort?effortLabel(doc.applied.vision.current.effort):'Provider default'))]:[]),
+    node('h4', '', 'Dedicated vision providers'),
     vision.providers.length ? list : link], active && (() => [
       node('p', 'picker-note', (direct ? 'Shared with the text model · ' : 'Dedicated vision model · ') + active.model),
       ...effortOptions(active,catalogs, effort => {

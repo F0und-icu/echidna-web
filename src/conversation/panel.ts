@@ -175,9 +175,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       state = next;
       options.hidden = !next.composer;
       if (next.composer) {
-        const queued = next.queuedComposer;
-        const text = queued ? queued.current : next.composer;
-        renderModelLabels(options,text,queued?.vision??next.vision,!!queued);
+        renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
       }
       if (switched) {
         input.value = next.session ? inputDrafts.get(next.session) || '' : '';

@@ -58,9 +58,16 @@ configured Echidna authentication owns credentials.
    Use the decision procedure and examples in capability.md. Explain the choice
    in the assignment, including any tradeoff. Do not infer capabilities or cost
    from a model's name, and do not invent a model ID or connection.
-4. Configure before task.dispatch. Re-read the result to confirm the saved choice.
-   An in-flight configuration change is for the next input boundary and does not
-   change the running attempt. Do not rotate a Session merely to change effort.
+4. Configure before task.dispatch. `current` is the saved choice; `applied` is the
+   live configuration confirmed by the CLI. Check `update.status` and its message
+   before saying the model changed. A queued change applies after normal task
+   completion, without another user message; it does not rewrite the running
+   request or the attempt's historical configuration. A disconnected child has
+   a saved choice but no applied configuration until opened for its assignment.
+   A rejected or failed update is not success. Report its reason and inspect the
+   actual state; do not rotate a Session, automatically recover, retry the task
+   or discard its stopped state to make a failed update appear applied. Read fresh revision and
+   resourcesRevision before any corrected edit.
 
 ## Dispatch and supervise
 

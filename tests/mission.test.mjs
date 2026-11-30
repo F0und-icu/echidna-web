@@ -319,7 +319,11 @@ test('independent workers run concurrently; resource ownership and queued config
   const settings=await f.send({action:'worker.settings',worker:'left'});
   const queued=await f.send({action:'worker.configure',actor:'commander',worker:'left',selection:{revision:settings.revision,resourcesRevision:settings.resourcesRevision,provider:settings.provider,model:'fixture-next',effort:'high'}});
   assert.equal(queued.queued,true);assert.equal(board.attempts.find(a=>a.worker==='left').model,'fixture-text');
-  release();const a=await f.submit(one),b=await f.submit(two);
+  release();
+  const settled=await f.wait(state=>state.workers.find(worker=>worker.id==='left').settings.update.status==='applied');
+  assert.equal(settled.workers.find(worker=>worker.id==='left').settings.applied.current.model,'fixture-next');
+  assert.equal(settled.attempts.find(attempt=>attempt.item===one.id).model,'fixture-text','completed attempt keeps the model actually used');
+  const a=await f.submit(one),b=await f.submit(two);
   assert.equal((await f.board()).attempts.length,2,'the reported artifact retains its exclusive resource until review');
   await f.send({action:'report.review',report:a.report.id,decision:'accepted',review:'Verified the left artifact.'});
   await f.wait(state=>state.items.find(i=>i.id===three.id).state==='awaiting_report');

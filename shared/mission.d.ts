@@ -9,6 +9,7 @@ export interface Mission {
 export interface Worker {
   id:string; name:string; purpose:string; commander:boolean; project:string; definition:string; config:string;
   session:string | null; sessions:string[]; created:string;
+  defaultsSyncSession?:string;
 }
 export interface WorkItem {
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];

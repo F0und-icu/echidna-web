@@ -35,10 +35,17 @@ Actions and fields (strings unless indicated):
 - `worker.stop`: worker. Requests native interruption; it does not claim the
   interrupted tool had no effects.
 - `worker.open`: worker; optional new_session (boolean). Explicitly reopen a
-  persisted Session without replaying its previous task.
+  persisted Session without replaying its previous task. Opening the already
+  connected Session does not reapply saved configuration or clear a failed update.
 - `worker.configure`: worker, selection (the same model picker edit returned by
   `worker.settings`), preserving both revision and resourcesRevision. Changes while
-  busy apply before the next input. `worker.settings` is a read command with worker.
+  busy apply after normal task completion and before the next input.
+  `worker.settings` is a read command with worker. Its `current` and `vision` are
+  saved choices; `applied` is the confirmed live model, Vision and Runtime state
+  (null while disconnected). `update.status` and `update.message` distinguish
+  saved, queued, applying, applied, rejected, failed and pending_reopen.
+  Saving is not proof of application; a stopped or cancelled Session cannot be
+  silently recovered by a configuration edit.
   The operator selects commander models; the commander selects child models.
   Agent-originated configuration of the commander or configuration by a child
   is rejected. Do not bypass that contract with native commands or file edits.
@@ -116,8 +123,10 @@ selection. For children, make an explicit choice before dispatch:
 
 1. Call `worker.settings` for the child through `command --file`. This read action
    still needs an operation_id. The response has revision and resourcesRevision,
-   provider and current (the Session's model/effort), providers (shared compatible
+   provider and current (the saved model/effort), providers (shared compatible
    presets with id/model/effort), and vision (mode/route/provider/current/providers).
+   `applied` reports the actual live selection and Runtime values; `update`
+   reports whether the saved revision was applied, queued or rejected.
    A provider marked retained is only preserved for an existing selection; do not
    choose it for new work. The text provider ID is not a model ID.
 2. For a provider marked `catalog`, call `worker.models` with its provider ID.
@@ -142,9 +151,16 @@ selection. For children, make an explicit choice before dispatch:
    primary image route, or a distinct configured vision provider. Dedicated
    vision effort is independent; primary_direct shares the text model effort.
 5. Save both exact revision and resourcesRevision returned by settings. A conflict
-   means re-read current settings and reconsider the edit. Read the returned configuration; `queued`
-   means next input, not the currently running attempt. Record your reason in
-   the task objective. Attempt snapshots record the applied configuration.
+   means re-read current settings and reconsider the edit. Confirm `update.status`
+   and `applied`; queued changes wait for normal completion, and a saved-only
+   disconnected choice is applied when that Session opens. Rejected or failed
+   updates retain their actual error and must not be reported as a model switch.
+   A worker-defaults synchronization failure remains pending across service
+   restarts. Fix the reported file error, then explicitly repeat
+   `worker.configure`; selecting the same saved model is valid for this repair.
+   Do not use Session rotation or automatic recovery to make a failed update
+   appear applied. Record your choice in the task objective. Historical attempt
+   snapshots retain the configuration that actually executed their requests.
 
 Example command envelopes (replace all illustrative IDs and the revision):
 

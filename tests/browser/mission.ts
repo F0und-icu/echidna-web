@@ -167,7 +167,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await dialog.getByRole('button',{name:'Close',exact:true}).click();
   await page.locator('.mission-detail').getByRole('button',{name:'Configuration',exact:true}).click();
   await dialog.locator('.mission-configuration-content').waitFor();
-  assert.match(await dialog.locator('.mission-configuration-content').innerText(),/Text model.*fixture-text/s);
+  assert.match(await dialog.locator('.mission-configuration-content').innerText(),/(Active|Saved) text model.*fixture-text/s);
   assert.equal(await dialog.locator('input,textarea,select,form').count(),0);
   assert.equal(await dialog.getByRole('button',{name:'Models',exact:true}).count(),0);
   await screenshot(page,screenshots,'mission-child-configuration.png');
@@ -289,10 +289,10 @@ export async function missionChecks(page:Page,screenshots?:string) {
     dialog.getByRole('button',{name:'Save changes',exact:true}).click(),
   ]);
   assert.ok(savedConfig.ok(),await savedConfig.text());
-  if((await savedConfig.json()).pendingReopen){
-    await dialog.getByRole('button',{name:'Reopen to apply',exact:true}).click();
-    await dialog.getByRole('button',{name:'Reopen to apply',exact:true}).waitFor({state:'hidden'});
-  }
+  const appliedConfig=await savedConfig.json();
+  assert.equal(appliedConfig.pendingReopen,false);
+  assert.equal(appliedConfig.update.status,'applied');
+  assert.equal(appliedConfig.applied.runtime.model_request_limit_per_turn,24);
   await screenshot(page,screenshots,'mission-main-configuration.png');
   await dialog.getByRole('button',{name:'Close',exact:true}).click();
   assert.equal(await input.inputValue(),'Keep this main Session draft.','full configuration preserves the main conversation draft');
