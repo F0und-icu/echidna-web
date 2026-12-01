@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {writeFile} from 'node:fs/promises';
 import type {Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
+import type {MissionSnapshot} from '../../shared/mission.js';
 import {screenshot,state as workspaceState} from './support.ts';
 
 export async function missionChecks(page:Page,screenshots?:string) {
@@ -468,6 +469,13 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.getByRole('button',{name:'Hide Conversation & results',exact:true}).click();
   await page.setViewportSize(viewport);
   await main.click();
+  await page.waitForFunction(async()=>{
+    const response=await fetch('/api/missions');
+    if(!response.ok)throw new Error(await response.text());
+    const snapshot:MissionSnapshot=await response.json(),commander=snapshot.workers.find(worker=>worker.commander)!;
+    return commander.ready&&!snapshot.inbox.some(message=>message.worker===commander.id&&['queued','unknown'].includes(message.state));
+  },undefined,{polling:100});
+  await page.locator('.mission-session-status[data-state=ready]').waitFor();
   const oldMain=await history.getAttribute('data-session');
   await page.getByRole('button',{name:'Main Session controls',exact:true}).click();
   const [newMain]=await Promise.all([

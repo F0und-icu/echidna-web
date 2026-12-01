@@ -3,7 +3,8 @@ import {mkdir,realpath,writeFile} from 'node:fs/promises';
 import {constants,fsyncSync,realpathSync} from 'node:fs';
 import {join,dirname,basename,isAbsolute,sep} from 'node:path';
 import {stringify} from 'smol-toml';
-import type {Attempt,MissionData,MissionSnapshot,Worker,WorkItem,WorkState} from '../../shared/mission.js';
+import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,Worker,WorkItem,WorkState} from '../../shared/mission.js';
+import type {ConversationCursor} from '../../shared/conversation.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {MemoryScope} from '../../shared/workbench.js';
 import type {Runtime} from '../cli/runtime.js';
@@ -17,7 +18,7 @@ import {configuredMemory} from '../storage/memory.js';
 import {CommandOutput} from '../storage/command-output.js';
 import {GuidanceFiles} from '../storage/guidance.js';
 import {hasCode,ProjectFiles,unlinkChild} from '../storage/project-files.js';
-import type {SessionLifecycleInput} from '../storage/session-lifecycle.js';
+import {sessionLifecycleInput,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {composerEdit,composerSettings,providerSelection} from '../settings/composer.js';
 import {agentContext} from '../settings/agent-context.js';
 import {configTable,parseConfig,rebasePaths} from '../config.js';
@@ -33,6 +34,8 @@ type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:s
 const now=()=>new Date().toISOString();
 const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
 const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='queued';
+const nativeControls=new Set(['/resume','/context','/agent reload']);
+const messagePriority=(message:InboxMessage)=>nativeControls.has(message.text.trim())?0:message.kind==='operator'?1:2;
 const defaultsSyncMessage='Saved Session configuration has not been synchronized to worker defaults. Retry worker.configure before opening or sending new work.';
 async function resource(path:string):Promise<string> {
   if(!isAbsolute(path))return path;
@@ -85,6 +88,12 @@ export class MissionControl {
   private manageWorker(worker:Worker,actor:unknown) {
     if(worker.commander?actor!==undefined:actor!=='commander')throw new Conflict('The operator manages the main Session; the commander manages child Sessions. Child configuration is read-only in the workspace.');
   }
+  private managedChild(id:unknown,actor:unknown) {
+    const worker=this.worker(id);
+    this.manageWorker(worker,actor);
+    if(worker.commander)throw new Conflict('Child lifecycle commands cannot reclaim the main Session.');
+    return worker;
+  }
   configurationWorkbench(id:string,session:string,write:boolean) {
     return this.queue(async()=>{
       const worker=this.worker(id);
@@ -100,9 +109,9 @@ export class MissionControl {
     if(!worker.sessions.includes(session))throw new BadRequest('This Session does not belong to the selected worker.');
     return this.withArchive(worker,archive=>{archive.assertReadable(session);return read(archive,worker);});
   }
-  private withArchive<T>(worker:Worker,read:(archive:Archive)=>T):T {
+  private withArchive<T>(worker:Worker,read:(archive:Archive)=>T,write=false):T {
     const connected=this.connections.get(worker.id)?.archive;
-    const archive=connected??new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'),true);
+    const archive=connected??new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'),!write);
     try {return read(archive);}
     finally {if(!connected)archive.close();}
   }
@@ -150,19 +159,25 @@ export class MissionControl {
   snapshot():Promise<MissionSnapshot> {
     return this.readSnapshot();
   }
+  sidebar():MissionSidebar {
+    return {workers:this.store.workers().map(worker=>{
+      const {id,name,purpose,commander,session,sessions}=worker,runtime=this.connections.get(id)?.runtime;
+      const state=runtime?.overview();
+      return {id,name,purpose,commander,session,sessions,sessionStates:this.sessionStates(worker),connected:state?.connected??false,ready:state?.ready??false};
+    })};
+  }
   private async readSnapshot():Promise<MissionSnapshot> {
     const data=this.store.read(),revision=this.store.revision,events=this.store.events(Math.max(0,revision-100));
-    const states=new Map([...this.connections].map(([id,connection])=>[id,connection.runtime.state()]));
+    const states=new Map([...this.connections].map(([id,connection])=>[id,connection.runtime.overview()]));
     for(const attempt of data.attempts){const current=states.get(attempt.worker);
-      if(attempt.ended===null&&current?.session===attempt.session)attempt.usage=current.usage.filter(row=>!attempt.baselineAudits.includes(row.audit_id));}
+      if(attempt.ended===null&&current?.session===attempt.session)attempt.usage=this.connections.get(attempt.worker)!.archive.usages(attempt.session).filter(row=>!attempt.baselineAudits.includes(row.audit_id));}
     // Capture all inputs before awaiting: a long native restore must not hold board reads.
     const workers=Promise.all(data.workers.map(async worker=>{
       const state=states.get(worker.id),runtime=this.connections.get(worker.id)?.runtime;
-      const latest=state?.messages.findLast(row=>row.role==='tool'||row.role==='activity'||row.role==='system');
       const sessionStates=this.sessionStates(worker),unavailable=worker.session!==null&&['deleting','deleted'].includes(sessionStates[worker.session]);
       return {...worker,sessionStates,connected:state?.connected??false,ready:state?.ready??false,
         recoveryRequired:['cancelled','stopped'].includes(this.connections.get(worker.id)?.runtime.lastTurn??''),
-        activity:state?.ready?'Ready for input':latest?.text??'Not connected',activityTime:latest?.time??null,
+        activity:state?.ready?'Ready for input':state?.activity??'Not connected',activityTime:state?.activityTime??null,
         settings:unavailable||(runtime?.session&&!runtime.hasConfiguration)?null:await this.workerSettings(worker)};
     }));
     const file=this.sourceConfiguration();
@@ -182,13 +197,20 @@ export class MissionControl {
       if(signal.aborted)finish();else wake();
     });
   }
-  async inspect(id:string,session?:string) {
+  async inspect(id:string,session?:string,cursor?:ConversationCursor|null) {
     const worker=this.worker(id),runtime=this.connections.get(id)?.runtime;
     const selected=session??worker.session;
     if(selected===null) return {worker:id,session:null,messages:[]};
     if(!worker.sessions.includes(selected))throw new BadRequest('This Session does not belong to the selected worker.');
     this.withArchive(worker,archive=>archive.assertReadable(selected));
-    if(runtime?.session===selected)return {worker:id,...runtime.state()};
+    if(runtime?.session===selected)return cursor===undefined?{worker:id,...runtime.state()}:
+      {worker:id,session:selected,...runtime.conversation(cursor)};
+    if(cursor!==undefined) {
+      const view=await this.history(worker).view(selected,worker.config),epoch='history:'+selected+':'+view.version;
+      const start=cursor?.id===epoch?cursor.after:0,total=view.messages.length;
+      if(start>total)throw new BadRequest('Conversation cursor extends beyond the saved history.');
+      return {worker:id,session:selected,messages:view.messages.slice(start),conversation:{id:epoch,start,stable:total,total}};
+    }
     return {worker:id,session:selected,messages:await this.history(worker).read(selected,worker.config)};
   }
   async artifact(reportId:string,index:number) {
@@ -236,42 +258,63 @@ export class MissionControl {
   }
 
   manageSession(workerId:string,input:SessionLifecycleInput) {
-    return this.queue(async()=>{
-      const worker=this.worker(workerId),{id,action}=input;
-      if(!worker.sessions.includes(id))throw new BadRequest('This Session does not belong to the selected worker.');
-      if(action!=='restore') {
-        const data=this.store.read();
-        if(data.missions.some(mission=>mission.state!=='completed'&&(mission.commander===worker.id||
-          data.items.some(item=>item.mission===mission.id&&item.worker===worker.id)))) {
-          throw new Conflict('This identity belongs to an unfinished mission. Complete the mission before archiving or deleting its Sessions.');
-        }
-        if(data.attempts.some(attempt=>attempt.worker===worker.id&&(attempt.session===id||worker.session===id)&&
-          (!terminal.has(attempt.state)||attempt.ended===null))||data.inbox.some(message=>message.worker===worker.id&&message.state==='queued')) {
-          throw new Conflict('This identity still has queued or unfinished work. Resolve it before changing Session lifecycle.');
-        }
+    return this.queue(()=>this.changeSession(this.worker(workerId),input));
+  }
+
+  private assertIdleWorker(worker:Worker) {
+    const data=this.store.read();
+    if(data.attempts.some(attempt=>attempt.worker===worker.id&&(!terminal.has(attempt.state)||attempt.ended===null))||
+      data.items.some(item=>item.worker===worker.id&&item.dispatched&&!terminal.has(item.state))||
+      data.inbox.some(message=>message.worker===worker.id&&(message.state==='queued'||message.state==='unknown'))) {
+      throw new Conflict('This identity still has queued, unfinished or unconfirmed work. Resolve it before reclaiming its Sessions.');
+    }
+  }
+
+  private async releaseWorker(worker:Worker) {
+    const connection=this.connections.get(worker.id);
+    if(connection) {
+      await connection.workbench.closeIdle();
+      connection.workbench.events.close();
+      connection.archive.close();
+      this.connections.delete(worker.id);
+    }
+    this.histories.delete(worker.id);this.outputs.delete(worker.id);
+    for(const session of worker.sessions)this.ledgers.delete(JSON.stringify([worker.id,session]));
+  }
+
+  private async changeSession(worker:Worker,input:SessionLifecycleInput,reason?:string) {
+    const {id,action}=input;
+    if(!worker.sessions.includes(id))throw new BadRequest('This Session does not belong to the selected worker.');
+    if(action!=='restore') {
+      const data=this.store.read();
+      if(data.missions.some(mission=>mission.state!=='completed'&&(mission.commander===worker.id||
+        data.items.some(item=>item.mission===mission.id&&item.worker===worker.id)))) {
+        throw new Conflict('This identity belongs to an unfinished mission. Complete the mission before archiving or deleting its Sessions.');
       }
-      let connection=this.connections.get(worker.id),temporary=false;
-      if(!connection) {
-        const project=await realpath(join(this.root,'workers',identifier(worker.id),'project'));
-        if(project!==worker.project)throw new Conflict('The worker Project no longer matches its recorded owner.');
-        const archive=new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'));
-        const workbench=new Workbench(this.workbench.runtime.binary,project,worker.config,archive,this.workbench.demo,undefined,this.history(worker),
-          this.workbench.sharedResources,worker.commander?'commander':'worker',this.workbench.resourceArchive);
-        connection={workbench,runtime:workbench.runtime,archive};temporary=true;
-      }
-      try {
-        if(temporary)await connection.runtime.discover();
-        const result=await connection.workbench.manageSession(input,action==='delete'?(files,pending)=>this.prepareAttemptRemoval(worker,id,files,pending):undefined);
-        if(action==='delete'){this.history(worker).forget(id);this.ledgers.delete(JSON.stringify([worker.id,id]));}
-        this.update('session.'+result.status,'Session '+result.status,{worker:worker.id},data=>{
-          const current=member(data.workers,worker.id,'worker');
-          if(action!=='restore'&&current.session===id)current.session=null;
-          if(action==='restore'&&current.session===null&&current.sessions.at(-1)===id)current.session=id;
-          if(action==='delete'&&current.defaultsSyncSession===id)delete current.defaultsSyncSession;
-        });
-        return result;
-      } finally {if(temporary){await connection.runtime.close();connection.archive.close();}}
-    });
+      this.assertIdleWorker(worker);
+    }
+    let connection=this.connections.get(worker.id),temporary=false;
+    if(!connection) {
+      const project=await realpath(join(this.root,'workers',identifier(worker.id),'project'));
+      if(project!==worker.project)throw new Conflict('The worker Project no longer matches its recorded owner.');
+      const archive=new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'));
+      const workbench=new Workbench(this.workbench.runtime.binary,project,worker.config,archive,this.workbench.demo,undefined,this.history(worker),
+        this.workbench.sharedResources,worker.commander?'commander':'worker',this.workbench.resourceArchive);
+      connection={workbench,runtime:workbench.runtime,archive};temporary=true;
+    }
+    try {
+      if(temporary)await connection.runtime.discover();
+      const result=await connection.workbench.manageSession(input,action==='delete'?(files,pending)=>this.prepareAttemptRemoval(worker,id,files,pending):undefined);
+      if(action==='delete'){this.history(worker).forget(id);this.outputs.delete(worker.id);this.ledgers.delete(JSON.stringify([worker.id,id]));}
+      this.update('session.'+result.status,'Session '+id+' '+result.status+(reason?': '+reason:''),{worker:worker.id},data=>{
+        const current=member(data.workers,worker.id,'worker');
+        if(action!=='restore'&&current.session===id)current.session=null;
+        if(action==='restore'&&current.session===null&&current.sessions.at(-1)===id)current.session=id;
+        if(action==='delete'&&current.defaultsSyncSession===id)delete current.defaultsSyncSession;
+      });
+      if(!temporary&&action!=='restore'&&!connection.runtime.active)await this.releaseWorker(worker);
+      return result;
+    } finally {if(temporary){await connection.runtime.close();connection.workbench.events.close();connection.archive.close();}}
   }
 
   private prepareAttemptRemoval(worker:Worker,session:string,files:ProjectFiles,pending:boolean) {
@@ -339,7 +382,7 @@ export class MissionControl {
   }
   private history(worker:Worker) {
     let history=this.histories.get(worker.id);
-    if(!history){history=new HistoryCache(this.workbench.runtime.binary,worker.project);this.histories.set(worker.id,history);}
+    if(!history){history=new HistoryCache(this.workbench.runtime.binary,worker.project,(read,write)=>this.withArchive(worker,read,write));this.histories.set(worker.id,history);}
     return history;
   }
   private async configure(worker:Worker,selection:Record<string,unknown>,initial=false) {
@@ -474,7 +517,8 @@ export class MissionControl {
   }
   private async pump() {
     let data=this.store.read();
-    for(const message of data.inbox.filter(row=>row.state==='queued')) {
+    // Sort only pending delivery: controls first, then user input; stable ties retain FIFO.
+    for(const message of data.inbox.filter(row=>row.state==='queued').sort((a,b)=>messagePriority(a)-messagePriority(b))) {
       if(member(data.workers,message.worker,'worker').defaultsSyncSession!==undefined)continue;
       if(data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&i.worker===message.worker))))continue;
       const connection=this.connections.get(message.worker);
@@ -572,7 +616,7 @@ export class MissionControl {
         if(worker.defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!worker.commander)this.manageWorker(worker,input.actor);
         const sender=input.actor===undefined?null:this.worker(input.actor);
-        const control=['/resume','/context','/agent reload'].includes(message.trim());
+        const control=nativeControls.has(message.trim());
         if(message.trimStart().startsWith('/agent use'))throw new BadRequest('Create another worker to change its stable identity.');
         const active=this.store.read().attempts.findLast(a=>a.worker===worker.id&&live(a));
         if(active?.state==='unknown'&&!['/resume','/context'].includes(message.trim()))throw new Conflict('Inspect and resolve the unknown attempt before sending more work.');
@@ -589,6 +633,27 @@ export class MissionControl {
         if(!connection)throw new Conflict('This worker is not connected.');
         connection.runtime.interrupt();
         this.update('worker.stop_requested','Requested native interruption',{worker:worker.id},()=>{});return {requested:true};
+      }
+      case 'worker.close': {
+        const worker=this.managedChild(input.worker,input.actor),reason=text(input.reason,'a release reason');
+        this.assertIdleWorker(worker);
+        await this.releaseWorker(worker);
+        this.update('worker.closed',reason,{worker:worker.id},()=>{});
+        return {worker:worker.id,session:worker.session,connected:false};
+      }
+      case 'session.archive':case 'session.restore':case 'session.delete': {
+        const worker=this.managedChild(input.worker,input.actor),reason=text(input.reason,'a Session lifecycle reason');
+        return this.changeSession(worker,sessionLifecycleInput({id:input.session,action:action.slice('session.'.length),confirm:input.confirm}),reason);
+      }
+      case 'message.cancel': {
+        const message=member(this.store.read().inbox,input.message,'message'),reason=text(input.reason,'a cancellation reason');
+        if(input.actor!=='commander')throw new Conflict('Only the commander can cancel queued coordination messages.');
+        if(message.kind==='operator')throw new Conflict('User messages cannot be cancelled by the commander.');
+        if(message.state!=='queued')throw new Conflict('Only a queued message can be cancelled. Sent or unconfirmed input cannot be recalled.');
+        this.update('message.cancelled','Cancelled queued message '+message.id+': '+reason,{worker:message.worker},data=>{
+          member(data.inbox,message.id,'message').state='cancelled';
+        });
+        return {id:message.id,state:'cancelled'};
       }
       case 'mission.create': {
         const title=text(input.title,'a mission title'),goal=text(input.goal,'a mission goal'),acceptance=strings(input.acceptance,'mission criteria');

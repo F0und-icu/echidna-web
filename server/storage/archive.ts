@@ -7,7 +7,7 @@ import {Gone} from '../errors.js';
 import type {DailyUsage, DailyUsageDay} from '../../shared/usage.js';
 import type {ModelRequest,ModelResponse,RequestCapture} from '../../shared/model-observation.js';
 
-// Existing workspaces use this schema. Transcripts remain in the CLI's session store.
+// Native Session files remain authoritative; transcript rows are disposable projections.
 const schema = `
   PRAGMA foreign_keys = ON;
   PRAGMA busy_timeout = 5000;
@@ -16,6 +16,9 @@ const schema = `
   );
   CREATE TABLE IF NOT EXISTS session_lifecycle (
     id TEXT PRIMARY KEY, status TEXT NOT NULL CHECK(status IN ('active','archived','deleting','deleted')), updated TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS session_transcripts (
+    session TEXT PRIMARY KEY, version TEXT NOT NULL, transcript TEXT NOT NULL CHECK(json_valid(transcript))
   );
   CREATE TABLE IF NOT EXISTS requests (
     session TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
@@ -55,6 +58,7 @@ export class Archive {
   private lastMicros = 0;
   private observations = false;
   private lifecycleTable = false;
+  private transcriptTable = false;
 
   constructor(path: string, readOnly = false) {
     const directory = this.directory = dirname(path);
@@ -70,6 +74,7 @@ export class Archive {
     if(readOnly){
       this.observations=!!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'capture'").get();
       this.lifecycleTable=!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_lifecycle'").get();
+      this.transcriptTable=!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_transcripts'").get();
       return;
     }
     try {
@@ -87,6 +92,7 @@ export class Archive {
         CREATE INDEX IF NOT EXISTS usage_time ON usages(unixepoch(time)); COMMIT;`);
       this.observations=true;
       this.lifecycleTable=true;
+      this.transcriptTable=true;
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -139,6 +145,7 @@ export class Archive {
   purgeSession(id:string) {
     this.db.exec('BEGIN IMMEDIATE;');
     try {
+      this.db.prepare('DELETE FROM session_transcripts WHERE session=?').run(id);
       this.db.prepare('DELETE FROM request_responses WHERE session=?').run(id);
       this.db.prepare('DELETE FROM usages WHERE session=?').run(id);
       this.db.prepare('DELETE FROM requests WHERE session=?').run(id);
@@ -146,6 +153,24 @@ export class Archive {
       this.setStatus(id,'deleted');
       this.db.exec('COMMIT;');
     } catch(error) {this.db.exec('ROLLBACK;');throw error;}
+  }
+
+  transcript(session:string,version:string):unknown[]|undefined {
+    this.assertReadable(session);
+    if(!this.transcriptTable)return;
+    const row=this.db.prepare('SELECT transcript FROM session_transcripts WHERE session=? AND version=?').get(session,version);
+    return row?JSON.parse(String(row.transcript)):undefined;
+  }
+
+  cacheTranscript(session:string,version:string,transcript:unknown[]) {
+    this.assertReadable(session);
+    this.db.prepare(`INSERT INTO session_transcripts(session,version,transcript) VALUES(?,?,?)
+      ON CONFLICT(session) DO UPDATE SET version=excluded.version,transcript=excluded.transcript`)
+      .run(session,version,JSON.stringify(transcript));
+  }
+
+  forgetTranscript(session:string) {
+    this.db.prepare('DELETE FROM session_transcripts WHERE session=?').run(session);
   }
 
   addRequest(session: string, role: string, state: string, time: string): string {

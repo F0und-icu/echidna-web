@@ -16,6 +16,7 @@ import {withoutModelContext} from '../settings/model-context.js';
 import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
 import type {ProjectFiles} from '../storage/project-files.js';
 import type {AgentSource} from '../../shared/guidance.js';
+import type {ConversationCursor} from '../../shared/conversation.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -70,6 +71,12 @@ export class Runtime {
     digest?:string;
     result?:{status:'applied'|'rejected';message:string};
   };
+  private releaseRequest?: {done:ReturnType<typeof deferred<void>>;result?:{status:'released'|'rejected';message:string}};
+  private releaseSupported = false;
+  private hostSupported = false;
+  private appliedHostText?: string;
+  private hostUpdate?: {text:string;done:ReturnType<typeof deferred<void>>;result?:{status:'applied'|'rejected';message:string}};
+  private restoring?: {session:string;binaryVersion:string;items:unknown[]|null;complete:boolean;version?:string};
   private started = deferred<void>();
   private paste?: ReturnType<typeof deferred<boolean>>;
   private image?: ReturnType<typeof deferred<string | null>>;
@@ -83,7 +90,7 @@ export class Runtime {
     this.binary = realpathSync(binary);
     this.project = realpathSync(project);
     this.config = realpathSync(config);
-    this.history = history ?? new HistoryCache(this.binary,this.project);
+    this.history = history ?? new HistoryCache(this.binary,this.project,read=>read(this.archive));
     this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project);
   }
 
@@ -102,6 +109,7 @@ export class Runtime {
   get active() { return !!this.child && this.child.exitCode === null && this.child.signalCode === null && this.child.pid !== undefined; }
   get acceptingCommands() { return this.active && !this.broken && !this.closing && !this.child!.stdin.writableEnded; }
   get ready() { return this.inputReady && this.acceptingCommands; }
+  get supportsHostContext() { return this.hostSupported; }
 
   async discover() {
     const list = await jsonCommand(this.binary, this.project, this.config, ['session', 'list']);
@@ -120,6 +128,13 @@ export class Runtime {
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       sessions, messages:this.display.messages, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session)};
   }
+
+  overview() {
+    return {session:this.session,connected:this.active&&!this.broken,ready:this.ready,
+      activity:this.display.activity?.text,activityTime:this.display.activity?.time};
+  }
+
+  conversation(cursor:ConversationCursor|null) { return this.display.read(cursor); }
 
   commandName(call: string) {
     for (const row of this.display.messages) {
@@ -148,17 +163,14 @@ export class Runtime {
         throw new Conflict('The saved settings changed before the session could reopen.');
       }
       const running=this.configurations.prepare(snapshot);
-      let display = new TurnDisplay();
       try {
-        if (id !== null) {
-          display = new TurnDisplay(await this.history.read(id,running.config));
-        }
         await this.close();
       } catch (error) {
         running.close();
         throw error;
       }
-      this.display = display;
+      this.display = new TurnDisplay();
+      this.restoring=id===null?undefined:{session:id,binaryVersion:this.history.binaryVersion(),items:null,complete:false};
       this.inputReady = this.broken = false;
       this.lastTurn = null;
       this.turnInProgress = false;
@@ -173,7 +185,7 @@ export class Runtime {
       this.runningSnapshot = snapshot;
       this.runId=randomUUID();
       try {
-        // Shutdown can begin during export, previous-session cleanup or configuration setup.
+        // Shutdown can begin during previous-session cleanup or configuration setup.
         if (this.closing) throw new WorkspaceClosing();
         this.child = startChat(this.binary, this.project, running.config, id);
         this.reader = this.observe(this.child, id);
@@ -226,7 +238,18 @@ export class Runtime {
     }).then(()=>result);
   }
 
-  manageSession(input:SessionLifecycleInput,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
+  updateHostContext(text:string) {
+    return this.exclusive(async()=>{
+      if(!this.ready||!this.hostSupported)throw new Conflict('The running Session is not ready for Host context.');
+      if(this.appliedHostText===text)return;
+      const done=deferred<void>();
+      this.hostUpdate={text,done};this.inputReady=false;this.changed();
+      try {await Promise.all([this.write('/host context '+JSON.stringify({text})+'\n'),done.promise]);}
+      finally {this.hostUpdate=undefined;this.changed();}
+    });
+  }
+
+  manageSession(input:SessionLifecycleInput,beforeClose:()=>void,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
     return this.exclusive(async()=>{
       const {id,action}=input,status=this.archive.status(id);
       if(!this.known.has(id)&&!this.archive.recents().some(row=>row.id===id&&row.status!=='active'))throw new BadRequest('Unknown Session in this project.');
@@ -237,8 +260,8 @@ export class Runtime {
         this.archive.setStatus(id,'active');this.changed();return;
       }
       if(this.active&&(action==='delete'||this.session===id)) {
-        if(!this.ready)throw new Conflict('Wait for the running Session before changing its lifecycle.');
-        await this.close();
+        beforeClose();
+        await this.releaseAtInputBoundary();
       }
       try {
         if(action==='archive')this.archive.setStatus(id,'archived');
@@ -282,7 +305,29 @@ export class Runtime {
     if (mode === 'paste' || mode === 'task') this.paste?.resolve(mode === 'paste');
     this.inputReady = false;
     if (mode !== 'task') return;
-    if(this.modelReload) {
+    if(this.restoring) {
+      const restore=this.restoring;
+      if(restore.items!==null&&!restore.complete)throw new Error('Echidna did not finish the restored transcript.');
+      // Older binaries do not stream history. Export only after detecting that
+      // absence, before exposing the first editable input or sending /agent.
+      if(!restore.complete) {
+        const history=await this.history.read(restore.session,this.running!.config);
+        this.display=new TurnDisplay([...history,...this.display.messages]);
+      }
+      this.restoring=undefined;
+    }
+    if(this.hostUpdate) {
+      const update=this.hostUpdate;
+      if(!update.result)throw new Error('Echidna did not confirm the Host context update.');
+      this.inputReady=true;
+      if(update.result.status==='applied') {this.appliedHostText=update.text;update.done.resolve();}
+      else update.done.reject(new Conflict(update.result.message));
+    } else if(this.releaseRequest) {
+      this.inputReady=true;
+      const result=this.releaseRequest.result;
+      this.releaseRequest.done.reject(new Conflict(result?.status==='rejected'?result.message:
+        'Echidna did not confirm Session release. The connection remains open; use a binary supporting /session release.'));
+    } else if(this.modelReload) {
       const reload=this.modelReload;
       if(!reload.result)throw new Error('Echidna did not confirm the model update.');
       if(reload.result.status==='applied') {
@@ -330,6 +375,8 @@ export class Runtime {
     else if ((this.binding === 'waiting' || this.binding === 'needed') && refusals.has(text.replace(/\n$/, ''))) {
       this.agentId = this.effectiveScope = null;
       this.agentSource = this.researchEnabled = null;
+      this.releaseSupported = false;
+      this.hostSupported = false;
       this.binding = 'unavailable';
       // Native recovery can refuse /agent. An older session then inherits the operator's
       // selected defaults, as it does for model settings with no prior Web snapshot.
@@ -341,6 +388,8 @@ export class Runtime {
         throw new Error('Invalid active Agent binding from Echidna.');
       }
       this.agentId = record.agent_id === null ? null : stringField(record, 'agent_id');
+      this.releaseSupported = record.session_release === true;
+      this.hostSupported = record.host_context === true;
       this.effectiveScope = record.memory as 'agent' | 'project' | 'none';
       const source = object(record.source);
       if (source.kind !== 'local' && source.kind !== 'builtin') throw new Error('Unknown Agent definition source.');
@@ -393,6 +442,9 @@ export class Runtime {
         this.turnInProgress = false;
         this.agentId = this.effectiveScope = null;
         this.agentSource = this.researchEnabled = null;
+        this.releaseSupported = false;
+        this.hostSupported = false;
+        this.appliedHostText = undefined;
         this.binding = 'needed';
         this.samples.clear();
         this.known.add(id);
@@ -400,6 +452,44 @@ export class Runtime {
         break;
       }
       case 'input': await this.input(stringField(row, 'mode')); break;
+      case 'resume_history_start': {
+        const restore=this.restoring;
+        if(!restore||row.session_id!==this.session||row.session_id!==restore.session||restore.items!==null)throw new Error('Unexpected restored transcript start.');
+        restore.version=this.history.sourceVersion(restore.session);
+        restore.items=[];break;
+      }
+      case 'resume_history_item': {
+        const restore=this.restoring;
+        if(!restore?.items||restore.complete||row.session_id!==restore.session||row.index!==restore.items.length)throw new Error('Out-of-order restored transcript item.');
+        restore.items.push(object(row.item));break;
+      }
+      case 'resume_history_end': {
+        const restore=this.restoring;
+        if(!restore?.items||restore.complete||row.session_id!==restore.session||row.count!==restore.items.length)throw new Error('Incomplete restored transcript.');
+        // A binary replaced after spawn cannot identify this child's projection.
+        const version=this.history.binaryVersion()===restore.binaryVersion?restore.version:undefined;
+        const history=this.history.remember(restore.session,version,restore.items);
+        this.display=new TurnDisplay([...history,...this.display.messages]);
+        restore.complete=true;break;
+      }
+      case 'host_context': {
+        const update=this.hostUpdate;
+        if(!update||update.result||row.session_id!==this.session||(row.status!=='applied'&&row.status!=='rejected')||
+          (row.status==='applied'?typeof row.revision!=='string'||!row.revision:row.revision!==null&&typeof row.revision!=='string')) {
+          throw new Error('Unexpected Echidna Host context acknowledgement.');
+        }
+        update.result={status:row.status,message:stringField(row,'message')};break;
+      }
+      case 'session_release': {
+        const request=this.releaseRequest;
+        if(!request||request.result||row.session_id!==this.session||(row.status!=='released'&&row.status!=='rejected')) {
+          throw new Error('Unexpected Echidna Session release acknowledgement.');
+        }
+        request.result={status:row.status,message:stringField(row,'message')};
+        this.display.system(request.result.message);
+        if(row.status==='released')request.done.resolve();
+        break;
+      }
       case 'model_reload': {
         const reload=this.modelReload;
         if(!reload||reload.result||row.session_id!==this.session||(row.status!=='applied'&&row.status!=='rejected')) {
@@ -529,6 +619,8 @@ export class Runtime {
       this.runningSnapshot = undefined;
       this.modelReload?.done.reject(new Error(detail ?? diagnosis ?? 'Echidna exited before confirming the model update.'));
       this.agentReload?.done.reject(new Error(detail ?? diagnosis ?? 'Echidna exited before confirming the Agent reload.'));
+      this.releaseRequest?.done.reject(new Error(detail ?? diagnosis ?? 'Echidna exited before confirming Session release.'));
+      this.hostUpdate?.done.reject(new Error(detail ?? diagnosis ?? 'Echidna exited before confirming Host context.'));
       this.started.reject(this.closing && status === 0 && !detail ? new WorkspaceClosing() :
         new Error(detail ?? diagnosis ?? 'Echidna exited before startup (status ' + status + ').'));
       this.changed();
@@ -541,6 +633,8 @@ export class Runtime {
       const text = input.replaceAll('\r\n', '\n');
       // The picker owns the saved/applied revision handshake for this command.
       if(text.trimStart().startsWith('/model reload'))throw new BadRequest('Use the model picker to apply model settings in this workbench.');
+      if(text.trimStart().startsWith('/session release'))throw new BadRequest('Use Session lifecycle commands to release this connection.');
+      if(text.trimStart().startsWith('/host context'))throw new BadRequest('Host context is supplied by the workbench.');
       if (text.includes('\r') || text === '/paste' || (text.includes('\n') && text.split('\n').includes('/end'))) {
         throw new BadRequest('This message cannot be framed as one Echidna input.');
       }
@@ -613,6 +707,24 @@ export class Runtime {
     if(!this.active) throw new Conflict('This Session has no running CLI process.');
     if(this.ready) return;
     if(!this.child!.kill('SIGINT')) throw new Error('The CLI interruption signal was not delivered.');
+  }
+
+  release() {
+    return this.exclusive(()=>this.releaseAtInputBoundary());
+  }
+
+  private async releaseAtInputBoundary() {
+    if(!this.ready||this.turnInProgress)throw new Conflict('Wait for the running Session to finish before releasing it.');
+    if(!this.releaseSupported)throw new Conflict('This Echidna binary does not advertise Session release support. The connection remains open.');
+    const request={done:deferred<void>()};
+    this.releaseRequest=request;this.inputReady=false;this.changed();
+    try {
+      await Promise.all([this.write('/session release\n'),request.done.promise]);
+      await this.reader;
+      if(this.broken)throw new Error(this.display.messages.findLast(row=>row.state==='error')!.text);
+      if(this.child!.exitCode!==0||this.child!.signalCode!==null)throw new Error('Echidna did not exit cleanly after acknowledging Session release.');
+      await this.close();
+    } finally {this.releaseRequest=undefined;this.changed();}
   }
 
   async close() {

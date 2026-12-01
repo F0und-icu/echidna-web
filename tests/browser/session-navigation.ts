@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
-import {state,waitText} from './support.ts';
+import {state,stateEndpoint,waitText} from './support.ts';
 
 export async function sessionNavigationChecks(workspace:Page) {
   const original=await state(workspace),message=original.messages.find(row=>row.role==='user'&&row.text.trim());
@@ -40,7 +40,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.deepEqual(posts,[original.session],'a different Session is restored once before showing its own dialogue');
 
     const ready=await state(page);
-    await page.route('**/api/state',route=>route.fulfill({json:{...ready,ready:false,revision:ready.revision+1}}));
+    await page.route(stateEndpoint,route=>route.fulfill({json:{...ready,ready:false,revision:ready.revision+1}}));
     await page.locator('.workspace-nav [data-view=requests]').click();
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.locator('#connection-status[data-state=busy]').waitFor();
@@ -49,7 +49,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await page.locator('#new-session').isDisabled());
     await recent(original.session).click();await conversation(original.session);
     assert.deepEqual(posts,[original.session],'viewing a busy Session sends no switch request');
-    await page.unroute('**/api/state');
+    await page.unroute(stateEndpoint);
 
     await page.goto('/billing?view=session');
     await page.locator('#new-session:enabled').waitFor();
@@ -62,7 +62,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     await page.unroute('**/api/session');
 
     let failState=false;
-    await page.route('**/api/state',route=>failState
+    await page.route(stateEndpoint,route=>failState
       ?route.fulfill({status:503,json:{error:'Session state unavailable after the switch.'}}):route.continue());
     await page.route('**/api/session',async route=>{
       const response=await route.fetch();failState=true;await route.fulfill({response});
@@ -75,7 +75,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await page.getByRole('button',{name:'Retry connection',exact:true}).isVisible());
     assert.ok(await page.locator('#new-session').isDisabled());
     assert.deepEqual(posts,[original.session,empty.session,empty.session],'failed reads do not retry the Session mutation');
-    await page.unroute('**/api/state');await page.unroute('**/api/session');
+    await page.unroute(stateEndpoint);await page.unroute('**/api/session');
 
     await page.setViewportSize({width:390,height:844});
     await page.goto('/missions');await page.locator('#new-session:enabled').waitFor({state:'attached'});

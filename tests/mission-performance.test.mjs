@@ -107,3 +107,33 @@ test('streaming deltas avoid coordinator scans while real turn boundaries finali
   const cached=f.control.histories.get('commander');cached.read=()=>{throw Error('Active conversations must use runtime messages.');};
   const active=await f.control.inspect('commander');assert.ok(active.messages.some(message=>message.role==='assistant'&&message.text==='x'.repeat(100)));
 });
+
+test('board and sidebar reads do not materialize unrelated conversation or billing projections',{timeout:10000},async t=>{
+  const f=fixture(t);await f.open();await delay(0);
+  const {runtime,archive}=f.control.connections.get('commander');
+  const original={state:runtime.state,requests:archive.requests,usages:archive.usages,read:f.control.store.read,settings:f.control.workerSettings};
+  try {
+  runtime.state=()=>{throw Error('A board read must not project a conversation.');};
+  archive.requests=archive.usages=()=>{throw Error('No running attempt needs billing in this fixture.');};
+  const board=await f.control.snapshot();assert.equal(board.workers[0].ready,true);
+  f.control.store.read=()=>{throw Error('The sidebar must read only worker identities.');};
+  f.control.workerSettings=()=>{throw Error('The sidebar must not read model configuration.');};
+  const sidebar=f.control.sidebar();assert.equal(sidebar.workers[0].id,'commander');assert.equal(sidebar.workers[0].ready,true);
+  assert.equal(sidebar.workers[0].settings,undefined);assert.equal(sidebar.workers[0].project,undefined);
+  } finally {runtime.state=original.state;archive.requests=original.requests;archive.usages=original.usages;f.control.store.read=original.read;f.control.workerSettings=original.settings;}
+});
+
+test('saved conversation cursors reuse the verified display view and reset after a source change',{timeout:10000},async t=>{
+  const f=fixture(t),first=await f.control.inspect('commander','fixture',null);
+  assert.equal(first.messages[0].text,'Saved history');
+  const cursor={id:first.conversation.id,after:first.conversation.stable};
+  const repeated=await f.control.inspect('commander','fixture',cursor);
+  assert.deepEqual(repeated.messages,[]);assert.equal(repeated.conversation.total,first.messages.length);
+  assert.equal(readFileSync(join(f.project,'exports'),'utf8'),'x','unchanged saved history is exported once');
+  writeFileSync(join(f.project,'.echidna','sessions','fixture','events.jsonl'),'\n');
+  const changed=await f.control.inspect('commander','fixture',cursor);
+  assert.equal(changed.conversation.start,0);assert.notEqual(changed.conversation.id,first.conversation.id);
+  assert.deepEqual(changed.messages,first.messages);
+  assert.equal(readFileSync(join(f.project,'exports'),'utf8'),'xx');
+  await assert.rejects(f.control.inspect('commander','fixture',{id:changed.conversation.id,after:999}),error=>error.statusCode===400);
+});

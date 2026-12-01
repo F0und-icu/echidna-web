@@ -7,7 +7,7 @@ import {Archive} from '../dist/server/storage/archive.js';
 import {CHECK_TASK, CORE, demoEvents, IMAGE_ANSWER, startDemo} from '../dist/server/demo/project.js';
 import {application} from '../dist/server/http/routes.js';
 import {Workbench} from '../dist/server/workbench.js';
-import {MODEL_CONTEXT_MARKER,withoutModelContext} from '../dist/server/settings/model-context.js';
+import {MODEL_CONTEXT_MARKER} from '../dist/server/settings/model-context.js';
 
 const binary = process.env.ECHIDNA_BIN;
 const options = {skip:!binary && 'Set ECHIDNA_BIN to exercise the real CLI', timeout:60_000};
@@ -353,7 +353,7 @@ test('uploaded image is confirmed by the CLI and arrives byte-for-byte alongside
   assert.equal(sent.status,200, await sent.text());
   const settled = await wait();
   const user = settled.messages.find(m => m.role === 'user');
-  assert.deepEqual([withoutModelContext(user.text), user.image_name], [text, '现场笔记.png']);
+  assert.deepEqual([user.text, user.image_name], [text, '现场笔记.png']);
   assert.ok(settled.messages.some(m => m.role === 'assistant' && m.text === IMAGE_ANSWER));
   let imageObserved=false;
   for (const request of settled.requests) {
@@ -364,9 +364,16 @@ test('uploaded image is confirmed by the CLI and arrives byte-for-byte alongside
   assert.ok(imageObserved);
   const urls=wireRequests.flatMap(wire=>wire.input.flatMap(item=>(item.content??[]).filter(part=>part.type==='input_image').map(part=>part.image_url)));
   assert.ok(urls.includes('data:image/png;base64,' + png.toString('base64')));
-  const taskTexts=wireRequests.flatMap(wire=>wire.input.flatMap(item=>item.content??[])).map(part=>part.text)
-    .filter(value=>typeof value==='string'&&value.includes(MODEL_CONTEXT_MARKER));
-  assert.ok(taskTexts.some(value=>withoutModelContext(value)===text),'the physical task preserves the complete user text before host context');
+  const imageRequests=wireRequests.filter(wire=>wire.input.some(item=>(item.content??[]).some(part=>part.type==='input_image')));
+  assert.ok(imageRequests.length);
+  for(const request of imageRequests) {
+    assert.ok(request.instructions.includes(MODEL_CONTEXT_MARKER),'the actual image request carries fixed Host guidance');
+    assert.match(request.instructions,/Agent operating guide:/);
+    const taskTexts=request.input.filter(item=>item.role==='user').flatMap(item=>item.content??[])
+      .filter(part=>part.type==='input_text').map(part=>part.text);
+    assert.ok(taskTexts.includes(text),'the physical task preserves the complete multiline user text unchanged');
+    assert.ok(taskTexts.every(value=>!value.includes(MODEL_CONTEXT_MARKER)),'fixed Host guidance is not appended to user input');
+  }
 });
 
 test('disabled vision and oversized upload fields leave the task unsent', options, async t => {
@@ -492,12 +499,17 @@ test('session settings survive switches and workbench restarts and isolate physi
     }));
     const task = requests.filter(request => request.role==='primary');
     assert.ok(task.length, 'Expected a prepared primary request.');
-    const navigation=task.flatMap(request=>request.input??[]).flatMap(item=>item.content??[])
-      .filter(item=>item.type==='input_text'&&item.text.includes('Agent operating guide:')).map(item=>item.text);
-    assert.ok(navigation.length,'the actual prepared request carries the Agent operating guide');
-    for(const text of navigation) {
-      const source=text.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}}).find(row=>row?.agent);
+    for(const request of task) {
+      assert.ok(request.instructions.includes(MODEL_CONTEXT_MARKER),'the actual prepared request carries fixed Host guidance');
+      assert.match(request.instructions,/Agent operating guide:/);
+      const inputs=request.input.filter(item=>item.role==='user').flatMap(item=>item.content??[])
+        .filter(item=>item.type==='input_text').map(item=>item.text);
+      assert.ok(inputs.includes('Review the notes.'),'the current user task remains unchanged');
+      assert.ok(inputs.every(text=>!text.includes(MODEL_CONTEXT_MARKER)),'fixed Host guidance stays out of user history');
+      const records=request.instructions.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}});
+      const source=records.find(row=>row?.agent),context=records.find(row=>row?.current);
       assert.equal(source.agent.source.manifest_path,await realpath(join(demo.root,expectedSource,'agent.toml')),'native binding wins over a pending source configuration');
+      assert.equal(context.current.text.model,expectedModel,'fixed Host context describes the applied model');
     }
     for (const request of requests) assert.equal(request.model, expectedModel);
     return task.map(request => request.instructions);

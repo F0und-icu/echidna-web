@@ -5,7 +5,7 @@ import type {Locator, Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
 import type {RequestDetail} from '../../shared/workbench.js';
-import {ready, resourceFixture, screenshot, state} from './support.ts';
+import {ready, resourceFixture, screenshot, state, stateEndpoint} from './support.ts';
 
 export async function composerChecks(workspace: Page, folder?: string) {
   const original = await state(workspace);
@@ -123,7 +123,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     assert.equal(lensProvider(changedEffort).effort, 'low');
     assert.equal(await message.inputValue(), draft);
     const idle = await state(page);
-    await page.route('**/api/state', route => route.fulfill({json:{...idle,ready:false,revision:idle.revision + 1}}));
+    await page.route(stateEndpoint, route => route.fulfill({json:{...idle,ready:false,revision:idle.revision + 1}}));
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.locator('#connection-label').filter({hasText:'Processing'}).waitFor();
     assert.ok(await modelButton.isEnabled());
@@ -131,7 +131,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await modelButton.click();
     await modelPicker.getByRole('heading', {name:'Reasoning effort',exact:true}).waitFor();
     await page.keyboard.press('Escape');
-    await page.unroute('**/api/state');
+    await page.unroute(stateEndpoint);
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await ready(page);
     const imageDraft = composer.locator('.image-draft');

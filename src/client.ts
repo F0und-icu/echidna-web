@@ -1,8 +1,10 @@
 import type {MemoryDoc, WorkspaceState} from '../shared/workbench.js';
+import type {ConversationUpdate} from '../shared/conversation.js';
 import {api} from './api.js';
 import {at, icon, node} from './dom.js';
 import {sessionManagement} from './session-management.js';
 import {setupConversation} from './conversation/panel.js';
+import {ConversationSource} from './conversation/source.js';
 import {setupRequests} from './requests/inspector.js';
 import {setupStatement} from './usage/statement.js';
 import {setupMemory} from './memory/editor.js';
@@ -27,6 +29,7 @@ function showError(error: unknown, connection = false) {
 }
 
 let state: WorkspaceState | undefined, realtime = false, stateFailed = false, acting = false;
+const conversationSource=new ConversationSource();
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
 const sessionManager=sessionManagement(document.body,async()=>{
   const current=await api<WorkspaceState>('/api/state');
@@ -212,12 +215,14 @@ function applyState(next: WorkspaceState) {
 let needsRefresh = false, pendingRead: Promise<void> | null = null;
 function refresh(): Promise<void> {
   needsRefresh = true;
+  if(document.hidden)return Promise.resolve();
   if (pendingRead) return pendingRead;
   pendingRead = (async () => {
     try {
-      while (needsRefresh) {
+      while (needsRefresh&&!document.hidden) {
         needsRefresh = false;
-        const next = await api<WorkspaceState>('/api/state');
+        const response=await api<WorkspaceState&ConversationUpdate>('/api/state?'+conversationSource.query());
+        const next={...response,messages:conversationSource.apply(response)};
         if (stateFailed && !retryRead.hidden) errorBar.hidden = true;
         stateFailed = false;
         if (!state || state.revision !== next.revision) applyState(next);

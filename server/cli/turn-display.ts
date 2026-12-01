@@ -1,19 +1,37 @@
-import type {ActivityMessage, ChatMessage, Message, SummaryMessage, ToolFrame} from '../../shared/conversation.js';
+import {randomUUID} from 'node:crypto';
+import type {ActivityMessage, ChatMessage, ConversationCursor, Message, SummaryMessage, ToolFrame} from '../../shared/conversation.js';
+import {BadRequest} from '../errors.js';
 
 const now = () => new Date().toISOString();
 
 /** Transient observations for this CLI session. Exported CLI history stays authoritative. */
 export class TurnDisplay {
   readonly messages: Message[];
-  private samples = new Map<string, ActivityMessage>();
-  private reasoningPart?: {key:object;message:SummaryMessage};
+  private readonly id=randomUUID();
+  private samples = new Map<string, {message:ActivityMessage;index:number}>();
+  private reasoningPart?: {key:object;message:SummaryMessage;index:number};
   private primary?: ActivityMessage;
-  private drafts: ChatMessage[] = [];
+  private drafts: {message:ChatMessage;index:number}[] = [];
+  activity: Message | undefined;
 
-  constructor(history: Message[] = []) { this.messages = history; }
+  constructor(history: Message[] = []) {
+    this.messages = history;
+    this.activity=history.findLast(row=>row.role==='tool'||row.role==='activity'||row.role==='system');
+  }
+
+  read(cursor:ConversationCursor|null) {
+    let stable=this.messages.length;
+    for(const row of this.samples.values())stable=Math.min(stable,row.index);
+    for(const row of this.drafts)stable=Math.min(stable,row.index);
+    if(this.reasoningPart&&this.reasoningPart.message===this.messages.at(-1))stable=Math.min(stable,this.reasoningPart.index);
+    const start=cursor?.id===this.id?cursor.after:0;
+    if(start>stable)throw new BadRequest('Conversation cursor extends beyond the stable history.');
+    return {messages:this.messages.slice(start),conversation:{id:this.id,start,stable,total:this.messages.length}};
+  }
 
   system(text: string, state: string | null = null) {
-    this.messages.push({role:'system', text, state, time:now()});
+    this.activity={role:'system', text, state, time:now()};
+    this.messages.push(this.activity);
   }
 
   user(text: string, imageName?: string) {
@@ -25,7 +43,7 @@ export class TurnDisplay {
     if (existing?.key === key && existing.message === this.messages.at(-1)) existing.message.text += text;
     else {
       const message: SummaryMessage = {role, text, state:null, time:now()};
-      this.reasoningPart = {key, message};
+      this.reasoningPart = {key, message,index:this.messages.length};
       this.messages.push(message);
     }
   }
@@ -36,23 +54,24 @@ export class TurnDisplay {
     if (state === 'started') {
       const row: ActivityMessage = {role:'activity', kind:'sample', provider_role:role, request_id:id,
         text:label + ' working', state, time:now()};
-      this.samples.set(key, row);
+      this.samples.set(key, {message:row,index:this.messages.length});
+      this.activity=row;
       this.messages.push(row);
       if (role === 'primary') {
         this.primary = row;
         this.drafts = [];
       }
     } else {
-      const row = this.samples.get(key);
+      const row = this.samples.get(key)?.message;
       if (row) {
         Object.assign(row, {state, text:label + ' ' + state, finished_at:now()});
         this.samples.delete(key);
         if (row === this.primary) this.primary = undefined;
       }
       if (role === 'primary') {
-        if (state === 'completed') for (const draft of this.drafts) draft.state = 'sample completed';
+        if (state === 'completed') for (const draft of this.drafts) draft.message.state = 'sample completed';
         if (state === 'interrupted' || state === 'rejected') {
-          for (const draft of this.drafts) draft.state = state;
+          for (const draft of this.drafts) draft.message.state = state;
           this.drafts = [];
         }
       }
@@ -62,24 +81,24 @@ export class TurnDisplay {
 
   delta(text: string) {
     if (this.primary) Object.assign(this.primary, {state:'streaming', text:'Writing response'});
-    let draft = this.drafts.at(-1);
+    let draft = this.drafts.at(-1)?.message;
     if (!draft || draft !== this.messages.at(-1)) {
       draft = {role:'assistant', state:'draft', time:now(), text:''};
-      this.drafts.push(draft);
+      this.drafts.push({message:draft,index:this.messages.length});
       this.messages.push(draft);
     }
     draft.text += text;
   }
 
   private finishSamples() {
-    for (const row of this.samples.values()) Object.assign(row, {state:'unknown', text:'Sample outcome unavailable'});
+    for (const row of this.samples.values()) Object.assign(row.message, {state:'unknown', text:'Sample outcome unavailable'});
     this.samples.clear();
     this.primary = undefined;
   }
 
   turn(state: string) {
     this.finishSamples();
-    for (const draft of this.drafts) draft.state = state === 'completed' ? null : state;
+    for (const draft of this.drafts) draft.message.state = state === 'completed' ? null : state;
     this.drafts = [];
     if (state !== 'completed') this.system('Turn ' + state + '.', state);
   }
@@ -87,7 +106,7 @@ export class TurnDisplay {
   disconnect() {
     this.finishSamples();
     this.reasoningPart = undefined;
-    for (const draft of this.drafts) if (draft.state === 'draft') draft.state = 'interrupted';
+    for (const draft of this.drafts) if (draft.message.state === 'draft') draft.message.state = 'interrupted';
     this.drafts = [];
   }
 
@@ -96,10 +115,12 @@ export class TurnDisplay {
     // JSONL v1 exposes the child ordinal only in the CLI-owned header.
     const match = stage === 'checkpointed' && name === 'run_commands' && /^\s*├ Tool #\d+ · subcommand (\d+)\/(\d+) ·/.exec(text);
     if (match) Object.assign(row, {index:Number(match[1]) - 1, count:Number(match[2])});
+    this.activity=row;
     this.messages.push(row);
   }
 
   skipped(count: number) {
-    this.messages.push({role:'activity', kind:'previews_skipped', state:null, time:now(), text:count + ' tool previews skipped.'});
+    this.activity={role:'activity', kind:'previews_skipped', state:null, time:now(), text:count + ' tool previews skipped.'};
+    this.messages.push(this.activity);
   }
 }

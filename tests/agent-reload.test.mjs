@@ -86,7 +86,7 @@ read.on('line',line=>{
 `,{mode:0o700});
   const archive=new Archive(join(root,'display','view.sqlite')),notice=new EventEmitter();
   // The protocol fixture has no durable transcript; the real CLI case below uses HistoryCache.
-  const history={read:async()=>[],forget(){}};
+  const history={binaryVersion:()=>'fixture-cli',read:async()=>[],forget(){}};
   const workbench=new Workbench(binary,root,configuration,archive,true,()=>notice.emit('change'),history);
   const app=application(workbench),base=await app.listen({host:'127.0.0.1',port:0});
   t.after(async()=>{await app.close();await workbench.runtime.close();archive.close();await rm(root,{recursive:true,force:true});});

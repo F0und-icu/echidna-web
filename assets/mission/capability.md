@@ -28,6 +28,10 @@ Actions and fields (strings unless indicated):
   free resources and the mission's parallelism determine when it starts.
 - `worker.send`: worker, text. While busy the message is queued until the next
   input boundary. It is not applied to a running sample.
+  Pending native controls (exact `/resume`, `/context`, `/agent reload`) run first,
+  then user/operator messages, then ordinary host/agent messages. Each class
+  keeps FIFO order. Priority affects only pending delivery; it never interrupts
+  an input already sent or replays it. Messages have no automatic expiry.
   Agent-originated text is labeled with its sender and is not a user instruction.
   The commander may queue the exact `/agent reload` for itself after saving and
   checking its own source files. Do not wait within that turn for application;
@@ -37,6 +41,34 @@ Actions and fields (strings unless indicated):
 - `worker.open`: worker; optional new_session (boolean). Explicitly reopen a
   persisted Session without replaying its previous task. Opening the already
   connected Session does not reapply saved configuration or clear a failed update.
+- `worker.close`: worker, reason. Commander only, targeting a child. Gracefully
+  close its idle native process and release its connection and display caches.
+  Keep the current Session, identity, persona, methods, memory, configuration,
+  history and reports. Use worker.open later to resume that Session explicitly.
+  Running or unreviewed work, queued dispatch and queued or unknown messages
+  block closure. This does not interrupt a task or cancel its pending work.
+- `session.archive` / `session.restore`: worker, session (exact Session ID),
+  reason. Commander only, targeting a child. Archive hides retained conversation
+  history from the usual lists; restore makes it available without starting a
+  process. Archive disconnects the selected Session when open. Unfinished
+  missions, attempts and queued or unknown messages block archival. Archiving a
+  historical Session leaves the current process running.
+- `session.delete`: worker, session, reason, confirm (the same exact Session ID).
+  Commander only, targeting a child. Permanently delete that conversation and
+  its request/response captures, usage and Session configuration; the identity,
+  persona, methods, memory, Project files and independent reports remain.
+  The archive guards also apply. Nonempty Research or Agent evolution history
+  blocks permanent deletion until native reference/provenance validation exists;
+  use archive instead. This is not deletion of the whole worker or its scratch
+  artifacts. The exact-ID field confirms your specific decision; it does not
+  require asking the user for permission again within the authorized scope.
+- `message.cancel`: message (exact inbox message ID), reason. Commander only,
+  for a queued host/agent message addressed to a child or the commander itself.
+  Mark that message cancelled while retaining its text, reason and audit record.
+  User/operator messages and sent or unknown delivery cannot be cancelled.
+  Read status first and cancel only a message whose instruction is obsolete;
+  this does not cancel a task or erase a previous delivery. The commander may
+  discard its own stale automated notifications after checking current facts.
 - `worker.configure`: worker, selection (the same model picker edit returned by
   `worker.settings`), preserving both revision and resourcesRevision. Changes while
   busy apply after normal task completion and before the next input.
@@ -108,6 +140,47 @@ projection; reports reference native Session facts. `inspect --worker ID
 [--session ID]` reads active or historical Session content without switching it.
 Status includes the latest 100 durable events. Wait returns at most 100 events
 after the supplied cursor; continue from its returned cursor to read history.
+
+## Reclaim child Sessions
+
+You may reclaim children on the user's instruction or when your current plan no
+longer needs them. No idle timer makes that decision for you. Review each target's
+current state and retained work; do not treat a child saying "done" as acceptance.
+Finish report review and record any useful sourced lesson before retiring its
+connection. Inspect actual effects before explicitly resolving abandoned tasks.
+Cancel only exact obsolete queued host/agent messages with message.cancel,
+including your own stale notifications. Do not cancel user messages or unsatisfied
+work merely to unlock cleanup. Preserve unknown delivery for inspection rather
+than claiming it was cancelled; age alone is not proof that a message is obsolete.
+
+Use worker.close for ordinary resource release. It retains the reusable Session
+and does not require deleting experience. An idle prompt alone is insufficient:
+when worker.close, archiving the current Session or any deletion would close a
+connected process, the host checks the native release boundary. Live background
+Job/PTY work, a stopped or
+cancelled turn, required native recovery, or unresolved model/configuration/Agent
+reload prevents closing that process. Inspect and finish background work, or
+explicitly stop it and settle its outcome using the existing tools. Perform any
+required recovery or configuration repair explicitly; never use reclamation to
+clear a failed update. The host owns the release handshake; use only the lifecycle
+commands above. After the relevant missions are closed,
+archive redundant conversations. Use session.delete only when the exact child
+conversation and its request/usage records are no longer needed, and explain why
+in reason. Prefer archive if a retained report still needs its conversation as
+evidence. Never target the commander, bypass guards with file deletion, send
+`/exit` through worker.send, or claim resource release from worker.stop alone.
+Inspect the command result and status, then report which Sessions were closed,
+archived or deleted and which remain blocked. Do not report saved history as
+removed disk data or a disconnected process as deleted history.
+
+Example command JSON for closing an idle child:
+
+```json
+{"operation_id":"unique-close-reader-1","action":"worker.close","worker":"reader","reason":"The accepted report is retained and no further work is assigned."}
+```
+
+For permanent deletion, use the Session ID observed in status for both session
+and confirm. Reuse an operation_id only for the identical command result.
 
 ## Choosing child models and reasoning effort
 

@@ -82,6 +82,39 @@ Historical Sessions remain selectable without restarting a worker.
 
 **Manage Sessions** is available beside Chat history and in the Command Map toolbar and Session history picker. **Archive** moves a Session out of the usual lists; **Archived → Restore** returns it without starting the CLI. Restoring the latest Mission Session also restores its current selection when no newer Session is selected, so it can be continued explicitly. **Delete permanently** requires typing the exact Session ID and removes its conversation, request/response capture, usage and Session configuration. Idle connections in the same Project disconnect first. Running work and active mission dependencies block removal. Agent identities, persona/memory, Project files and independent mission reports remain. Projects with Research history or Agent evolution (RSI) records require native reference/provenance validation before permanent deletion; they can still be archived. An interrupted deletion remains visibly unavailable and can be retried explicitly from Archived.
 
+The commander can also reclaim children on your instruction or when its plan no
+longer needs them. `worker.close` releases an idle child's process and display
+caches while keeping its Session and experience for `worker.open` to reuse.
+`session.archive`, `session.restore` and `session.delete` manage an exact child
+Session through the existing lifecycle checks; each records a reason, and
+permanent deletion requires the exact Session ID in both `session` and `confirm`.
+These commands cannot target the main Session. There is no automatic idle timer.
+The commander first reviews reports, retains useful lessons and resolves pending
+work. It can cancel an exact obsolete queued host/agent message with
+`message.cancel`, including a stale notification addressed to itself; the original
+message and cancellation reason remain recorded. User messages and sent or unknown
+deliveries cannot be cancelled. Pending work blocks closure; unfinished missions also block
+archival or deletion. Closing releases runtime resources, while deleting removes
+the selected conversation and its private records. Neither removes the entire
+worker, its persona/memory, Project artifacts or independent reports. Current
+main Sessions receive this guidance with their next ordinary input; saved
+personas need not be overwritten to discover the new control commands.
+
+An idle prompt may still own a background Job/PTY. When closing, archiving the
+current Session or deleting any Session would close a connected process, the
+host first confirms its native release boundary. Background work, stopped/cancelled turns, required recovery and
+unresolved model/configuration/Agent reloads must be handled explicitly first.
+Archiving a historical Session leaves the current process running.
+
+When the commander is busy, your messages wait for the next idle input boundary,
+ahead of ordinary queued host/agent notifications. Exact native `/resume`,
+`/context` and `/agent reload` controls run first; each priority class keeps FIFO
+order. Already delivered input and running turns are not interrupted or replayed.
+Messages do not expire automatically, and the durable queue history keeps its
+original order. The commander checks current facts before cancelling an obsolete
+automated message; it cannot discard your messages or cancel unfinished work just
+to make a Session removable.
+
 The icon submenu under **Command map** opens Conversation, All sessions,
 Requests, Configuration, Instructions, Memory, Billing and Experience as separate
 pages. Icon buttons show the main/child identities directly. **Session history**

@@ -246,12 +246,34 @@ export class Workbench {
   manageSession(input:SessionLifecycleInput,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
     return this.exclusive(async()=>{
       const selected=this.runtime.session===input.id;
-      await this.runtime.manageSession(input,prepareAttemptRemoval);
+      await this.runtime.manageSession(input,()=>this.checkRelease(),prepareAttemptRemoval);
       if(selected&&input.action!=='restore'){this.queuedComposer=null;this.configurationRequest=null;this.pendingDefaults=null;this.guidance=undefined;}
       if(this.ledger?.session===input.id&&input.action==='delete')this.ledger=undefined;
       this.events.changed();
       return {id:input.id,status:this.archive.status(input.id)};
     });
+  }
+
+  closeIdle() {
+    return this.exclusive(()=>this.releaseIdle());
+  }
+
+  private async releaseIdle() {
+    this.checkRelease();
+    if(this.runtime.active)await this.runtime.release();
+    else await this.runtime.close();
+  }
+
+  private checkRelease() {
+    if(this.runtime.lastTurn==='stopped'||this.runtime.lastTurn==='cancelled')throw new Conflict('The last Turn did not complete normally. Inspect and explicitly recover the Session before releasing its connection.');
+    if(this.runtime.active) {
+      if(!this.runtime.ready||this.runtime.turnInProgress)throw new Conflict('Wait for the running Session to finish before releasing it.');
+      const session=this.runtime.session!,configuration=this.configurationState(session,this.runtime.configuration.read().revision);
+      if(configuration.status!=='applied')throw new Conflict('Resolve the unapplied Session configuration before releasing its connection. '+configuration.message);
+      if(this.reloadRequest?.state.session===session&&this.reloadRequest.state.status!=='applied') {
+        throw new Conflict('Resolve the pending or failed Agent reload before releasing its connection. '+this.reloadRequest.state.message);
+      }
+    }
   }
 
   settings(id: unknown, edit?: {revision:string; changes:unknown},scope:SettingsScope='session') {
@@ -470,10 +492,11 @@ export class Workbench {
         const {primaryImage,selection}=configuredVision(applied,profile);
         const visionProvider=typeof profile.vision==='string'?profile.vision:null;
         const dedicated=visionProvider===null?null:providerSelection(applied,configTable(providers[visionProvider]));
-        text=withModelContext(text,{...settings,revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
+        const hostSettings={...settings,revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
           vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
-            current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}},this.modelRole,
-          this.agentInstructions());
+            current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}};
+        if(this.runtime.supportsHostContext)await this.runtime.updateHostContext(withModelContext('',hostSettings,this.modelRole,this.agentInstructions()));
+        else text=withModelContext(text,hostSettings,this.modelRole,this.agentInstructions());
       }
       await beforeInput?.();
       return this.runtime.send(text, image);

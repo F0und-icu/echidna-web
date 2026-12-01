@@ -77,7 +77,7 @@ test('completed Mission Session deletion preserves accepted artifacts and identi
   assert.ok((await control.inspect(worker.id,session)).messages.length);
   await control.manageSession(worker.id,sessionLifecycleInput({id:session,action:'restore'}));
   assert.equal(control.store.read().workers.find(row=>row.id===worker.id).session,session);
-  assert.equal(control.connections.get(worker.id).runtime.active,false,'restoring visibility does not start a runtime');
+  assert.equal(control.connections.has(worker.id),false,'archival releases the connection and restoring visibility does not start a runtime');
   const reopened=await command({action:'worker.open',actor:'commander',worker:worker.id,new_session:false});
   assert.equal(reopened.session,session,'opening the restored current Session preserves its native ID');
   assert.equal(control.connections.get(worker.id).runtime.session,session);

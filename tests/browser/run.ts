@@ -27,6 +27,7 @@ import {missionPresentationChecks,missionResearchGuidanceChecks} from './mission
 import {missionPickerChecks} from './mission-picker.ts';
 import {sessionNavigationChecks} from './session-navigation.ts';
 import {missionSessionLifecycleChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
+import {statePerformanceChecks} from './state-performance.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -72,6 +73,7 @@ try {
     return;
   }
   await screenshot(page, values.screenshots, 'desktop.png');
+  await statePerformanceChecks(page);
   await selectionChecks(page);
   await requestChecks(page);
   await conversationChecks(page, values.screenshots);

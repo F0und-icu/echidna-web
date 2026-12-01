@@ -683,3 +683,264 @@ The running server registers static JavaScript routes at startup. Deployment
 verification caught an unregistered new asset; the formatter now lives in the
 existing model-options module, so the presentation update needs no restart.
 Served module responses were checked against the tested build bytes.
+
+## 2026-11-30 — Child reclamation and pending message priority
+
+The commander can close an idle child's connection with `worker.close`, or
+archive, restore and permanently delete a specific child conversation with
+`session.archive`, `session.restore` and `session.delete`. Each action records
+its reason; deletion requires the exact Session ID in `confirm`. These commands
+reuse the existing Session lifecycle owner. Closing preserves the stable worker,
+persona, methods, memory, configuration, history and reports. Archiving remains
+reversible; deleting a Session does not delete its worker or entire Project.
+Existing unfinished-mission checks still apply to archive/delete, and
+Research/evolution retention checks still apply to permanent deletion.
+
+Reclamation cannot clear queued or unknown input, unfinished/unreviewed attempts,
+dispatched tasks, stopped/cancelled Turns or unresolved configuration and Agent
+reloads. Undispatched planned tasks do not keep a connection alive. Before a
+reclamation operation closes a connected Native process, Web requires the advertised
+`session_release` capability, a matching `/session release` acknowledgment, a
+valid observation stream and successful process exit. Native rejects running or
+stopping Jobs/PTYs, queued images and incomplete/recovery-required Turns. An old
+binary is never probed with this command because it can treat unknown commands
+as ordinary model input. Historical archiving leaves the current process open.
+
+Pending delivery prioritizes exact Native controls (`/resume`, `/context`,
+`/agent reload`), then user/operator messages, then ordinary host/agent messages.
+Each class retains FIFO order. This does not preempt an already sent input or
+reorder durable history. `message.cancel` lets the commander cancel an exact
+obsolete queued automated message, including its own notifications, with a
+recorded reason. User input and sent/unknown delivery cannot be cancelled.
+Messages do not expire merely because time has passed.
+
+Independent Native and Web reviews approved the repaired implementation. The
+Web review first rejected a path that accepted an early release ACK despite a
+later protocol error and exit code zero; the repair propagates the existing
+observation error and retains a permanent regression.
+
+Web verification: type checks/build passed; focused lifecycle/inbox 17/17,
+protocol 5/5 and affected tests 60/60 passed. The complete Node run passed 214
+tests and cancelled one existing 60-second HTTP test on timeout. That exact test
+passed alone in 41.1 seconds with unchanged source, assertions and timeout,
+giving composed coverage of 215 unique passing tests, with no skipped cases.
+The cause of the first timeout is not established. Evidence:
+`/tmp/echidna-child-lifecycle-node-coverage-r9.json` and associated r9 logs.
+
+The first full browser run passed standalone lifecycle checks but attempted a
+new commander Session before the preceding summary Turn finished, receiving the
+correct busy rejection. The fixture now waits for the actual ready boundary and
+an empty pending/unknown commander inbox, polling at 100ms. Its original timeout
+and success assertion remain. Independent review approved that fixture change;
+the complete second browser run passed standalone lifecycle, Command Map,
+desktop and mobile checks. Log: `/tmp/echidna-child-lifecycle-browser-gate-r10.log`;
+67 screenshots: `/tmp/echidna-child-lifecycle-browser-r10/`. Initial failure logs
+remain retained.
+
+Native verification: focused 6/6, affected 40/40, independent review APPROVE,
+format/strict Clippy/locked build and inline/whitespace scans passed. The complete
+composed Gate covers 1,280 unique passing tests and four existing ignored tests
+across all 57 integration targets and two unit targets. The four-thread CLI run
+had four fixture request-wait timeouts; each exact case passed serially without
+source, assertion or timeout changes. All 52 targets not reached after that CLI
+target failed were subsequently executed. The initial serial run was interrupted
+to change test concurrency; it and the four-thread failures remain preserved.
+No single uninterrupted all-green Native run is claimed. Native evidence uses
+`/tmp/echidna-session-release-*`; the fixed candidate used for Web verification
+is SHA-256 `bd09e0275dd86c086881d3fdef81c62ca98c5c078510675c5cbd30dd1d1b7489`.
+
+No real model, installation, workbench restart or Git publication is part of
+this local verification.
+The running workbench still uses its previous compiled backend. Its help route
+reads the source guide dynamically, so newer command documentation can appear
+before handlers are deployed; the new commands require the matching Web build
+and Native executable. No live queue was cleared or processed for acceptance.
+
+Lean review: existing controller, Workbench, Runtime and native input-loop
+owners remain authoritative. No dependency, durable Native event, process
+supervisor, generic queue or retry layer was added. The capability check avoids
+an actual old-version model request; the release checks preserve real process
+handles and explicit recovery rather than treating an idle prompt as permission
+to terminate background work.
+
+## Restore and task-selection performance baseline
+
+The following read-only findings describe the state before the 2026-11-30
+performance pass. They are retained as the comparison baseline:
+
+- Web awaits a full Session export before starting Native Resume. The export and
+  Resume independently reconstruct Session state; task restore additionally reads
+  events and reconstructs the selected context. Normal Resume is not a full
+  historical request audit.
+- The display cache retains four Sessions in memory, includes the control
+  directory's revision in its invalidation key, and is lost on reclamation or
+  server restart. Event appends invalidate it even when the transcript is
+  unchanged. A cache hit still clones the complete message array.
+- During an open Session, Native already updates its task index from the new
+  suffix. Nevertheless, selected candidate text is serialized into a separate Full model request.
+  A source-count bound does not bound the entire request's bytes or model time.
+- Ordinary Web inputs repeat the operating guide and model context in durable
+  history. UI folding does not reduce this input. Full state snapshots also
+  project complete conversations for connected workers.
+
+Recommended order: share the validated restore projection and emit its display
+transcript from the resumed process; retain a correctly invalidated derived
+transcript across disconnects. To reduce cold Native recovery beyond eliminating
+duplicate work, separately evaluate a versioned derived projection checkpoint
+plus verified source suffix, retaining full reconstruction after invalidation.
+Then use compact task navigation and bounded excerpts
+with explicit source expansion; move stable guidance to the stable prompt layer;
+then separate light status updates from paged conversation data. Candidate or
+prompt changes require versioned reconstruction of old Sessions and regression
+coverage for task return/composition, active constraints and Tool pairing.
+
+Measure first-visible history separately from actual ready-for-input time. Split
+selector timing into source/index preparation, candidate compilation, request
+bytes, provider latency and correction attempts. Compare cold and warm restores
+plus long-history continue/return cases on isolated fixtures before claiming a
+speedup; do not benchmark by mutating a running user Session.
+
+## 2026-11-30 performance implementation
+
+Local implementation and combined offline verification completed at this
+checkpoint without replacing the running workbench. The subsequent authorized
+delivery is recorded below.
+
+- New Native startup Resume streams the validated export transcript. Web no
+  longer exports before starting Resume. Complete identity, ordering and count
+  checks precede installation; an advertised incomplete batch fails visibly.
+  Older binaries retain the existing export path after the first input proves
+  that no batch was sent. Same-process `/resume` preserves live display.
+- Historical display transcripts persist in the existing SQLite archive as
+  disposable projections. Session/Research file revisions and executable
+  identity invalidate the projection; unrelated control-directory entries do
+  not. Replacing the executable during startup prevents caching that child's
+  transcript under the new executable's identity. Native recovery still
+  validates its sources independently.
+- A capability-advertised `/host context` applies the operating guide and
+  public model configuration before the user task. Native acknowledges durable
+  changes; identical text is a no-op. New user History contains the original
+  task text only. Full Primary requests still contain the current guide, and
+  Requests continues to display the actual prepared content. Legacy binaries
+  keep the previous appended-context behavior. Sessions containing the new Host
+  event require a compatible Native binary to reopen.
+  Event-bound Host fragments bypass the existing content-only fragment cache:
+  that cache does not retain provenance and would otherwise discard the current
+  Host event reference, including when text changes from A to B and back to A.
+  Strict historical request reconstruction remains enabled.
+- The browser requests a stable-prefix cursor and receives only the changing
+  conversation suffix. Epoch changes reset the view; unfinished samples,
+  assistant drafts and reasoning remain in the mutable suffix. Existing full
+  state/inspect callers retain their response format. Hidden browser tabs pause
+  polling; an inactive Command Map uses the lightweight sidebar view. Mission
+  overview no longer materializes every connected conversation/request list.
+- Native selector generation 4 references a task goal only when an ordinary
+  candidate's complete excerpt and source match exactly and the reference saves
+  bytes. Constraint/Core ranges, captured candidates, historical generations
+  0–3 and independent reconstruction retain their prior meaning. This is not a
+  total request-size cap or a rewrite of old embedded Host suffixes.
+
+Measured offline results so far:
+
+| Measurement | Before | After | Scope |
+| --- | ---: | ---: | --- |
+| Native first task input, median of five alternating runs | 451.661 ms | 404.677 ms | Same synthetic Session and 2,648,057-byte event stream, warm OS caches; candidate also emitted the complete transcript batch. About 10.4% less time. |
+| Restore to ready, median of five process openings | 589.836 ms | 416.922 ms | Same 20-turn synthetic Session, 40 messages and 8.6 MiB control directory; optimized release versus optimized release. About 29.3% less time. |
+| First visible restored history, median of those openings | 587.878 ms | 415.142 ms | Backend observation of the complete display projection, not browser paint time. First empty-display-cache ready time was 670.345 ms versus 416.922 ms; OS filesystem caches were not flushed. |
+| Historical display read after reopening its cache | 136–213 ms | 1.25–2.86 ms | Same release exporter, 20 synthetic turns, 40 messages; four reopened cache reads. First uncached read remained 155–156 ms. This is not Native Resume time. |
+| Selector presentation, 512 cards with exact duplicate excerpts | 897,154 B | 532,924 B | High-duplication synthetic fixture; instructions plus input, not complete HTTP bytes. |
+| Selector presentation, 32 cards / 512 source candidates | 492,034 B | 471,484 B | Sparse synthetic fixture; about 4.18% smaller. |
+| State JSON with 10,000 historical 1 KiB messages plus active rows | 10,775,466 B | 570 B | Stable-prefix update; serialization p50 26.986 ms to 0.003375 ms. Excludes request/usage growth and end-to-end UI/network costs. |
+
+The browser fixture also preserved all old message/DOM/Markdown identities
+through 20 updates over 1,000 historical messages; no historical Markdown nodes
+were mutated. The renderer still visits rows, so this does not establish
+virtualization or constant-time rendering. These measurements do not establish
+real model latency, model obedience, or a universal long-session speedup.
+
+Restore comparison uses the same synthetic source bytes at their original
+canonical Project path; each five-run group restores its initial Session event
+bytes afterwards. No real Session is copied, altered or sampled. Release
+baseline SHA-256 is `c0220c22432edfe5b5ff845dc0de779a121388fe6d1cfd30962687f9adef166c`;
+candidate SHA-256 is `ee80f1680bbada63cebb14467660e95ba6caee270d80dccbf27966fbc626855d`.
+Evidence: `/tmp/echidna-restore-web-{before,after}-final.json`,
+`/tmp/echidna-history-cache-before-r2.json`,
+`/tmp/echidna-history-cache-after.json`, and
+`/tmp/echidna-state-perf-comparison.json`. Native-only timing and per-item
+transcript equivalence are recorded in `/tmp/echidna-native-resume-benchmark.json`.
+The first two attempted benchmark
+copies were correctly rejected because Project identity binds its canonical
+path; validation was retained and measurement moved to the isolated fixture's
+original path.
+
+Web verification on fixed Native debug candidate
+`e500f1e8807972bb8dfc9e050a6533d68b66e9059c5c98b36c40bb6864e0c83a`:
+the complete Node suite passed **236/236, zero skipped**, and the full desktop
+and mobile offline browser suite passed. Logs:
+`/tmp/echidna-performance-web-gate-r2.log` and
+`/tmp/echidna-performance-browser-final.log`; screenshots:
+`/tmp/echidna-performance-browser-final-screenshots/`.
+Independent Web production review and subsequent test-migration review both
+APPROVE. The initial full Node run retained five failures from old fixture
+assumptions about Host text in user input and an incomplete fake cache interface;
+all were corrected to check actual fixed instructions and exact user content,
+with 52/52 affected tests before the second complete Gate. No assertion or
+timeout was weakened.
+
+Native strict Clippy subsequently required the equivalent selector matcher
+`Some(2..=4)` in place of `Some(2 | 3 | 4)`. Independent narrow review verified
+that reversing only this text restored the previously reviewed file's exact
+hash; there was no behavior change. The final debug candidate
+`0c661a1a95b0fa3409f3278d0f2c75eb72129bd61c1ac7260e76c652466f37e4`
+passed the 17-test Web Host/restore/cache critical set with zero skips
+(`/tmp/echidna-performance-web-final-critical.log`). Release timing above uses
+the pre-lint candidate and is not presented as a different performance change.
+
+Native final independent review APPROVE; focused and affected checks preceded
+the full locked Gate. Format, strict Clippy, all-target/all-feature tests, build,
+inline-test and whitespace scans passed. The single complete second Gate has
+**1,291 unique passing tests and four existing ignored tests** across 57
+integration and two unit targets. The raw log contains 1,292 pass lines because
+one test invokes a nested test runner; that internal execution is not counted
+twice. Evidence: `/tmp/echidna-perf-gate-{fmt,clippy,test,build}-r2.log`.
+The original strict-Clippy failure and Host provenance regression logs remain
+retained. Native local STATUS, ADR-0112 / v1.102 and its Lean Review record the
+contract and exact verification; those development records remain local-only.
+
+Lean review: reuse the existing Archive, HistoryCache, Runtime, TurnDisplay and
+Mission owners. The only new production modules are the HTTP cursor parser and
+client conversation-prefix owner, each with live consumers. No dependency,
+general task framework, automatic execution retry, native persistent projection
+checkpoint or virtualized renderer was added. Cache invalidation, complete-batch
+checks and Host acknowledgments remain because a changed binary/source, partial
+transcript or unconfirmed instruction update would otherwise show or send the
+wrong content. Legacy paths are exercised against explicitly absent Native
+capabilities. All compilation and browser verification used isolated Web mirrors;
+the live checkout's served build was preserved.
+
+## 2026-12-01 workbench delivery
+
+The existing workbench at `http://127.0.0.1:60925` now runs the matching Web build
+and the exact final Native release, SHA-256
+`4ebbd28d682381054b048cf1895965a07a89be18adf76a1c03d0e15b77123038`.
+The release passed an additional two-test offline Host/Resume and Session
+lifecycle smoke with no skips. Installation retained the old binary and built
+assets, and backed up configuration, authentication, Agent files and Session
+state before replacement.
+
+Only the original standalone Chat was reopened. Its user and assistant text
+matched the prior display exactly; its durable history retained the complete
+original prefix and appended only `session.resumed`. Logical comparison of all
+13 databases preserved existing request/response, usage and Mission records.
+The new transcript cache, display timestamp, transient runtime/SQLite files and
+three existing project-inspection caches account for the derived changes; the
+inspection manifest now includes the versioned binary. The commander remained
+disconnected, preserving its stopped Session and all 48 queued messages without
+delivery. No model request was sent.
+
+The live read checks covered Chat, Command Map pages, lifecycle help, the light
+sidebar and the conversation cursor: after the initial 1,829-message projection,
+an unchanged cursor returned an empty message suffix. This existing Chat's
+303,677,342-byte event stream took 77.56 seconds to reopen in this single
+measurement. There is no matched live baseline, and the synthetic speedups above
+do not establish fast cold recovery of this larger Session.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type {Locator,Page} from 'playwright-core';
 import type {MemoryDoc,MemoryScope,WorkspaceState} from '../../shared/workbench.js';
 import type {MissionSnapshot,WorkerView} from '../../shared/mission.js';
-import {screenshot,state as workspaceState,waitText} from './support.ts';
+import {screenshot,state as workspaceState,stateEndpoint,waitText} from './support.ts';
 
 const notePath='notes/review.md',newPath='notes/follow-up.md';
 const noteBody='\n\n## Findings\n\nRead **the complete note** before reviewing `evidence.md`.\n\n- Keep the source and its limits together.\n- Compare the result with the acceptance criteria.\n\n'+
@@ -49,7 +49,7 @@ export async function memoryNotesChecks(workspace:Page,screenshots?:string) {
     held={scope,path,arrived,gate,done};releasePending=release;
     return {ready,async finish(){release();await finished;await painted(page);releasePending=undefined;}};
   }
-  await page.route('**/api/state',route=>route.fulfill({json:current}));
+  await page.route(stateEndpoint,route=>route.fulfill({json:current}));
   await page.route('**/api/session',async route=>{
     const id=route.request().postDataJSON().id;
     assert.ok(current.sessions.some(session=>session.id===id));

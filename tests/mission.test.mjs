@@ -278,17 +278,19 @@ checks:[{criterion:${JSON.stringify(task.acceptance[0])},result:'passed',evidenc
 for(const report of board.reports.filter(r=>r.decision==='pending')){
 for(const artifact of report.artifacts){if(fs.readFileSync(artifact.path,'utf8')!=='A verified native result.')throw Error('Artifact mismatch');}
 command({action:'report.review',report:report.id,decision:'accepted',review:'Read and matched the actual artifact.'});}
-command({action:'mission.finish',mission:board.missions[0].id,report:'Verified the native worker artifact.',verification:board.missions[0].acceptance.map(criterion=>({criterion,reports:board.reports.map(r=>r.id)}))});`);
+command({action:'mission.finish',mission:board.missions[0].id,report:'Verified the native worker artifact.',verification:board.missions[0].acceptance.map(criterion=>({criterion,reports:board.reports.map(r=>r.id)}))});
+command({action:'worker.close',worker:'native-writer',reason:'The report is accepted; release this idle child.'});`);
     } else return response(n,'No additional command.');
     return [{type:'response.output_item.done',item:{type:'function_call',call_id:'mission-command-'+n,name:'run_command',
       arguments:JSON.stringify({argv:[process.execPath,'-e',script]})}},response(n,'')[1]];
   };
   const f=await fixture(t,events);await f.mission();
-  const board=await f.wait(state=>state.missions[0].state==='completed');
+  const board=await f.wait(state=>state.missions[0].state==='completed'&&state.events.some(event=>event.kind==='worker.closed'));
   assert.equal(board.items[0].state,'accepted');assert.equal(board.reports.length,1);
   const commander=await f.get('/api/missions/inspect?worker=commander');
   assert.ok(commander.messages.some(m=>m.role==='tool'&&m.name==='run_command'));
   assert.ok(board.workers.find(w=>w.id==='native-writer').project!==board.workers.find(w=>w.id==='commander').project);
+  assert.equal(board.workers.find(w=>w.id==='native-writer').connected,false,'the real commander closed its child through the control CLI');
   const writer=await f.get('/api/missions/inspect?worker=native-writer');
   const call=writer.messages.find(m=>m.role==='tool'&&m.name==='run_command').call_id;
   const query=new URLSearchParams({worker:'native-writer',session:writer.session,call});

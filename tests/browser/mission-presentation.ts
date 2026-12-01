@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MissionSnapshot} from '../../shared/mission.js';
 import type {GuidanceCatalog,GuidanceDocument,GuidanceEntry} from '../../shared/guidance.js';
-import {screenshot,state as workspaceState} from './support.ts';
+import {screenshot,state as workspaceState,stateEndpoint} from './support.ts';
 
 export async function missionPresentationChecks(workspace:Page,screenshots?:string) {
   const snapshot:MissionSnapshot=await(await workspace.request.get('/api/missions')).json();
@@ -21,11 +21,11 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   try {
     const overview=await workspaceState(workspace);let stateFailure=false;
-    await page.route('**/api/state',route=>route.fulfill(stateFailure?{status:503,json:{error:'State unavailable in connection fixture.'}}:
+    await page.route(stateEndpoint,route=>route.fulfill(stateFailure?{status:503,json:{error:'State unavailable in connection fixture.'}}:
       {json:{...overview,connected:false,ready:false,revision:overview.revision+1}}));
     await page.route('**/api/missions',route=>route.fulfill({json:fixture}));
     await page.route('**/api/missions/command',route=>{mutations++;return route.fulfill({status:400,json:{error:'Presentation checks must not send commands.'}});});
-    await page.route('**/api/missions/inspect?**',route=>route.fulfill({json:{worker:parent.id,session:parent.session,messages:[]}}));
+    await page.route(url=>url.pathname==='/api/missions/inspect',route=>route.fulfill({json:{worker:parent.id,session:parent.session,messages:[]}}));
     await page.route('**/api/missions/artifact?**',route=>route.fulfill({contentType:'text/plain',body:'export const checked = true;\n'}));
     const commander=fixture.workers.find(worker=>worker.commander)!,settings=commander.settings!;
     commander.settings=null;
@@ -49,7 +49,7 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     await page.locator('#overview-link').click();
     await connection.filter({hasText:/Disconnected$/}).waitFor();
     assert.equal(await page.locator('#connection-status').getAttribute('data-state'),'offline','Overview still describes its standalone Session');
-    await page.unroute('**/api/state');
+    await page.unroute(stateEndpoint);
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.goto('/missions?'+new URLSearchParams({mission:current.id,worker:parent.id}));
     const stack=page.getByRole('button',{name:'Choose mission',exact:true}),choices=page.getByRole('dialog',{name:'Missions',exact:true});

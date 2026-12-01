@@ -3,7 +3,7 @@ import type {Page} from 'playwright-core';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {MissionSnapshot} from '../../shared/mission.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
-import {state} from './support.ts';
+import {state,stateEndpoint} from './support.ts';
 
 // Presentation-only fixtures: backend/CLI tests establish actual application.
 export async function configurationStatusChecks(workspace:Page) {
@@ -15,7 +15,7 @@ export async function configurationStatusChecks(workspace:Page) {
   const page=await workspace.context().newPage(),errors:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
   let revision=original.revision+1;
-  await page.route('**/api/state',route=>route.fulfill({json:{...original,revision,queuedComposer:saved,configurationUpdate:saved.update}}));
+  await page.route(stateEndpoint,route=>route.fulfill({json:{...original,revision,queuedComposer:saved,configurationUpdate:saved.update}}));
   await page.route('**/api/composer?**',route=>route.fulfill({json:saved}));
   try {
     await page.goto('/');

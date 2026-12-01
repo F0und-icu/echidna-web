@@ -36,6 +36,11 @@ export interface ToolFrame extends MessageBase {
 
 export type Message = ChatMessage | ActivityMessage | SummaryMessage | ToolFrame;
 
+/** A prefix confirmed immutable by the current native display invocation. */
+export interface ConversationCursor { id:string; after:number }
+export interface ConversationSlice { id:string; start:number; stable:number; total:number }
+export interface ConversationUpdate { messages:Message[]; conversation?:ConversationSlice }
+
 export interface OutputStream {
   stream: 'stdout' | 'stderr';
   text: string;

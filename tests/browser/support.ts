@@ -5,6 +5,8 @@ import type {Locator, Page} from 'playwright-core';
 import type {WorkspaceState} from '../../shared/workbench.js';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
 
+export const stateEndpoint=(url:URL)=>url.pathname==='/api/state';
+
 export async function state(page: Page): Promise<WorkspaceState> {
   const response = await page.request.get('/api/state');
   assert.ok(response.ok(), 'workspace state');

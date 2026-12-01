@@ -1,7 +1,7 @@
 import {mkdirSync, openSync, closeSync, chmodSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import type {MissionData, MissionEvent} from '../../shared/mission.js';
+import type {MissionData, MissionEvent, Worker} from '../../shared/mission.js';
 import {Conflict} from '../errors.js';
 
 const empty = (): MissionData => ({missions:[], workers:[], items:[], attempts:[], reports:[], lessons:[], evaluations:[],inbox:[]});
@@ -29,6 +29,7 @@ export class MissionStore {
     } catch(error) {database?.close();this.lease.close();throw error;}
   }
   read():MissionData { return JSON.parse((this.db.prepare('SELECT data FROM state WHERE id=1').get() as {data:string}).data); }
+  workers():Worker[] { return JSON.parse((this.db.prepare("SELECT json_extract(data,'$.workers') AS workers FROM state WHERE id=1").get() as {workers:string}).workers); }
   get revision() { return Number((this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM events').get() as {n:number}).n); }
   events(after=0,mission?:string):MissionEvent[] {
     return (this.db.prepare(`SELECT sequence,data FROM events WHERE sequence > ?

@@ -7,7 +7,7 @@ import {json} from 'node:stream/consumers';
 import type {Locator, Page} from 'playwright-core';
 import {parse} from 'smol-toml';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
-import {resourceFixture, screenshot, state} from './support.ts';
+import {resourceFixture, screenshot, state, stateEndpoint} from './support.ts';
 
 const setting = (page: Page, ...path: string[]) => page.locator(`[data-setting='${JSON.stringify(path)}']`);
 const primary = (page: Page, field: string) => setting(page, 'providers', 'primary', field).locator('input');
@@ -250,7 +250,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await mcpDialogChecks(page, sessionDoc.path);
     const unbound = await workspace.context().newPage();
     try {
-      await unbound.route('**/api/state', route => route.fulfill({json:{...current, session:null, connected:false, ready:false}}));
+      await unbound.route(stateEndpoint, route => route.fulfill({json:{...current, session:null, connected:false, ready:false}}));
       const reads: string[] = [];
       unbound.on('request', request => { if (new URL(request.url()).pathname === '/api/settings') reads.push(request.url()); });
       await unbound.goto('/configuration');

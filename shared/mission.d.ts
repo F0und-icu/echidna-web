@@ -39,7 +39,7 @@ export interface Evaluation {
   candidateMetrics:{accepted:boolean; elapsedMs:number | null; reports:number; tokens:number};
 }
 export interface MissionEvent {sequence:number; time:string; mission:string | null; worker:string | null; item:string | null; kind:string; text:string}
-export interface InboxMessage {id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown';created:string}
+export interface InboxMessage {id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string}
 export interface MissionData {
   missions:Mission[]; workers:Worker[]; items:WorkItem[]; attempts:Attempt[]; reports:Report[];
   lessons:Lesson[]; evaluations:Evaluation[]; inbox:InboxMessage[];
@@ -48,6 +48,8 @@ export interface WorkerView extends Worker {
   sessionStates:Record<string,SessionStatus>;
   connected:boolean; ready:boolean; recoveryRequired:boolean; activity:string; activityTime:string|null; settings:ComposerSettings | null;
 }
+export type SidebarWorker=Pick<WorkerView,'id'|'name'|'purpose'|'commander'|'session'|'sessions'|'sessionStates'|'connected'|'ready'>;
+export interface MissionSidebar { workers:SidebarWorker[] }
 export interface MissionSnapshot extends Omit<MissionData, 'workers'> {
   workers:WorkerView[]; revision:number; events:MissionEvent[]; sourceProject:string; controlCommand:string[]; defaults:ComposerSettings;
 }

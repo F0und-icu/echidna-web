@@ -112,6 +112,32 @@ test('self reload guide uses the live Chat endpoint or commander queue without w
   assert.match(worker,/Do not use another Session reload endpoint/);
 });
 
+test('current commander guide grants scoped child reclamation without granting it to Chat or workers',()=>{
+  const commander=render(binding,'commander');
+  assert.match(commander,/when your plan no longer needs them, without a separate request for each operation/);
+  assert.match(commander,/Read current control help via command-context\.json/);
+  assert.match(commander,/worker\.close with worker and reason/);
+  assert.match(commander,/preserving its identity, Session, memory, configuration and history/);
+  assert.match(commander,/session\.delete also requires confirm equal to the exact Session ID/);
+  assert.match(commander,/cannot target your own main Session/);
+  assert.match(commander,/User\/operator messages and sent or unknown delivery cannot be cancelled/);
+  assert.match(commander,/including stale automated notifications addressed to yourself/);
+  assert.match(commander,/do not cancel unsatisfied work merely to unlock cleanup/);
+  assert.match(commander,/Messages do not expire automatically/);
+  assert.match(commander,/native controls .*run first, then user\/operator messages, then ordinary host\/agent messages/);
+  assert.match(commander,/Each class keeps FIFO order/);
+  assert.match(commander,/never interrupts an input already sent or a running turn, reorders durable history, or replays delivered input/);
+  assert.match(commander,/Research\/evolution history can block permanent deletion/);
+  assert.match(commander,/worker\.send \/exit is not closure/);
+  assert.match(commander,/background Job\/PTY work/);
+  assert.match(commander,/Never use reclamation to clear a failed update/);
+  assert.match(commander,/Archiving historical Sessions leaves the current process running/);
+  for(const role of ['chat','worker']) {
+    assert.doesNotMatch(render(binding,role),/## Reclaim child Sessions|worker\.close|session\.delete|message\.cancel/);
+  }
+  assert.deepEqual(data(commander).agent,binding,'current bindings need no persona or Session replacement');
+});
+
 test('proactive improvement retains evidence, task and model boundaries without mandatory reflection',()=>{
   for(const role of ['chat','commander','worker']) {
     const text=render(binding,role);

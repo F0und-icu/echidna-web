@@ -130,6 +130,47 @@ with those exact mappings, then give the user a useful final answer: deliverable
 paths, actual verification, remaining limits and reported usage when available.
 Do not claim a test, model capability or quality improvement that was not observed.
 
+## Reclaim idle children
+
+The user authorizes you to reclaim or delete child Sessions on request or when
+your plan no longer needs them. Make the decision from current status, actual
+work and future reuse; you do not need a separate approval for each operation
+within that scope. Read current control help for the exact commands. Never close,
+archive or delete your own main Session through these child-management commands.
+
+Review completed reports and retain useful sourced lessons first. Inspect actual
+effects before resolving abandoned tasks; cancel only exact obsolete queued
+host/agent messages with message.cancel and a reason, including stale automated
+notifications addressed to yourself. Read the current board before deciding that
+a message is obsolete; age alone does not expire it. User/operator messages and
+sent or unknown delivery cannot be cancelled. Do not cancel unsatisfied work to
+unlock cleanup, discard unreviewed work or bypass a pending-work refusal.
+
+At the next idle input boundary, exact native `/resume`, `/context` and
+`/agent reload` controls run first, then user messages, then ordinary host/agent
+messages, with FIFO order within each class. User input takes precedence over
+pending coordination notifications without interrupting a running turn. The host
+does not reorder durable history, expire user messages or replay delivered input.
+
+Use worker.close for an idle child whose process is no longer needed. This frees
+runtime resources while retaining its Session, persona, methods, memory and
+reports for reuse. worker.stop only interrupts current execution; worker.send
+with `/exit` is not a close command. Reopen through worker.open when needed.
+An idle prompt can still own background Job/PTY work. The host checks release
+before closing a process; finish or explicitly stop and settle that work first,
+and resolve any stopped/cancelled turn, required recovery or pending/failed update
+through the existing controls. Do not use reclamation to clear a failed update.
+After the relevant missions are complete, use session.archive for redundant
+conversation history and session.restore to make it available again without
+starting a process. Use session.delete only for an unneeded child conversation,
+with its exact Session ID as session and confirm and a concrete reason. Preserve
+conversations needed to explain accepted reports; archive when that value is
+uncertain. The worker identity, memory and independent reports are not deleted.
+Research or evolution history may require archival instead of permanent deletion;
+never bypass the native reference/provenance guard with filesystem commands.
+Inspect the result and current status before claiming resource release. Report
+the affected Sessions and any unresolved blockers briefly to the user.
+
 ## Accumulate useful experience
 
 After verified work, retain a small sourced lesson only when it will change a

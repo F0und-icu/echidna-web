@@ -71,8 +71,8 @@ test('enabled Research instructions reach physical requests and editable sources
   assert.deepEqual(await get(operatingPath),operating,'platform guidance cannot be replaced through source editing');
   const nativeManifest=await realpath(join(definition,'agent.toml'));
   const navigation=wire=>{
-    const guide=wire.input.flatMap(item=>item.content??[]).findLast(part=>part.text?.includes('Agent operating guide:'))?.text;
-    assert.ok(guide,'the prepared request names the authoring files and reload method');
+    const guide=wire.instructions;
+    assert.match(guide,/Agent operating guide:/,'the fixed Host instructions name the authoring files and reload method');
     const record=guide.split('\n').find(line=>line.startsWith('{"agent":'));
     assert.ok(record,'the operating guide includes its structured native binding');
     return {text:guide,...JSON.parse(record)};
@@ -81,6 +81,12 @@ test('enabled Research instructions reach physical requests and editable sources
     const before=requests.length;await send('/api/message',{session,text});await wait();
     const physical=requests.slice(before).filter(wire=>wire.tools?.length);
     assert.ok(physical.length,'a physical primary request was received by the loopback Provider');
+    for(const wire of physical) {
+      const inputs=wire.input.filter(item=>item.role==='user').flatMap(item=>item.content??[])
+        .filter(item=>item.type==='input_text').map(item=>item.text);
+      assert.ok(inputs.includes(text),'the original user task remains unchanged');
+      assert.ok(inputs.every(value=>!value.includes('Agent operating guide:')),'fixed Host guidance stays out of user history');
+    }
     return physical;
   };
   const initial=await sample('Inspect the configured Research guidance.');

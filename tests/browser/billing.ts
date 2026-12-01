@@ -3,7 +3,7 @@ import type {Page} from 'playwright-core';
 import type {DailyUsage} from '../../shared/usage.js';
 import type {Usage} from '../../shared/workbench.js';
 import {viewport} from './layout.ts';
-import {screenshot, state} from './support.ts';
+import {screenshot, state, stateEndpoint} from './support.ts';
 
 const formatted = (n: number) => n.toLocaleString('en-US');
 const sum = (reports: Usage[]) => reports.reduce((n, r) => n + r.input_tokens + r.output_tokens, 0);
@@ -142,7 +142,7 @@ export async function billingRanges(workspace: Page) {
   const page = await workspace.context().newPage();
   usage[32].request_id = base.requests[0].id;
   let fixture = {...base,usage};
-  await page.route('**/api/state', route => route.fulfill({json:fixture}));
+  await page.route(stateEndpoint, route => route.fulfill({json:fixture}));
   await page.route('**/api/usage/tasks?*', route => route.fulfill({json:{session:base.session,tasks:[
     {id:'task-a',title:'Summarize the field notes',audit_ids:[usage[0].audit_id,usage[2].audit_id]},
     {id:'task-b',title:'Review the release plan',audit_ids:[]},

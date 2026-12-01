@@ -10,6 +10,7 @@ import {configurationRoutes,payload} from '../http/configuration-routes.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {catalogRefresh} from '../cli/model-catalog.js';
+import {conversationRead} from '../http/conversation-query.js';
 
 export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:AbortSignal) {
   let control:MissionControl|undefined;
@@ -37,6 +38,7 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
     service(request).request(text(request.query.worker,'a worker ID'),text(request.query.session,'a Session ID'),text(request.query.id,'a request ID'))
       ?? reply.code(404).send({error:'No request record belongs to this Session.'}));
   app.get('/api/missions',request=>service(request).snapshot());
+  app.get('/api/missions/sidebar',request=>service(request).sidebar());
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID'),
     optionalText(request.query.worker,'a worker ID'),catalogRefresh(request.query.refresh)));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/memory',request=>service(request).memory(text(request.query.worker,'a worker ID'),
@@ -59,7 +61,7 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
     return reply.type('application/octet-stream').header('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(basename(artifact.path))).send(artifact.bytes);
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/inspect',request=>{
-    return service(request).inspect(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'));
+    return service(request).inspect(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'),conversationRead(request.query));
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/wait',async(request,reply)=>{
     const after=Number(request.query.after??0),timeout=Number(request.query.timeout??30);

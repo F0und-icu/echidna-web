@@ -13,6 +13,7 @@ import {missionRoutes} from '../mission/routes.js';
 import {commandChild} from '../storage/command-output.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
+import {conversationRead} from './conversation-query.js';
 
 const headers = {
   'Cache-Control':'no-store',
@@ -89,7 +90,10 @@ export function application(workbench: Workbench) {
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its revision.');
     return workbench.guidanceDocument(session, request.params.id, {text, revision});
   });
-  app.get('/api/state', async () => workbench.state());
+  app.get<Query>('/api/state', async request => {
+    const cursor=conversationRead(request.query),state=workbench.state();
+    return cursor===undefined?state:{...state,...workbench.runtime.conversation(cursor)};
+  });
   app.post('/api/agent/reload',request=>{
     const input=payload(request.body);
     if(Object.keys(input).some(key=>key!=='session'&&key!=='manifest'))throw new BadRequest('Expected only session and an optional absolute manifest path.');
