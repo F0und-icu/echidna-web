@@ -29,6 +29,7 @@ function showError(error: unknown, connection = false) {
 }
 
 let state: WorkspaceState | undefined, realtime = false, stateFailed = false, acting = false;
+let sessionChange: 'create' | 'restore' | null = null;
 const conversationSource=new ConversationSource();
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
 const sessionManager=sessionManagement(document.body,async()=>{
@@ -110,6 +111,7 @@ function controls() {
   }
   conversation.availability(online, acting);
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
+    sessionChange ? ['busy',sessionChange==='create'?'Creating session':'Restoring session'] :
     !state ? ['connecting', 'Connecting'] : !missionPage.hidden ? ['connected', 'Workspace connected'] : !state.connected ? ['offline', 'Disconnected'] :
     state.ready ? ['connected', 'Connected'] : ['busy', conversation.selecting ? 'Selecting context' : 'Processing'];
   at('#connection-status').dataset.state = kind;
@@ -127,13 +129,14 @@ async function changeSession(id: string | null) {
     showConversation();
     return;
   }
+  sessionChange=id===null?'create':'restore';
   setBusy(true);
   try {
     await api('/api/session', 'POST', {id});
     await refresh();
-    if (id !== null && !stateFailed && state?.session === id) showConversation();
+    if (!stateFailed && state?.session && (id===null || state.session===id)) showConversation();
   } catch (error) { showError(error); }
-  finally { setBusy(false); }
+  finally { sessionChange=null;setBusy(false); }
 }
 start.onclick = () => changeSession(null);
 recent.onclick = event => {

@@ -28,12 +28,24 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
   function pending(value:boolean) {busy=value;body.inert=tabs.inert=value;close.disabled=value;}
   async function load() {rows=await read();render();}
   async function apply(session:ManagedSession,action:Action,confirmation?:string) {
-    pending(true);notice.textContent=action==='delete'?'Deleting Session…':'Saving…';
+    pending(true);notice.textContent=action==='delete'?'Checking dependencies and deleting Session…':'Saving…';
     try {
       await change(session,action,confirmation);await load();
       notice.textContent=action==='archive'?'Session archived. Open Archived to restore it.'
         :action==='restore'?'Session restored. Open it from the Session list.':'Session permanently deleted.';
-    } catch(error) {notice.textContent=error instanceof Error?error.message:String(error);}
+    } catch(error) {
+      let message=error instanceof Error?error.message:String(error);
+      if(action==='delete') {
+        try {
+          rows=await read();
+          if(rows.some(row=>row.id===session.id&&row.group===session.group&&row.status==='deleting'))archived=true;
+          render();
+        } catch(refreshError) {
+          message+='\nCould not refresh Session status: '+(refreshError instanceof Error?refreshError.message:String(refreshError));
+        }
+      }
+      notice.textContent=message;
+    }
     finally {pending(false);}
   }
   function confirmDelete(session:ManagedSession) {
@@ -41,13 +53,14 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
     const name=node('p','session-manager-name',session.title),id=node('code','',session.id);
     const scope=node('p','','This removes the Session’s conversation, captured requests and responses, usage records and saved Session configuration. It cannot be restored.');
     const connection=node('p','','An idle connection in the same Project will disconnect before deletion. Running tasks must finish first.');
+    const dependencies=node('p','','Echidna checks this Session’s references before deletion. Any records that still require it will be listed.');
     const kept=node('p','','Project files, shared connections, Agent persona and memory, and independent mission reports remain.');
     const label=node('label','session-manager-confirm'),input=node('input');input.type='text';input.autocomplete='off';input.spellcheck=false;
     label.append(node('span','','Type the Session ID to confirm'),input);
     const remove=button('Delete permanently','trash',()=>void apply(session,'delete',input.value));
     remove.classList.add('session-manager-danger');remove.disabled=true;
     input.oninput=()=>{remove.disabled=input.value!==session.id;};
-    body.replaceChildren(back,heading,name,id,scope,connection,kept,label,remove);tabs.hidden=true;notice.textContent='';input.focus();
+    body.replaceChildren(back,heading,name,id,scope,connection,dependencies,kept,label,remove);tabs.hidden=true;notice.textContent='';input.focus();
   }
   function render() {
     tabs.hidden=false;current.setAttribute('aria-pressed',String(!archived));history.setAttribute('aria-pressed',String(archived));

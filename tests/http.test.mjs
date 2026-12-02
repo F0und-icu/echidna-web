@@ -47,6 +47,8 @@ async function fixture(t, demoOptions) {
     throw new Error('CLI did not return to the task input.');
   };
   const open = async (id = null) => {
+    // These fixtures explicitly exercise a configured shared definition, like demo startup.
+    if(id===null&&demoOptions?.configuredDefinition){await workbench.switch(null);return (await state()).session;}
     const res = await send('/api/session', {id});
     assert.equal(res.status, 200, await res.text());
     return (await state()).session;
@@ -424,7 +426,7 @@ test('memory HTTP reads list and select notes while PUT remains Core-only', opti
 });
 
 test('memory revision survives a session switch and the CLI includes the edit in a physical request', options, async t => {
-  const {get,send,state,open,wait} = await fixture(t);
+  const {get,send,state,open,wait} = await fixture(t,{configuredDefinition:true});
   const session = await open(), note = 'Mark the revision PONDER-732.';
   const memory = await (await get('/api/memory?scope=project')).json();
   assert.equal(memory.text,CORE);
@@ -466,7 +468,7 @@ test('memory revision survives a session switch and the CLI includes the edit in
 });
 
 test('session settings survive switches and workbench restarts and isolate physical CLI requests', options, async t => {
-  const {get,send,state,open,wait,demo,restart} = await fixture(t);
+  const {get,send,state,open,wait,demo,restart} = await fixture(t,{configuredDefinition:true});
   const startup = await readFile(demo.config);
   await cp(join(demo.root,'writer'), join(demo.root,'alternate'), {recursive:true});
   const json = async res => {

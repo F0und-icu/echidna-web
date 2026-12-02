@@ -29,15 +29,31 @@ export async function sessionNavigationChecks(workspace:Page) {
     await recent(original.session).click();await conversation(original.session);
     assert.deepEqual(posts,[],'opening the connected current Session never reopens its runtime');
 
-    assert.ok((await page.request.post('/api/session',{data:{id:null}})).ok());
-    const empty=await state(page);assert.ok(empty.session&&empty.session!==original.session);
-    await waitText(page.locator('#session-label'),empty.session);
+    await page.getByRole('link',{name:'Command map',exact:true}).click();
+    let finishCreation!:()=>void;
+    const creation=new Promise<void>(resolve=>{finishCreation=resolve;});
+    await page.route('**/api/session',async route=>{await creation;await route.continue();});
+    await page.locator('#new-session:enabled').click();
+    await waitText(page.locator('#connection-label'),'Creating session');
+    assert.ok(await page.locator('#new-session').isDisabled(),'creation cannot be submitted twice');
+    assert.ok(await recent(original.session).isDisabled(),'another switch waits for creation');
+    finishCreation();
     await page.locator('#new-session:enabled').waitFor();
+    await page.unroute('**/api/session');
+    const empty=await state(page);assert.ok(empty.session&&empty.session!==original.session);
+    await conversation(empty.session);
     await page.locator('#conversation-content .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
     await page.getByRole('link',{name:'Command map',exact:true}).click();
-    await recent(original.session).click();await conversation(original.session);
+    let finishRestore!:()=>void;
+    const restoring=new Promise<void>(resolve=>{finishRestore=resolve;});
+    await page.route('**/api/session',async route=>{await restoring;await route.continue();});
+    await recent(original.session).click();
+    await waitText(page.locator('#connection-label'),'Restoring session');
+    assert.ok(await page.locator('#new-session').isDisabled());
+    finishRestore();
+    await conversation(original.session);await page.unroute('**/api/session');
     await page.locator('#conversation-content .chat-entry.user').filter({hasText:message.text.split('\n')[0]}).first().waitFor();
-    assert.deepEqual(posts,[original.session],'a different Session is restored once before showing its own dialogue');
+    assert.deepEqual(posts,[null,original.session],'creation and restoration each send one mutation before showing their dialogue');
 
     const ready=await state(page);
     await page.route(stateEndpoint,route=>route.fulfill({json:{...ready,ready:false,revision:ready.revision+1}}));
@@ -48,7 +64,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await recent(empty.session).isDisabled(),'a running Session cannot be replaced');
     assert.ok(await page.locator('#new-session').isDisabled());
     await recent(original.session).click();await conversation(original.session);
-    assert.deepEqual(posts,[original.session],'viewing a busy Session sends no switch request');
+    assert.deepEqual(posts,[null,original.session],'viewing a busy Session sends no switch request');
     await page.unroute(stateEndpoint);
 
     await page.goto('/billing?view=session');
@@ -74,7 +90,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await page.locator('[data-panel=conversation]').isHidden());
     assert.ok(await page.getByRole('button',{name:'Retry connection',exact:true}).isVisible());
     assert.ok(await page.locator('#new-session').isDisabled());
-    assert.deepEqual(posts,[original.session,empty.session,empty.session],'failed reads do not retry the Session mutation');
+    assert.deepEqual(posts,[null,original.session,empty.session,empty.session],'failed reads do not retry the Session mutation');
     await page.unroute(stateEndpoint);await page.unroute('**/api/session');
 
     await page.setViewportSize({width:390,height:844});
@@ -83,7 +99,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     await recent(empty.session).click();await conversation(empty.session);
     assert.equal(await page.locator('#show-sidebar').getAttribute('aria-expanded'),'false');
     assert.equal(await page.locator('main').evaluate(element=>(element as HTMLElement).inert),false);
-    assert.deepEqual(posts,[original.session,empty.session,empty.session]);
+    assert.deepEqual(posts,[null,original.session,empty.session,empty.session]);
     assert.deepEqual(errors,[],'standalone Session navigation produces no browser errors');
   } finally {
     await page.close();

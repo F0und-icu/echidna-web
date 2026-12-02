@@ -57,9 +57,12 @@ Actions and fields (strings unless indicated):
   Commander only, targeting a child. Permanently delete that conversation and
   its request/response captures, usage and Session configuration; the identity,
   persona, methods, memory, Project files and independent reports remain.
-  The archive guards also apply. Nonempty Research or Agent evolution history
-  blocks permanent deletion until native reference/provenance validation exists;
-  use archive instead. This is not deletion of the whole worker or its scratch
+  The archive guards also apply. Native validates typed Research and evolution
+  references under its leases. Unrelated history remains; retained records that
+  depend on this Session block deletion and are identified in the error.
+  Archive when those dependencies must remain. An interrupted or unknown result
+  keeps the Session unavailable as deleting; inspect the error and explicitly
+  retry session.delete to finish cleanup. This does not delete the whole worker or its scratch
   artifacts. The exact-ID field confirms your specific decision; it does not
   require asking the user for permission again within the authorized scope.
 - `message.cancel`: message (exact inbox message ID), reason. Commander only,

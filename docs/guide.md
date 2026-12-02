@@ -12,6 +12,48 @@ Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请
 
 ## 启动
 
+<a id="installation"></a>
+
+### 自动安装 Harness 和 Web
+
+[安装器](https://github.com/F0und-icu/echidna-agent/blob/main/scripts/install-workbench.sh)
+面向 macOS/Linux。先准备 Git、Rust/rustup、Node.js 22.16+、npm 和 C
+编译工具（macOS Command Line Tools / Linux 构建工具）；Rust 使用 Harness 仓库
+固定的工具链。安装器直接下载两个公开仓库，不需要 GitHub 登录或访问令牌。
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/F0und-icu/echidna-agent/main/scripts/install-workbench.sh -o install-echidna.sh &&
+bash install-echidna.sh
+"$HOME/.local/bin/echidna-web" --demo
+```
+
+安装流程为：下载两个仓库 → 锁定依赖构建 → 检查本地运行依赖 → 一起切换版本。
+这版从源码构建，需要本机编译工具，不是预编译下载包。安装期间不会请求模型，
+也不会自动启动演示、重启已有工作台或修改项目配置。Windows 原生不在这版支持范围。
+
+| 路径 | 内容 |
+| --- | --- |
+| `${XDG_DATA_HOME:-$HOME/.local/share}/echidna-workbench/releases/` | 每次安装的 Harness、Web 和源码版本记录。 |
+| 安装目录下的 `current` | 指向当前配套版本；检查通过后才切换。 |
+| 安装目录下的 `cache/` | Cargo 构建缓存，供后续更新复用。 |
+| `~/.local/bin/echidna`、`~/.local/bin/echidna-web` | 命令入口；安装器不修改 shell 配置。 |
+
+重新运行 `bash install-echidna.sh` 更新。旧版本会保留，运行中的服务继续使用原版本，
+由你结束任务后再重启。安装失败不会把 `current` 切到半成品；遇到不属于安装器的
+同名命令会报错，请改用 `--bin-dir`，不会覆盖原有程序。项目、认证、Session 和账单
+仍由原有项目及状态目录维护，不放进版本目录。
+
+```sh
+bash install-echidna.sh --prefix "$HOME/Apps/Echidna" --bin-dir "$HOME/bin" \
+  --harness-ref main --web-ref main
+```
+
+两个 ref 可指定分支、标签或提交；默认取各自 `main`，安装记录保存实际提交。
+需要复现或回到已验证组合时，明确传入两边的提交号。安装器不声称任意混搭版本都兼容。
+不带参数运行 `echidna-web` 只显示启动说明；真实项目需要显式传入 `--project` 和 `--config`。
+
+### 从开发目录启动
+
 需要 macOS 或 Linux、Node.js 22.16+ 和支持 `chat --debug --output-format jsonl`、`model_request` / `model_response` 展示事件、`/model reload` 及 `auth select-model --apply-available-capabilities` 的 Echidna CLI。使用 nvm 时，可先在仓库根目录运行 `nvm use` 切换到 Node 22。
 
 ```sh
@@ -66,6 +108,10 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 MCP updates reconnect the changed configuration and discover its tools before applying it. Failed discovery retains the running connections. Tools must still match the Session’s Agent definition: remove an obsolete tool declaration and reload the Agent before removing its MCP server; declare newly added tools and reload the Agent to expose them.
 
+**New Session** creates an independent Chat definition and agent memory, then opens its conversation. The first task asks the model to design and save a relevant `persona.md`, validate it, and queue a same-Session reload while completing your task. The initial persona is a neutral bootstrap; the authored persona takes effect after that task finishes and the reload is confirmed. **Agent content → Persona** shows the saved file. A saved file alone does not confirm application. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
+
+New Chats inherit shared provider configuration and the configured model, reasoning effort and runtime defaults. Their own definitions expose general-purpose tools and disable Research and RSI. Configured MCP connections are preserved, but MCP tools are not automatically added to the generated definition. Long historical Sessions still require native recovery validation; **Restoring session** reports the operation without starting a model task.
+
 If a child’s default configuration cannot be synchronized, its error remains visible after a service restart. Correct the reported file error, then have the commander repeat `worker.configure` with the saved selection before opening or dispatching that child.
 
 <a id="command-map"></a>
@@ -80,7 +126,7 @@ and preserves its unsent draft. User messages go through the main Session;
 messages submitted while it is working wait for its next input boundary.
 Historical Sessions remain selectable without restarting a worker.
 
-**Manage Sessions** is available beside Chat history and in the Command Map toolbar and Session history picker. **Archive** moves a Session out of the usual lists; **Archived → Restore** returns it without starting the CLI. Restoring the latest Mission Session also restores its current selection when no newer Session is selected, so it can be continued explicitly. **Delete permanently** requires typing the exact Session ID and removes its conversation, request/response capture, usage and Session configuration. Idle connections in the same Project disconnect first. Running work and active mission dependencies block removal. Agent identities, persona/memory, Project files and independent mission reports remain. Projects with Research history or Agent evolution (RSI) records require native reference/provenance validation before permanent deletion; they can still be archived. An interrupted deletion remains visibly unavailable and can be retried explicitly from Archived.
+**Manage Sessions** is available beside Chat history and in the Command Map toolbar and Session history picker. **Archive** moves a Session out of the usual lists; **Archived → Restore** returns it without starting the CLI. Restoring the latest Mission Session also restores its current selection when no newer Session is selected, so it can be continued explicitly. **Delete permanently** requires typing the exact Session ID and removes its conversation, request/response capture, usage and Session configuration. Idle connections in the same Project disconnect first. Running work and active mission dependencies block removal. Agent identities, persona/memory, Project files and independent mission reports remain. Native Echidna validates typed Research, Session summary and evolution references while holding its Session leases; Memory history is preserved. Unrelated history does not block deletion; dependent records are listed with their source and reference. Corrupt history or lock failures remain visible errors. If Native facts were already removed using the CLI, deletion can still clear the Session's remaining Web data. An interrupted deletion remains visibly unavailable and can be retried explicitly from Archived, including after restarting the workbench.
 
 The commander can also reclaim children on your instruction or when its plan no
 longer needs them. `worker.close` releases an idle child's process and display
@@ -279,7 +325,7 @@ sample artifacts; it does not perform or evaluate an arbitrary real mission.
 
 ## 配置与模型
 
-新会话从启动配置继承默认值，每个会话的设置另存到该项目的本地 Web 归档。切换或重启工作台后，恢复会话仍使用自己的配置。首次从 CLI 导入的旧会话没有 Web 配置快照，其模型设置取本次启动的默认值。外部人格和方法文件可被多个会话共用。编辑同一文件会更新共享定义；已有会话保留自己绑定的版本，可用 `/agent reload` 显式载入。同一人格换文件路径时使用 `/agent reload <path>`，改用另一人格时使用 `/agent use <path>` 开新会话。
+新会话从启动配置继承模型与运行默认值，每个会话的设置另存到该项目的本地 Web 归档。Web 新建 Chat 使用独立的通用定义，引导模型根据首个任务编写人格；不会继承默认漏洞研究人格。切换或重启工作台后，恢复会话仍使用自己的配置。首次从 CLI 导入的旧会话没有 Web 配置快照，其模型设置取本次启动的默认值。手动配置的外部人格和方法文件可被多个会话共用。编辑同一文件会更新共享定义；已有会话保留自己绑定的版本，可用 `/agent reload` 显式载入。同一人格换文件路径时使用 `/agent reload <path>`，改用另一人格时使用 `/agent use <path>` 开新会话。
 
 Under **Configuration → Context budget**, drag a slider or enter an exact percentage to two decimal places. Entering 12.34% writes 1234 basis points to the session’s TOML. **Reset** restores the default for that field. For item and byte limits, tap **−** or **+** to change the count by one, or type the exact value. [Context budget](context-budget.png) · [Agent content](agent-content.png)
 

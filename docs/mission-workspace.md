@@ -944,3 +944,47 @@ an unchanged cursor returned an empty message suffix. This existing Chat's
 303,677,342-byte event stream took 77.56 seconds to reopen in this single
 measurement. There is no matched live baseline, and the synthetic speedups above
 do not establish fast cold recovery of this larger Session.
+
+## 2026-12-01 — Native Session deletion and retained references
+
+Permanent deletion now delegates Native facts to `echidna session delete <id>`.
+Native validates typed dependencies under its runtime and writer leases before
+removing the exact Session. Unrelated Research, Memory and evolution history
+remains unchanged; records depending on the Session block deletion with their
+source and reference. The former blanket refusal for nonempty history no longer
+applies. Corrupt history and lock failures remain visible errors.
+
+Web validates and pins its own cleanup paths, records `deleting`, and makes one
+Native delete call. A typed blocker without a pending Native stage restores the
+previous active or archived state. Pending stages and unknown failures stay
+unavailable for explicit retry, including after a workbench restart. Native
+completion is followed by Web request/response, usage and configuration cleanup.
+An already-absent Native Session can still have its remaining Web data removed.
+Neither a staged deletion nor an unknown result is reported as completed.
+
+The main command guide and capability help describe the same dependency and
+retry rules. Permanent deletion still requires the exact Session confirmation;
+it does not remove worker identity, persona, memory, artifacts or independent
+reports. Filesystem commands must not bypass retained-reference checks.
+
+Independent Web audit, typecheck and all 262 Node tests passed. Final optimized
+Native release `c9c48bc058f6b040b8bfdfc68136b846555bc7889243a10290383beb3bfe50f5`
+passed all 28 protocol/real-CLI focus cases without skips, real typed blocker
+and old-stage/restart checks, and the complete desktop/mobile browser suite.
+Those isolated browser fixtures verify actual Chat and Command Map Session
+removal, retained Research/report/artifact bytes and 410 on deleted conversations.
+The small feedback fixture separately verifies blocker wrapping and retry UI;
+it is presentation evidence, not a substitute for the Native integration.
+
+The workbench at `127.0.0.1:60925` now uses that release. Installation retained
+33,287 protected entries, 13 database business-row projections, all Session
+history and the 48 queued messages without reopening disconnected runtimes.
+The exact release's read-only check found the selected real Session eligible;
+no existing user Session was deleted and no model request was made. Evidence:
+`/tmp/echidna-session-delete-delivery-c7ueh0go/`,
+`/tmp/echidna-session-delete-browser-release.log`,
+`/tmp/echidna-session-delete-web-release-focused.tap` and
+`/tmp/echidna-session-delete-web-release-typed-blocker.log`.
+Native verification is composed coverage (1,311 unique passes, four ignored):
+one whole-run fixture timeout passed alone unchanged and remains recorded as
+an original failure, not a clean full invocation.

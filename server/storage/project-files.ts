@@ -84,25 +84,17 @@ export class ProjectFiles {
   }
 
   lockWriter(control: number): void {
-    this.lock(control,'writer.lock','The project writer is busy. Try again after it finishes.');
-  }
-
-  lockRuntime(control:number):void {
-    this.lock(control,'chat.runtime.lock','A Chat runtime still owns this project. Disconnect it before deleting a Session.');
-  }
-
-  private lock(control:number,name:string,message:string) {
     let fd: number;
     try {
-      fd = this.entry(control, name, fs.O_RDWR | fs.O_CREAT | fs.O_EXCL);
+      fd = this.entry(control, 'writer.lock', fs.O_RDWR | fs.O_CREAT | fs.O_EXCL);
     } catch (error) {
       if (!hasCode(error, 'EEXIST')) throw error;
-      fd = this.entry(control, name, fs.O_RDWR);
+      fd = this.entry(control, 'writer.lock', fs.O_RDWR);
     }
     try {
-      checked(flock(fd, 2 | 4), 'lock '+name);  // LOCK_EX | LOCK_NB, shared with the CLI.
+      checked(flock(fd, 2 | 4), 'lock writer.lock');  // LOCK_EX | LOCK_NB, shared with the CLI.
     } catch (error) {
-      if (hasCode(error, 'EAGAIN')) throw new Conflict(message, {cause:error});
+      if (hasCode(error, 'EAGAIN')) throw new Conflict('The project writer is busy. Try again after it finishes.', {cause:error});
       throw error;
     }
   }
@@ -138,9 +130,6 @@ export function mkdirChild(parent: number, name: string): void {
 }
 export function renameChild(parent: number, from: string, to: string): void {
   checked(renameAt(parent, from, parent, to), 'replace ' + to);
-}
-export function moveChild(parent:number,from:string,destination:number,to:string):void {
-  checked(renameAt(parent,from,destination,to),'move '+from);
 }
 export function removeDirectoryChild(parent:number,name:string):void {
   checked(unlinkAt(parent,name,process.platform==='darwin'?0x80:0x200),'remove directory '+name);

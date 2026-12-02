@@ -127,7 +127,9 @@ test('current commander guide grants scoped child reclamation without granting i
   assert.match(commander,/native controls .*run first, then user\/operator messages, then ordinary host\/agent messages/);
   assert.match(commander,/Each class keeps FIFO order/);
   assert.match(commander,/never interrupts an input already sent or a running turn, reorders durable history, or replays delivered input/);
-  assert.match(commander,/Research\/evolution history can block permanent deletion/);
+  assert.match(commander,/Native validates typed Research\/evolution references/);
+  assert.match(commander,/unrelated history remains and does not block deletion/);
+  assert.match(commander,/explicitly retry session.delete to finish cleanup/);
   assert.match(commander,/worker\.send \/exit is not closure/);
   assert.match(commander,/background Job\/PTY work/);
   assert.match(commander,/Never use reclamation to clear a failed update/);

@@ -35,7 +35,7 @@ incremental_input=false
 usage_reporting=true
 `;
 
-async function fixture(t) {
+async function fixture(t,role='chat') {
   const root=await mkdtemp(join(tmpdir(),'echidna-agent-reload-')),binary=join(root,'fixture-cli'),configuration=join(root,'config.toml');
   await writeFile(configuration,config);
   await writeFile(join(root,'persona.md'),'old persona');
@@ -87,7 +87,7 @@ read.on('line',line=>{
   const archive=new Archive(join(root,'display','view.sqlite')),notice=new EventEmitter();
   // The protocol fixture has no durable transcript; the real CLI case below uses HistoryCache.
   const history={binaryVersion:()=>'fixture-cli',read:async()=>[],forget(){}};
-  const workbench=new Workbench(binary,root,configuration,archive,true,()=>notice.emit('change'),history);
+  const workbench=new Workbench(binary,root,configuration,archive,true,()=>notice.emit('change'),history,undefined,role);
   const app=application(workbench),base=await app.listen({host:'127.0.0.1',port:0});
   t.after(async()=>{await app.close();await workbench.runtime.close();archive.close();await rm(root,{recursive:true,force:true});});
   const wait=async(predicate)=>{const signal=AbortSignal.timeout(10000);while(!predicate())await once(notice,'change',{signal});};
@@ -245,21 +245,76 @@ test('a queued task is not sent when its reload flush is rejected or cannot be c
       await assert.rejects(workbench.send('fixture','Still disconnected.'),/not ready/);
       await workbench.switch('fixture'); // Explicitly reconnect this Session; never an automatic retry.
     } else assert.equal(runtime.agentId,'writer');
-    await workbench.send('fixture','A new explicit input may continue.');
+    await assert.rejects(workbench.send('fixture','A later task must remain blocked.'),error=>{
+      assert.equal(error.statusCode,409);assert.match(error.message,reason);return true;
+    });
+    assert.equal(runtime.state().requests.length,1,'a later ordinary task cannot bypass the retained failed update');
+    assert.equal((await received()).filter(line=>line.startsWith('/agent reload')).length,1,'failure does not retry reload');
+    await writeFile(join(root,'fixed'),'corrected source');
+    await post({session:'fixture',manifest:join(root,status==='failed'?'agent.toml':name+'.toml')});
+    await wait(()=>workbench.state().agentReload?.status==='applied');
+    await workbench.send('fixture','An explicit task after repair may continue.');
     await wait(()=>runtime.state().requests.length===2);
-    assert.equal((await received()).filter(line=>line.startsWith('/agent reload')).length,1,'historical failure does not replay reload');
+    assert.equal((await received()).filter(line=>line.startsWith('/agent reload')).length,2,'only the explicit repair reissues reload');
     runtime.child.kill('SIGUSR1');await wait(()=>runtime.ready);
   }
 });
 
-test('an automatic idle rejection does not block a later explicit task',async t=>{
-  const {root,workbench,post,wait,received}=await fixture(t),runtime=workbench.runtime;
+test('an asynchronous idle rejection remains visible and blocks later tasks until explicit repair and reload',async t=>{
+  const {root,workbench,post,wait,received,base}=await fixture(t),runtime=workbench.runtime;
   await post({session:'fixture',manifest:join(root,'reject.toml')});
   await wait(()=>workbench.state().agentReload?.status==='rejected');
-  await workbench.send('fixture','Continue explicitly with the retained binding.');
-  await wait(()=>runtime.state().requests.length===1);
+  for(const text of ['Do not continue with the retained binding.','The second attempt must also be unsent.'])
+    await assert.rejects(workbench.send('fixture',text),/was rejected:.*identity differs/);
+  assert.equal(runtime.state().requests.length,0);
+  assert.equal((await received()).some(line=>line.includes('retained binding')||line.includes('second attempt')),false);
+  const guide=await workbench.operatingGuide('fixture');
+  const navigation=JSON.parse(guide.text.slice(guide.text.lastIndexOf('\n')+1));
+  assert.equal(navigation.reload.status,'rejected');assert.match(navigation.reload.message,/identity differs/);
   assert.equal(runtime.agentId,'writer');
   assert.equal((await received()).filter(line=>line.startsWith('/agent reload')).length,1);
+  await workbench.send('fixture','/resume');await wait(()=>runtime.ready);
+  await writeFile(join(root,'fixed'),'corrected source');
+  for(const text of ['/agent reload '+join(root,'reject.toml'),'/agent reload']) {
+    const response=await fetch(base+'/api/message',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session:'fixture',text})});
+    assert.equal(response.status,200,await response.text());
+    await wait(()=>workbench.state().agentReload?.status==='applied');
+  }
+  const next=await fetch(base+'/api/message',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({session:'fixture',text:'Continue after explicit repair.'})});
+  assert.equal(next.status,200,await next.text());
+  await wait(()=>runtime.state().requests.length===1);
+  assert.equal((await received()).filter(line=>line.startsWith('/agent reload')).length,3);
+  runtime.child.kill('SIGUSR1');await wait(()=>runtime.ready);
+});
+
+test('Mission raw reload and beforeInput retain their delivery ordering after an older failed update',async t=>{
+  const {root,workbench,post,wait,received}=await fixture(t,'worker'),runtime=workbench.runtime;
+  await post({session:'fixture',manifest:join(root,'reject.toml')});
+  await wait(()=>workbench.state().agentReload?.status==='rejected');
+  await writeFile(join(root,'fixed'),'corrected source');
+  const command='/agent reload '+join(root,'reject.toml');let controls=0,tasks=0;
+  await workbench.send('fixture',command,undefined,async()=>{
+    assert.equal((await received()).filter(line=>line===command).length,1,'beforeInput runs before the explicit native repair write');controls++;
+  });
+  await wait(()=>runtime.ready);
+  assert.equal(controls,1);assert.equal((await received()).filter(line=>line===command).length,2);
+  assert.equal(workbench.state().agentReload.status,'rejected','raw Mission controls do not claim a tracked API acknowledgement');
+  await workbench.send('fixture','Mission explicit task.',undefined,async()=>{
+    assert.ok(!(await received()).some(line=>line.includes('Mission explicit task.')));tasks++;
+  });
+  await wait(()=>runtime.state().requests.length===1);assert.equal(tasks,1);
+  runtime.child.kill('SIGUSR1');await wait(()=>runtime.ready);
+});
+
+test('HTTP multiline text is not reinterpreted as the reload control',async t=>{
+  const {workbench,base,wait,received}=await fixture(t),runtime=workbench.runtime;
+  const response=await fetch(base+'/api/message',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({session:'fixture',text:'/agent reload\n'})});
+  assert.equal(response.status,200,await response.text());
+  await wait(()=>runtime.state().requests.length===1);
+  assert.equal(workbench.state().agentReload,null);
+  assert.ok((await received()).includes('/paste'),'multiline input retains the native paste path');
   runtime.child.kill('SIGUSR1');await wait(()=>runtime.ready);
 });
 
@@ -321,6 +376,7 @@ for(const [name,signal] of [['cancellation','SIGINT'],['stop','SIGUSR2'],['nativ
     assert.equal((await received()).filter(line=>line.startsWith('/agent reload')).length,0);
     if(signal!=='SIGWINCH') {
       await wait(()=>runtime.ready);
+      await assert.rejects(workbench.send('fixture','A cancelled reload must remain visible.'),/reload was cancelled/);
       assert.equal((await post({session:'fixture'})).body.status,'cancelled','no automatic retry after recovery boundary');
       assert.equal((await received()).includes('/resume'),false);
     }

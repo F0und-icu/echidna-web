@@ -26,7 +26,7 @@ import {missionNavigationChecks} from './mission-navigation.ts';
 import {missionPresentationChecks,missionResearchGuidanceChecks} from './mission-presentation.ts';
 import {missionPickerChecks} from './mission-picker.ts';
 import {sessionNavigationChecks} from './session-navigation.ts';
-import {missionSessionLifecycleChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
+import {missionSessionLifecycleChecks,sessionDeletionFeedbackChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
 import {statePerformanceChecks} from './state-performance.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
@@ -69,6 +69,7 @@ try {
   await waitText(page.locator('.memory-status'), 'Saved locally');
   if(mode==='lifecycle') {
     await sessionLifecycleChecks(page,values.screenshots);
+    await sessionDeletionFeedbackChecks(page,values.screenshots);
     console.log('Passed Session lifecycle checks in an isolated offline project.');
     return;
   }

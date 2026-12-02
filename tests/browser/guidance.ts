@@ -149,11 +149,14 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     try {
       await operating.click();await entered;
       await activate(null);
-      await preview.getByText('You are a concise field notes editor.').waitFor();
+      await preview.getByRole('heading',{name:'New Chat',exact:true}).waitFor();
+      const neutral=await preview.innerText();
+      assert.match(neutral,/general-purpose assistant/);
       const replied=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/guidance/operating');
       releaseGuide();await(await replied).finished();
-      assert.equal(await preview.innerText(),'You are a concise field notes editor.','late platform guidance cannot replace another Session');
-      assert.equal(await menu.getByRole('button').count(), 3);
+      assert.equal(await preview.innerText(),neutral,'late platform guidance cannot replace the new Chat persona');
+      assert.equal(await menu.getByRole('button').count(), 4);
+      assert.equal(await menu.getByRole('button',{name:'Methods',exact:true}).count(),1);
     } finally {releaseGuide();}
     await activate(session);
     await status.filter({hasText:'Read only · included with the next non-command message.'}).waitFor();

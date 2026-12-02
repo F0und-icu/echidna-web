@@ -166,8 +166,11 @@ starting a process. Use session.delete only for an unneeded child conversation,
 with its exact Session ID as session and confirm and a concrete reason. Preserve
 conversations needed to explain accepted reports; archive when that value is
 uncertain. The worker identity, memory and independent reports are not deleted.
-Research or evolution history may require archival instead of permanent deletion;
-never bypass the native reference/provenance guard with filesystem commands.
+Native checks typed references in retained Research and evolution records;
+unrelated history does not block deletion. Keep any reported dependencies and
+archive instead when they are still needed. Never bypass the native guard with
+filesystem commands. An interrupted or unknown deletion remains unavailable;
+inspect the error and explicitly retry session.delete to finish cleanup.
 Inspect the result and current status before claiming resource release. Report
 the affected Sessions and any unresolved blockers briefly to the user.
 

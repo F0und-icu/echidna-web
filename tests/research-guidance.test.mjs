@@ -58,7 +58,8 @@ test('enabled Research instructions reach physical requests and editable sources
     for(let i=0;i<600;i++){const state=await get('/api/state');if(state.ready)return state;await delay(50);}
     throw new Error('Research fixture did not return to the native input boundary.');
   };
-  await send('/api/session',{id:null});const {session}=await get('/api/state');
+  // Open this explicitly configured Research definition; HTTP new Chat is neutral.
+  await workbench.switch(null);const {session}=await get('/api/state');
   assert.equal(workbench.runtime.researchEnabled,true);
   const requestCount=requests.length,operatingPath='/api/guidance/operating?session='+session;
   const operating=await get(operatingPath);

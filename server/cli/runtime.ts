@@ -17,6 +17,7 @@ import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifec
 import type {ProjectFiles} from '../storage/project-files.js';
 import type {AgentSource} from '../../shared/guidance.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
+import {createChatDefinition} from '../storage/guidance.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -120,7 +121,7 @@ export class Runtime {
 
   state() {
     const cached = new Map(this.archive.recents().map(row => [row.id, row]));
-    const ids=new Set([...this.known,...[...cached.values()].filter(row=>row.status!=='active').map(row=>row.id)]);
+    const ids=new Set([...this.known,...cached.keys()]);
     const sessions = [...ids].map(id => cached.get(id) ?? {id, title:id, updated:null,status:'active' as const});
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
     const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
@@ -152,21 +153,29 @@ export class Runtime {
     return result;
   }
 
-  switch(id: string | null, reopen = false, expectedRevision?: string) {
+  switch(id: string | null, reopen = false, expectedRevision?: string, newChat = false) {
     return this.exclusive(async () => {
       if (this.active && !this.ready) throw new Conflict('Echidna is processing this session.');
       if (this.active && id === this.session && !reopen) return;
       if(id!==null){this.archive.assertReadable(id);if(this.archive.status(id)==='archived')throw new Conflict('Restore this archived Session before opening it.');}
       if (id !== null && !this.known.has(id)) throw new BadRequest('Unknown session in this project.');
-      const snapshot = this.configurations.snapshot(id);
+      let snapshot = this.configurations.snapshot(id);
       if (expectedRevision !== undefined && this.configuration.revision(snapshot.bytes) !== expectedRevision) {
         throw new Conflict('The saved settings changed before the session could reopen.');
       }
-      const running=this.configurations.prepare(snapshot);
+      const definition=newChat?createChatDefinition(this.archive.directory):null;
+      let running:RunningConfiguration;
       try {
-        await this.close();
+        if(definition)snapshot=withAgentSource(snapshot,definition.manifest);
+        running=this.configurations.prepare(snapshot);
+        try {
+          await this.close();
+          // Shutdown can begin during previous-session cleanup or configuration setup.
+          if(this.closing)throw new WorkspaceClosing();
+        } catch(error) {running.close();throw error;}
       } catch (error) {
-        running.close();
+        // Native has not started, so this definition cannot have a durable Session binding.
+        definition?.cleanup();
         throw error;
       }
       this.display = new TurnDisplay();
@@ -185,8 +194,6 @@ export class Runtime {
       this.runningSnapshot = snapshot;
       this.runId=randomUUID();
       try {
-        // Shutdown can begin during previous-session cleanup or configuration setup.
-        if (this.closing) throw new WorkspaceClosing();
         this.child = startChat(this.binary, this.project, running.config, id);
         this.reader = this.observe(this.child, id);
         await this.started.promise;
@@ -252,7 +259,7 @@ export class Runtime {
   manageSession(input:SessionLifecycleInput,beforeClose:()=>void,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
     return this.exclusive(async()=>{
       const {id,action}=input,status=this.archive.status(id);
-      if(!this.known.has(id)&&!this.archive.recents().some(row=>row.id===id&&row.status!=='active'))throw new BadRequest('Unknown Session in this project.');
+      if(!this.known.has(id)&&!this.archive.recents().some(row=>row.id===id))throw new BadRequest('Unknown Session in this project.');
       if(action==='delete'&&status==='deleted')return;
       if(action!=='delete')this.archive.assertReadable(id);
       if(action==='restore') {
@@ -266,7 +273,7 @@ export class Runtime {
       try {
         if(action==='archive')this.archive.setStatus(id,'archived');
         else {
-          deleteSession(this.project,id,this.archive,this.configurations,prepareAttemptRemoval);
+          await deleteSession(this.binary,this.project,id,this.archive,this.configurations,prepareAttemptRemoval);
           this.known.delete(id);this.history.forget(id);
         }
       } finally {

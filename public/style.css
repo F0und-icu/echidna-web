@@ -337,6 +337,7 @@ h1 { margin: 0; font: 500 2.42rem/1.06 var(--serif); letter-spacing: -.008em; wh
 .session-manager-label { min-width: 0; }
 .session-manager-label strong,.session-manager-label small { display: block; overflow-wrap: anywhere; }
 .session-manager-label small,.session-manager-status { color: #756b5c; font-size: 12px; line-height: 1.6; }
+.session-manager-status { white-space: pre-wrap; overflow-wrap: anywhere; }
 .session-manager-actions { flex-shrink: 0; flex-wrap: wrap; }
 .session-manager-danger { color: #963d2d; }
 .session-manager-confirm { display: grid; gap: 7px; margin: 20px 0; font-size: 13px; }

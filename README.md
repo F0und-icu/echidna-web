@@ -25,7 +25,31 @@
 
 ## 开始使用
 
-**macOS / Linux · Node.js 22.16+ · Echidna CLI**
+**macOS / Linux · Git · Rust/rustup · Node.js 22.16+**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/F0und-icu/echidna-agent/main/scripts/install-workbench.sh -o install-echidna.sh &&
+bash install-echidna.sh
+"$HOME/.local/bin/echidna-web" --demo
+```
+
+自动下载公开的 Harness 和 Web、锁定依赖构建，再安装成一组，无需 GitHub 登录。首次安装需要编译时间；[安装目录、更新与固定版本 →](docs/guide.md#installation)
+
+打开 **[localhost:8765](http://127.0.0.1:8765)**。`--demo` 使用本机测试 Provider；真实任务使用你配置的模型服务。[环境要求与接入说明 →](docs/guide.md#startup)
+
+<details>
+<summary>接入已有项目</summary>
+
+```sh
+"$HOME/.local/bin/echidna-web" --project /path/to/project --config /path/to/provider.toml
+```
+
+安装器已绑定配套 CLI，无需手工设置路径。`--port` 可修改端口。
+
+</details>
+
+<details>
+<summary>从当前源码开发</summary>
 
 ```sh
 git clone https://github.com/F0und-icu/echidna-web.git
@@ -35,16 +59,7 @@ export ECHIDNA_BIN=/path/to/echidna
 npm start -- --demo
 ```
 
-打开 **[localhost:8765](http://127.0.0.1:8765)**。演示使用本机测试 Provider；真实任务使用你配置的模型服务。CLI 需支持 JSONL 展示事件，[环境要求与接入说明 →](docs/guide.md#startup)
-
-<details>
-<summary>接入已有项目</summary>
-
-```sh
-npm start -- --project /path/to/project --config /path/to/provider.toml
-```
-
-本仓库不包含 CLI 二进制；`--binary` 可指定路径，`--port` 可修改端口。
+开发模式可用 `--binary` 指定已有 CLI；安装器不会修改开发目录或重启正在运行的工作台。
 
 </details>
 

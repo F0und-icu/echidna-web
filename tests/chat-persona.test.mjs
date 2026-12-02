@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict';
+import {EventEmitter,once} from 'node:events';
+import {mkdtemp,readFile,readdir,realpath,rm,stat,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {dirname,join} from 'node:path';
+import test from 'node:test';
+import {parse} from 'smol-toml';
+import {createChatDefinition,chatPersonaBootstrap} from '../dist/server/storage/guidance.js';
+import {agentContext} from '../dist/server/settings/agent-context.js';
+import {Archive} from '../dist/server/storage/archive.js';
+import {Workbench} from '../dist/server/workbench.js';
+import {Runtime} from '../dist/server/cli/runtime.js';
+import {application} from '../dist/server/http/routes.js';
+import {startDemo,demoEvents} from '../dist/server/demo/project.js';
+
+const data=text=>JSON.parse(text.slice(text.lastIndexOf('\n')+1));
+test('Chat bootstrap is isolated by owned identity and exact source state, never persona wording',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'echidna-chat-definition-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const {manifest}=createChatDefinition(root),definition=parse(await readFile(manifest,'utf8'));
+  const {manifest:other}=createChatDefinition(root),otherDefinition=parse(await readFile(other,'utf8'));
+  assert.notEqual(definition.id,otherDefinition.id);assert.notEqual(manifest,other);
+  assert.equal(definition.context.memory,'agent');assert.equal(definition.research,undefined);assert.equal(definition.rsi,undefined);
+  assert.equal((await stat(dirname(manifest))).mode&0o777,0o700);
+  for(const file of ['agent.toml','persona.md','work.md','methods.md','bootstrap.json'])
+    assert.equal((await stat(join(dirname(manifest),file))).mode&0o777,0o600);
+  const binding={id:definition.id,session:'chat-session',source:{kind:'local',manifest_path:manifest},research:false,memory:'agent'};
+  const guide=(role='chat')=>agentContext(binding,'/echidna','/project','/config',role,{url:'http://127.0.0.1/reload',session:binding.session},root);
+  const first=guide(),seed=await readFile(join(dirname(manifest),'persona.md'),'utf8');
+  assert.match(first,/## Establish this Chat persona from the user task/);
+  assert.match(first,/Do not assume a security, programming or writing specialty/);
+  assert.equal(data(first).initialization.persona,join(dirname(manifest),'persona.md'));
+  assert.deepEqual(data(first).commands.check,['/echidna','--config','/config','agent','check',manifest]);
+  for(const role of ['worker','commander'])assert.equal(data(guide(role)).initialization,undefined);
+  assert.equal(chatPersonaBootstrap(root,otherDefinition.id,manifest),null);
+  assert.equal(chatPersonaBootstrap(root,definition.id,other),null);
+  await writeFile(join(dirname(manifest),'persona.md'),'You are a patient algebra tutor. Explain one justified step at a time.\n');
+  assert.equal(chatPersonaBootstrap(root,definition.id,manifest).pending,false);
+  assert.equal(data(guide()).initialization.pending,false);assert.doesNotMatch(guide(),/## Establish this Chat persona/);
+  assert.equal(data(guide()).reload.status,undefined);
+  assert.match(guide(),/A saved source is not proof that agent check succeeded/);
+  assert.match(guide(),/If the source was saved without a reload, state that application is unconfirmed/);
+  assert.equal(await readFile(join(dirname(other),'persona.md'),'utf8'),seed);
+  await writeFile(join(dirname(manifest),'selected.md'),seed);
+  await writeFile(manifest,(await readFile(manifest,'utf8')).replace('persona.md','selected.md'));
+  assert.equal(data(guide()).initialization.persona,join(dirname(manifest),'selected.md'),'the guide uses the manifest-declared source');
+  await writeFile(join(dirname(manifest),'selected.md'),'x'.repeat(64*1024+1));
+  assert.match(data(guide()).authoring.unavailable,/64 KiB/,'bootstrap inspection shares the bounded guidance reader');
+  await writeFile(join(dirname(manifest),'bootstrap.json'),JSON.stringify({version:1,id:definition.id,persona_sha256:'z'.repeat(64)}));
+  assert.match(data(guide()).authoring.unavailable,/bootstrap record is invalid/);
+});
+
+test('new Chat cleans pre-launch failures but retains its source once native startup may bind it',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'echidna-chat-unbound-'))),config=join(root,'settings.toml');
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await writeFile(config,'active_agent_profile="one"\n[agent_profiles.one]\nprimary="p"\n[providers.p]\nmodel="fixture"\n');
+  const archive=new Archive(join(root,'display.sqlite'));
+  t.after(()=>archive.close());
+  const {manifest}=createChatDefinition(archive.directory),existing=await readdir(join(archive.directory,'chat-definitions'));
+  const prior=await readFile(manifest);
+  for(const stage of ['prepare','close']) {
+    const runtime=new Runtime(process.execPath,root,config,archive,()=>{}),failure=new Error(stage+' fixture failure');
+    const owner=stage==='prepare'?runtime.configurations:runtime;
+    owner[stage]=()=>{throw failure;};
+    await assert.rejects(runtime.switch(null,false,undefined,true),error=>error===failure,'the originating error remains visible');
+    assert.equal(runtime.active,false);assert.equal(runtime.session,null);
+    assert.deepEqual(await readdir(join(archive.directory,'chat-definitions')),existing);
+    assert.deepEqual(await readFile(manifest),prior,'previously retained definitions are untouched');
+    assert.deepEqual(await readdir(join(archive.directory,'session-configuration')),[],'temporary running settings are also cleaned');
+  }
+  const binary=join(root,'failing-cli'),started=join(root,'started');
+  await writeFile(binary,'#!'+process.execPath+'\nrequire("node:fs").writeFileSync('+JSON.stringify(started)+',"started");process.exit(7);\n',{mode:0o700});
+  const runtime=new Runtime(binary,root,config,archive,()=>{});
+  await assert.rejects(runtime.switch(null,false,undefined,true));
+  assert.equal(await readFile(started,'utf8'),'started');
+  assert.equal((await readdir(join(archive.directory,'chat-definitions'))).length,existing.length+1,
+    'a failed native launch may already have durably bound its definition, so retain it');
+  assert.deepEqual(await readFile(manifest),prior);
+});
+
+const binary=process.env.ECHIDNA_BIN;
+const options={skip:!binary&&'Set ECHIDNA_BIN for the native CLI with the loopback fixture Provider.',timeout:90000};
+async function fixture(t,events=demoEvents) {
+  const wires=[],demo=await startDemo(binary,{events(wire,n){wires.push(wire);return events(wire,n);}});
+  const archive=new Archive(join(demo.root,'chat-display','display.sqlite')),notice=new EventEmitter();
+  const bench=new Workbench(binary,demo.project,demo.config,archive,true,()=>notice.emit('change'));
+  const app=application(bench),base=await app.listen({host:'127.0.0.1',port:0});
+  t.after(async()=>{await app.close();await bench.runtime.close();archive.close();await demo.close();});
+  const wait=async predicate=>{const signal=AbortSignal.timeout(40000);while(!predicate())await once(notice,'change',{signal});};
+  const create=async()=>{
+    const response=await fetch(base+'/api/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:null})});
+    assert.equal(response.status,200,await response.text());
+    return {session:bench.runtime.session,id:bench.runtime.agentId,source:bench.runtime.agentSource.manifest_path,
+      settings:parse(bench.runtime.configuration.read().text)};
+  };
+  return {demo,archive,bench,base,wait,wires,create};
+}
+
+test('HTTP new Chat binds independent neutral sources while preserving models/runtime and configured Session restoration',options,async t=>{
+  const {demo,bench,create,wires}=await fixture(t);
+  const startup=(await readFile(demo.config,'utf8')).replace('context_window = 272000','context_window = 272000\nreasoning_effort = "high"')+
+    '\n[runtime]\nmodel_request_limit_per_turn = 0\nauto_compact = false\n';
+  await writeFile(demo.config,startup);
+  await bench.switch(null);
+  const configured=bench.runtime.session,configuredSource=bench.runtime.agentSource,configuredId=bench.runtime.agentId;
+  assert.equal(configuredId,'field-notes-editor');
+  const one=await create(),two=await create();
+  for(const chat of [one,two]) {
+    const settings={...chat.settings};delete settings.agent_definition;
+    const expected={...parse(startup)};delete expected.agent_definition;
+    assert.deepEqual(settings,expected,'only the AgentDefinition selection changes');
+    const manifest=parse(await readFile(chat.source,'utf8'));
+    assert.equal(manifest.id,chat.id);assert.equal(manifest.context.memory,'agent');
+    assert.equal(manifest.research,undefined);assert.equal(manifest.rsi,undefined);
+    assert.match(await readFile(join(dirname(chat.source),'persona.md'),'utf8'),/general-purpose assistant/);
+  }
+  assert.notEqual(one.id,two.id);assert.notEqual(one.source,two.source);
+  assert.equal(bench.runtime.effectiveScope,'agent');assert.equal(bench.runtime.researchEnabled,false);
+  assert.equal(wires.length,0,'new Chat initialization itself makes no model request');
+  await bench.switch(configured);
+  assert.equal(bench.runtime.agentId,configuredId);assert.deepEqual(bench.runtime.agentSource,configuredSource);
+  await bench.switch(one.session);
+  assert.equal(bench.runtime.agentId,one.id);assert.equal(bench.runtime.agentSource.manifest_path,one.source);
+  assert.equal(await readFile(demo.config,'utf8'),startup);
+});
+
+test('first-task fixture authors and checks persona, queues native reload, then next explicit Turn uses its actual bytes',options,async t=>{
+  let command;
+  const {demo,bench,base,wait,wires,create}=await fixture(t,(wire,n)=>{
+    const events=demoEvents(wire,n),call=events.find(event=>event.item?.type==='function_call');
+    if(call&&command){Object.assign(call.item,{call_id:'fixture-author-persona',name:'run_command',arguments:JSON.stringify({argv:[process.execPath,'-e',command]})});command=null;}
+    return events;
+  });
+  const chat=await create(),persona=join(dirname(chat.source),'persona.md');
+  const authored='# Algebra tutor\n\nExplain linear equations with justified transformations and check the solution by substitution.\n';
+  const original=await readFile(persona,'utf8'),task='Teach me to solve 2x + 3 = 11 and verify the result.';
+  const check=data((await bench.operatingGuide(chat.session)).text).commands.check;
+  command=`const fs=require('node:fs'),cp=require('node:child_process');fs.writeFileSync(${JSON.stringify(persona)},${JSON.stringify(authored)});cp.execFileSync(${JSON.stringify(check[0])},${JSON.stringify(check.slice(1))},{stdio:'pipe'});fetch(${JSON.stringify(base+'/api/agent/reload')},{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({session:${JSON.stringify(chat.session)}}),signal:AbortSignal.timeout(5000)}).then(async response=>{if(!response.ok)throw new Error(await response.text());console.log(await response.text());}).catch(error=>{console.error(error);process.exitCode=1;});`;
+  await bench.send(chat.session,task);
+  await wait(()=>bench.state().agentReload?.status==='applied');
+  assert.equal(bench.runtime.session,chat.session);assert.equal(bench.runtime.agentId,chat.id);
+  assert.equal(bench.runtime.ready,true);assert.equal(await readFile(persona,'utf8'),authored);
+  const tool=bench.state().messages.find(row=>row.role==='tool'&&row.call_id==='fixture-author-persona'&&row.stage==='recorded');
+  assert.equal(tool?.state,'succeeded');assert.match(tool.text,/queued/);
+  assert.equal(wires.length,3,'one selector plus two Primary fixture samples; check and reload add no model request');
+  assert.ok(wires.filter(wire=>wire.tools?.length).every(wire=>wire.instructions.includes(original)&&!wire.instructions.includes(authored)));
+  const appliedGuide=data((await bench.operatingGuide(chat.session)).text);
+  assert.equal(appliedGuide.initialization.pending,false);assert.equal(appliedGuide.reload.status,'applied');
+  assert.deepEqual(bench.state().messages.filter(row=>row.role==='user').map(row=>row.text),[task,'/agent reload']);
+  const userInputs=wire=>wire.input.filter(item=>item.role==='user').flatMap(item=>item.content??[]).map(part=>part.text);
+  for(const wire of wires.filter(wire=>wire.tools?.length)) {
+    assert.equal(userInputs(wire).filter(text=>text===task).length,1);
+    assert.ok(userInputs(wire).every(text=>!text.includes('Agent operating guide:')&&text!=='/agent reload'));
+  }
+  const before=wires.length;
+  await bench.send(chat.session,'Use the established approach for 3x - 6 = 9.');
+  await wait(()=>bench.runtime.ready);
+  const primary=wires.slice(before).filter(wire=>wire.tools?.length);
+  assert.ok(primary.length>0);
+  for(const wire of primary){
+    assert.ok(wire.instructions.includes(authored));assert.ok(!wire.instructions.includes(original));
+    assert.doesNotMatch(wire.instructions,/## Establish this Chat persona/);
+    assert.equal(userInputs(wire).filter(text=>text===task).length,1);
+    assert.equal(userInputs(wire).filter(text=>text==='Use the established approach for 3x - 6 = 9.').length,1);
+    assert.ok(userInputs(wire).every(text=>!text.includes('Agent operating guide:')&&text!=='/agent reload'));
+  }
+  const saved={...parse(bench.runtime.configuration.read().text)},expected={...parse(await readFile(demo.config,'utf8'))};
+  delete saved.agent_definition;delete expected.agent_definition;assert.deepEqual(saved,expected);
+  assert.equal(bench.state().messages.filter(row=>row.role==='user'&&row.text!=='/agent reload').length,2,'no replay or synthetic follow-up task input');
+});
+
+test('neutral Chat exposes general tools and discovers background, terminal, output and artifact tools through native search',options,async t=>{
+  const deferred=['read_output','start_job','poll_job','input_job','stop_job','start_pty','poll_pty','input_pty','resize_pty','stop_pty','artifact_store'];
+  let searched=false;
+  const {bench,wait,wires,create}=await fixture(t,(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const event=searched?{type:'response.output_text.delta',delta:'Fixture verified the tool catalog without starting a process.'}:
+      {type:'response.output_item.done',item:{type:'function_call',call_id:'generic-tool-discovery',name:'tool_search',
+        arguments:JSON.stringify({query:deferred.join(' '),max_results:16})}};
+    searched=true;
+    return [event,{type:'response.completed',response:{id:'generic-tools-'+n,usage:{input_tokens:400,output_tokens:20}}}];
+  });
+  const chat=await create();
+  await bench.send(chat.session,'Inspect the available tools without starting background work.');await wait(()=>bench.runtime.ready);
+  const primary=wires.filter(wire=>wire.tools?.length);
+  assert.equal(primary.length,2);
+  assert.ok(primary[0].tools.some(tool=>tool.name==='inspect_environment'));
+  for(const name of deferred) {
+    assert.ok(!primary[0].tools.some(tool=>tool.name===name),name+' starts deferred');
+    assert.ok(primary[1].tools.some(tool=>tool.name===name),name+' was discovered and activated');
+  }
+  for(const wire of primary)assert.ok(wire.tools.every(tool=>!['research_get','research_update'].includes(tool.name)));
+  assert.equal(bench.runtime.researchEnabled,false);
+});

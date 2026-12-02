@@ -225,6 +225,14 @@ export class Workbench {
   }
 
   switch(id: string | null, reopen = false, expectedRevision?: string) {
+    return this.openSession(id,reopen,expectedRevision);
+  }
+
+  newChat(expectedRevision?:string) {
+    return this.openSession(null,false,expectedRevision,true);
+  }
+
+  private openSession(id:string|null,reopen:boolean,expectedRevision?:string,newChat=false) {
     return this.exclusive(async () => {
       if(this.pendingDefaults?.session===this.runtime.session&&(reopen||id!==this.runtime.session||!this.runtime.active)) {
         throw new Conflict(this.pendingDefaults.message);
@@ -237,7 +245,7 @@ export class Workbench {
         }
       }
       const sameProcess = this.runtime.active && this.runtime.session === id && !reopen;
-      await this.runtime.switch(id, reopen, expectedRevision);
+      await this.runtime.switch(id, reopen, expectedRevision,newChat);
       if (!sameProcess) {this.queuedComposer = null;this.configurationRequest=null;this.pendingDefaults=null;}
       if (!sameProcess) this.memory = this.configuredMemory(this.runtime.configuration.info().path);
     });
@@ -444,10 +452,13 @@ export class Workbench {
   }
 
   private agentInstructions() {
+    const reload=this.reloadRequest?.state;
     return agentContext({id:this.runtime.agentId,session:this.runtime.session,source:this.runtime.agentSource,
       research:this.runtime.researchEnabled,memory:this.runtime.effectiveScope},
     this.runtime.binary,this.runtime.project,this.runtime.configuration.info().path,this.modelRole,
-      this.modelRole==='chat'&&this.agentReloadUrl&&this.runtime.session?{url:this.agentReloadUrl,session:this.runtime.session}:null);
+      this.modelRole==='chat'&&this.agentReloadUrl&&this.runtime.session?{url:this.agentReloadUrl,session:this.runtime.session,
+        ...(reload?.session===this.runtime.session?{status:reload.status,message:reload.message}:{})}:null,
+      this.archive.directory);
   }
 
   operatingGuide(session: unknown) {
@@ -469,10 +480,11 @@ export class Workbench {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
       if(!text.trimStart().startsWith('/')) {
-        const reload=await this.applyAgentReload();
-        if(reload?.status==='rejected'||reload?.status==='failed') {
+        const appliedReload=await this.applyAgentReload();
+        const reload=this.modelRole==='chat'?this.reloadRequest?.state:appliedReload;
+        if(reload?.session===session&&['rejected','failed','cancelled'].includes(reload.status)) {
           throw new Conflict('Task was not sent because the Agent reload '+
-            (reload.status==='rejected'?'was rejected: ':'could not be confirmed: ')+reload.message);
+            (reload.status==='rejected'?'was rejected: ':reload.status==='cancelled'?'was cancelled: ':'could not be confirmed: ')+reload.message);
         }
       }
       if(!text.trimStart().startsWith('/')) {

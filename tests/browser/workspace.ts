@@ -153,15 +153,21 @@ export async function memoryChecks(page: Page) {
     page.waitForFunction(({destination, session, unsaved}) => {
       const active = document.querySelector('#session-label')!.textContent;
       const atDestination = destination === 'original' ? active === session : !!active && active !== session;
-      return atDestination && document.querySelector('.memory-status')!.textContent === 'Unsaved changes'
+      const status = destination === 'original' ? 'Unsaved changes' : 'Draft retained · read only';
+      return atDestination && document.querySelector('.memory-status')!.textContent === status
         && document.querySelector<HTMLTextAreaElement>('.memory-page textarea')!.value === unsaved;
     }, {destination, session, unsaved});
   await mode.click();
   await editor.fill(unsaved);
   await page.locator('#new-session').click();
   await waitForRetainedDraft('new');
+  assert.equal((await state(page)).memory_identity[1], 'agent', 'new Chat owns Agent memory');
+  assert.equal((await doc()).writable, false, 'Project memory is read only in the new Chat');
+  assert.equal(await editor.isEditable(), false, 'the Project draft is retained without enabling writes from another scope');
   await page.locator('.recent-session[data-id=' + JSON.stringify(session) + ']').click();
   await waitForRetainedDraft('original');
+  assert.equal((await doc()).writable, true, 'returning to the original Project-memory Session restores editing');
+  assert.equal(await editor.isEditable(), true);
   await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
   assert.equal(await page.locator('.subcommand').count(), 2);

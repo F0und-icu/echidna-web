@@ -1,10 +1,11 @@
 import {execFileSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {closeSync, constants as fs, fchmodSync, fstatSync, fsyncSync, mkdtempSync, openSync, readFileSync,
-  realpathSync, rmSync, statSync, writeFileSync} from 'node:fs';
+  mkdirSync, realpathSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename, dirname, isAbsolute, join, relative} from 'node:path';
-import type {TomlValue} from 'smol-toml';
+import {fileURLToPath} from 'node:url';
+import {stringify,type TomlValue} from 'smol-toml';
 import type {GuidanceCatalog, GuidanceDocument, GuidanceEntry, GuidanceGroup} from '../../shared/guidance.js';
 import {configTable, parseConfig} from '../config.js';
 import {BadRequest, Conflict} from '../errors.js';
@@ -13,6 +14,43 @@ import {directoryFlags, ProjectFiles, readBytes, renameChild, unlinkChild} from 
 const resourceLimit = 64 * 1024;
 const coreGroups: GuidanceGroup[] = ['persona', 'work', 'methods'];
 const markdown = (path: string) => /\.(md|markdown)$/i.test(path);
+
+const chatAssets=fileURLToPath(new URL('../../../assets/chat/',import.meta.url));
+
+/** A new Chat owns its authoring files and Agent memory identity from its first binding. */
+export function createChatDefinition(archiveDirectory:string) {
+  const id='chat-'+randomUUID(),root=join(realpathSync(archiveDirectory),'chat-definitions');
+  mkdirSync(root,{mode:0o700,recursive:true});
+  const directory=join(root,id);mkdirSync(directory,{mode:0o700});
+  try {
+    for(const file of ['persona.md','work.md','methods.md'])writeFileSync(join(directory,file),readFileSync(join(chatAssets,file)),{mode:0o600});
+    const tools=Object.fromEntries([
+      ...['read_file','read_files','list_files','search_files','write_file','apply_patch','run_command','run_commands',
+        'view_image','http_request','tool_search','memory_read','memory_write','inspect_project','inspect_environment'].map(name=>[name,'direct']),
+      ...['read_output','start_job','poll_job','input_job','stop_job','start_pty','poll_pty','input_pty','resize_pty','stop_pty',
+        'artifact_store'].map(name=>[name,'deferred']),
+    ]);
+    const manifest=join(directory,'agent.toml');
+    writeFileSync(manifest,stringify({schema_version:1,id,name:'Chat assistant',
+      instructions:{persona_file:'persona.md',work_file:'work.md',method_files:['methods.md']},
+      context:{personal:'configured',project:'configured',memory:'agent'},tools}),{mode:0o600});
+    writeFileSync(join(directory,'bootstrap.json'),JSON.stringify({version:1,id,
+      persona_sha256:createHash('sha256').update(readFileSync(join(directory,'persona.md'))).digest('hex')}),{mode:0o600});
+    return {manifest,cleanup:()=>rmSync(directory,{recursive:true,force:true})};
+  } catch(error) {rmSync(directory,{recursive:true,force:true});throw error;}
+}
+
+/** Exact owned identity plus seed hash, never a heuristic over persona wording. */
+export function chatPersonaBootstrap(archiveDirectory:string,id:string|null,manifest:string) {
+  if(id===null||manifest!==join(realpathSync(archiveDirectory),'chat-definitions',id,'agent.toml'))return null;
+  const directory=dirname(manifest),marker=JSON.parse(readFileSync(join(directory,'bootstrap.json'),'utf8'));
+  if(marker.version!==1||marker.id!==id||typeof marker.persona_sha256!=='string'||!/^[a-f0-9]{64}$/.test(marker.persona_sha256)) {
+    throw new BadRequest('The Chat persona bootstrap record is invalid.');
+  }
+  const definition=loadDefinition(manifest),entry=definition.entries.find(item=>item.group==='persona')!;
+  const document=readEntry(definition,entry);
+  return {persona:join(definition.root,entry.path),pending:createHash('sha256').update(document.text).digest('hex')===marker.persona_sha256};
+}
 
 interface Definition {
   root: string;

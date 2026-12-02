@@ -134,7 +134,8 @@ export function application(workbench: Workbench) {
     if (id !== null && typeof id !== 'string') throw new BadRequest('Expected a session ID or null for a new session.');
     if (reopen !== undefined && typeof reopen !== 'boolean') throw new BadRequest('Expected a boolean reopen flag.');
     if (revision !== undefined && typeof revision !== 'string') throw new BadRequest('Expected the settings revision.');
-    await workbench.switch(id, reopen, revision);
+    if(id===null&&!reopen)await workbench.newChat(revision);
+    else await workbench.switch(id, reopen, revision);
     return {ok:true};
   });
   app.post('/api/message', async request => {
@@ -143,7 +144,9 @@ export function application(workbench: Workbench) {
     } else {
       const {session,text} = payload(request.body);
       if (typeof text !== 'string') throw new BadRequest('Expected a text message.');
-      await workbench.send(session, text);
+      const reload=/^\/agent reload(?: (\/[^\r\n\0]*))?$/.exec(text);
+      if(reload&&reload[0]===text&&(!reload[1]||reload[1].trim()===reload[1]))await workbench.agentReload(session,reload[1]);
+      else await workbench.send(session, text);
     }
     return {ok:true};
   });
