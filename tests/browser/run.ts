@@ -19,6 +19,7 @@ import {subscriptionChecks} from './subscription.ts';
 import {memoryChecks, requestChecks} from './workspace.ts';
 import {memoryNotesChecks,missionMemoryNotesChecks} from './memory-notes.ts';
 import {missionChecks} from './mission.ts';
+import {missionGraphChecks} from './mission-graph.ts';
 import {configModelChecks} from './config-model.ts';
 import {missionRequestChecks} from './mission-requests.ts';
 import {missionWindowChecks} from './mission-windows.ts';
@@ -94,6 +95,7 @@ try {
   await budgetChecks(page, values.screenshots);
   await guidanceChecks(page, values.binary ? resolve(values.binary) : process.env.ECHIDNA_BIN ?? 'echidna', values.screenshots);
   await missionChecks(page,values.screenshots);
+  await missionGraphChecks(page,values.screenshots);
   await configurationStatusChecks(page);
   await missionNavigationChecks(page,values.screenshots);
   await missionPresentationChecks(page,values.screenshots);

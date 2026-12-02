@@ -77,8 +77,8 @@ npm start -- --demo
 
 <a href="docs/readme/command-map.png"><img src="docs/readme/command-map.png" width="100%" alt="离线双执行者任务地图：主控与子 Session、任务依赖、已验收报告和记忆。"></a>
 
-<p align="center"><strong>目标 → 人格与方法 → 模型与派发 → 汇报与验收</strong></p>
-<p align="right"><sub>离线示例的完成态 · <a href="docs/guide.md#command-map">调度与恢复 ↗</a> · <a href="docs/mission-workspace.md">设计记录 ↗</a></sub></p>
+<p align="center"><strong>主控规划任务图 → 子 Session 领取 → 汇报验收 → 解锁后续任务</strong></p>
+<p align="right"><sub>离线示例的完成态 · <a href="docs/task-graph.md">共享任务图 ↗</a> · <a href="docs/guide.md#command-map">调度与恢复 ↗</a> · <a href="docs/mission-workspace.md">设计记录 ↗</a></sub></p>
 
 <a id="architecture"></a>
 

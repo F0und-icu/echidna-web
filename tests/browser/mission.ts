@@ -73,8 +73,10 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.getByRole('checkbox',{name:'Mission overview',exact:true}).click();
   const cards=page.locator('.mission-task');assert.equal(await cards.count(),2);
   assert.equal(await page.locator('.mission-edges path[data-kind=dependency]').count(),1);
-  for(const [kind,count] of [['commander',1],['worker',2],['task',2],['report',2],['memory',3]] as const)
+  for(const [kind,count] of [['commander',1],['task',2],['report',2],['memory',1]] as const)
     assert.equal(await page.locator(`.mission-map-node[data-kind=${kind}]`).count(),count);
+  assert.equal(await page.locator('.mission-pool-worker').count(),2);
+  assert.equal(await page.locator('.mission-pool-memory').count(),2);
   await page.getByRole('button',{name:'Fit map',exact:true}).click();
   const zoom=page.locator('.mission-map-zoom'),beforeZoom=await zoom.textContent();
   await page.getByRole('button',{name:'Zoom in',exact:true}).click();
@@ -92,9 +94,9 @@ export async function missionChecks(page:Page,screenshots?:string) {
   assert.equal(await task.getAttribute('transform'),moved,'live refresh retains the arranged node');
   assert.equal(await world.getAttribute('transform'),camera,'live refresh retains the camera');
   await page.getByRole('button',{name:'Reset node positions',exact:true}).click();
-  await page.getByLabel('Highlight task status',{exact:true}).selectOption('running');
+  await page.getByRole('button',{name:'Highlight running tasks',exact:true}).click();
   assert.equal(await page.locator('.mission-task.is-dimmed').count(),2);
-  await page.getByLabel('Highlight task status',{exact:true}).selectOption('all');
+  await page.getByRole('button',{name:'Highlight all tasks',exact:true}).click();
   await cards.first().click();
   const mapTransform=await world.getAttribute('transform');
   await page.getByRole('button',{name:'Open configuration for Research specialist',exact:true}).click();
@@ -239,7 +241,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   assert.equal(await history.getAttribute('data-session'),oldSession,'billing retains the inspected historical Session');
   assert.equal((await workspaceState(page)).session,overviewSession,'viewing a child receipt never switches the Overview runtime');
   await page.getByRole('button',{name:'Task map',exact:true}).click();
-  await page.locator(`.mission-map-node[data-kind=worker][data-key="worker:${child}"]`).click();
+  await page.locator(`.mission-pool-worker[data-key="worker:${child}"]`).click();
   await chooseSession(child,oldSession);
   await page.getByRole('button',{name:'Open billing for Research specialist',exact:true}).click();
   await dialog.locator('.receipt-session').waitFor();
@@ -408,6 +410,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.locator('.mission-transcript .chat-entry.user').filter({hasText:'Summarize the two accepted results.'}).waitFor();
   await screenshot(page,screenshots,'mission-main-session.png');
   await page.getByRole('button',{name:'Task map',exact:true}).click();
+  await page.getByRole('button',{name:'Fit map',exact:true}).click();
   await page.locator('.mission-map-node[data-kind=report]').first().click();
   await page.locator('.mission-artifact-content h1').filter({hasText:'OFFLINE SAMPLE'}).waitFor();
   assert.equal(await page.locator('.mission-detail [role=tab][aria-selected=true]').textContent(),'Results');
@@ -418,7 +421,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.waitForTimeout(100);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'the map stays inside the narrow viewport');
   await screenshot(page,screenshots,'mission-mobile.png');
-  await page.locator('.mission-map-node[data-kind=worker]').first().click();
+  await page.locator('.mission-pool-worker').first().click();
   await page.getByRole('button',{name:'Hide Conversation & results',exact:true}).waitFor();
   await chooseSession(child,oldSession);
   await page.locator('.mission-transcript .chat-entry.assistant').first().waitFor();

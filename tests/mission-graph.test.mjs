@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import test from 'node:test';
+import {Archive} from '../dist/server/storage/archive.js';
+import {startDemo,demoEvents} from '../dist/server/demo/project.js';
+import {application} from '../dist/server/http/routes.js';
+import {Workbench} from '../dist/server/workbench.js';
+import {withoutModelContext} from '../dist/server/settings/model-context.js';
+
+const binary=process.env.ECHIDNA_BIN;
+const options={skip:!binary&&'Set ECHIDNA_BIN for native task graph verification',timeout:120000};
+const answer=(number,text)=>[{type:'response.output_text.delta',delta:text},{type:'response.completed',response:{id:'graph-'+number,
+  usage:{input_tokens:400,output_tokens:30,input_tokens_details:{cached_tokens:100}}}}];
+const script=(wake,body)=>`const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+const c=JSON.parse(fs.readFileSync('command-context.json','utf8')),wake=${JSON.stringify(wake)};
+function command(b){const file=path.resolve('graph-command.json');fs.writeFileSync(file,JSON.stringify({operation_id:require('node:crypto').randomUUID(),...b}));
+return JSON.parse(cp.execFileSync(c.argv[0],[...c.argv.slice(1),'command','--file',file],{encoding:'utf8'}));}
+${body}`;
+const workScript=()=>`
+const graph=JSON.parse(cp.execFileSync(c.argv[0],[...c.argv.slice(1),'graph','--mission',wake.mission],{encoding:'utf8'}));
+if(!graph.items.some(item=>item.id===wake.item))throw Error('Task missing from shared graph');
+const claim=command({action:'task.claim',mission:wake.mission,item:wake.item});
+if(!claim.claimed)throw Error('Expected a runnable graph claim');
+const artifact=path.resolve(claim.task.id+'.md');fs.writeFileSync(artifact,'# Verified graph result\\n'+claim.task.title);
+fs.writeFileSync('last-claim.json',JSON.stringify(claim));
+console.log(command({action:'report.submit',attempt:claim.attempt,summary:'Verified the claimed graph task.',artifacts:[artifact],limitations:[],
+checks:claim.task.acceptance.map(criterion=>({criterion,result:'passed',evidence:[artifact]}))}));`;
+
+async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClaim=false,omit=false,failWake=false,parallelism=2}={}) {
+  let release,held=false;
+  const heldTurn=new Promise(resolve=>{release=resolve;});
+  const workbenches=new Set(),send=Workbench.prototype.send;
+  Workbench.prototype.send=function(id,text,...rest){
+    workbenches.add(this);
+    if(failWake&&text.startsWith('[Echidna graph wake')){failWake=false;return Promise.reject(new Error('Injected graph wake preparation failure'));}
+    return send.call(this,id,text,...rest);
+  };
+  t.after(()=>{Workbench.prototype.send=send;});
+  const events=async(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user'&&item.content?.some(part=>/Echidna (?:mission|graph)|\[Echidna host/.test(part.text??'')));
+    if(latest?.type==='function_call_output') {
+      if(latest.call_id?.startsWith('graph-claim-')&&(typeof holdAfterReport==='function'?holdAfterReport(latest):holdAfterReport)){held=true;await heldTurn;}
+      return answer(n,'Graph turn completed.');
+    }
+    const marker='[Echidna graph wake; not a new operator instruction]\n';
+    const text=withoutModelContext(latest?.content?.find(part=>part.text?.includes(marker))?.text??'');
+    if(!text.includes(marker)||omit)return answer(n,'Waiting for work.');
+    if(holdBeforeClaim){held=true;await heldTurn;}
+    const wake=JSON.parse(text.slice(text.indexOf(marker)+marker.length));
+    return [{type:'response.output_item.done',item:{type:'function_call',call_id:'graph-claim-'+n,name:'run_command',
+      arguments:JSON.stringify({argv:[process.execPath,'-e',script(wake,body)]})}},answer(n,'')[1]];
+  };
+  const demo=await startDemo(binary,{events});let archive,bench,app,origin;
+  const start=async()=>{archive=new Archive(join(demo.root,'graph-test','display.sqlite3'));bench=new Workbench(binary,demo.project,demo.config,archive,true);
+    await bench.runtime.discover();app=application(bench);origin=await app.listen({host:'127.0.0.1',port:0});};
+  const stop=async()=>{try{await app.close();await bench.runtime.close();}finally{archive.close();}};
+  await start();t.after(async()=>{release();try{await stop();}finally{await demo.close();}});
+  const get=async path=>{const response=await fetch(origin+path);assert.equal(response.status,200,await response.clone().text());return response.json();};
+  const command=async(body,status=200)=>{const response=await fetch(origin+'/api/missions/command',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({operation_id:randomUUID(),...body})});const result=await response.json();assert.equal(response.status,status,JSON.stringify(result));return result;};
+  const board=()=>get('/api/missions');
+  const until=async predicate=>{for(let i=0;i<900;i++){const state=await board();if(predicate(state))return state;await delay(30);}
+    const state=await board();throw Error('Graph did not settle: '+JSON.stringify({items:state.items,attempts:state.attempts,reports:state.reports,events:state.events}));};
+  const mission=await command({action:'mission.create',title:'Shared task graph',goal:'Verify claimed tasks.',acceptance:['Graph tasks verified'],parallelism});
+  await until(state=>state.workers.find(worker=>worker.commander)?.ready);
+  const worker=async id=>command({action:'worker.create',actor:'commander',id,name:id,purpose:'Verify graph work.',persona:'Be precise.',methods:'Claim, check, report and end.'});
+  const task=(workers,extra={})=>command({action:'task.create',actor:'commander',mission:mission.id,workers,title:'Graph task',objective:'Produce the requested result.',
+    acceptance:['Result checked'],inputs:[],dependencies:[],resources:[],...extra});
+  const accept=report=>command({action:'report.review',actor:'commander',report:report.id,decision:'accepted',review:'Read the result and verified every criterion.'});
+  return {demo,mission,worker,task,command,board,get,until,accept,release,isHeld:()=>held,restart:async(crash=false)=>{
+    const stopped=stop();
+    if(crash){await delay(0);for(const target of workbenches)target.runtime.child?.kill('SIGKILL');}
+    await stopped;await start();
+  }};
+}
+
+test('native children claim a published DAG, retain wake usage and wait for report review before dependency release',options,async t=>{
+  const f=await fixture(t,{holdAfterReport:true});await f.worker('alpha');await f.worker('beta');
+  const first=await f.task(['alpha','beta']),dependent=await f.task(['alpha','beta'],{dependencies:[first.id],title:'Dependent verification'});
+  assert.equal(first.worker,null);assert.deepEqual(first.eligibleWorkers,['alpha','beta']);
+  await f.command({action:'task.dispatch',item:first.id},409);
+  await f.command({action:'task.publish',actor:'alpha',items:[first.id,dependent.id]},409);
+  await f.command({action:'task.publish',actor:'commander',items:[first.id,dependent.id]});
+  let board=await f.until(state=>state.reports.length===1&&f.isHeld());
+  const attempt=board.attempts[0],report=board.reports[0],owner=board.workers.find(worker=>worker.id===attempt.worker);
+  assert.equal(attempt.ended,null);assert.equal(attempt.inputStarted,true);
+  assert.equal(attempt.model,'fixture-text');assert.equal(attempt.configurations.length,1);
+  assert.ok(attempt.usage.some(row=>row.input_tokens===400),'the request that emitted the claim tool belongs to its attempt');
+  assert.equal(board.items.find(item=>item.id===dependent.id).state,'queued');
+  assert.equal(board.inbox.filter(message=>message.graph).length,1,'the unaccepted dependency does not wake another child');
+  await f.command({action:'report.review',report:report.id,decision:'accepted',review:'Too early'},409);
+  await f.command({action:'task.claim',actor:attempt.worker,mission:f.mission.id,item:first.id},409);
+  f.release();await f.until(state=>state.attempts[0].ended!==null);await f.accept(report);
+  board=await f.until(state=>state.reports.length===2&&state.attempts[1].ended!==null);
+  assert.equal(board.attempts[1].session,owner.session,'the eligible worker reuses its persistent native Session');
+  assert.equal(board.attempts[1].worker,attempt.worker);assert.ok(board.attempts[1].baselineAudits.length>0);
+  assert.equal(board.inbox.filter(message=>message.graph?.outcome==='claimed').length,2);
+  await f.accept(board.reports[1]);
+  const graph=await f.get('/api/missions/graph?mission='+f.mission.id);
+  assert.equal(graph.items.length,2);assert.equal(graph.claims.length,2);assert.equal(graph.reports.length,2);
+  assert.ok(graph.items.every(item=>item.state==='accepted'));
+});
+
+test('concurrent claims in one wake create one attempt and operation replay returns the original claim',options,async t=>{
+  const body=`(async()=>{
+const operation_id=require('node:crypto').randomUUID();
+const request={operation_id,action:'task.claim',mission:wake.mission,item:wake.item,actor:c.worker};
+const post=body=>fetch(c.origin+'/api/missions/command',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+const requests=[request,{...request,operation_id:require('node:crypto').randomUUID()}];
+const replies=await Promise.all(requests.map(post));
+const rows=await Promise.all(replies.map(async reply=>({status:reply.status,body:await reply.json()})));
+const successful=rows.find(row=>row.status===200);if(!successful||rows.filter(row=>row.status===200).length!==1)throw Error(JSON.stringify(rows));
+const replay=await post(requests[rows.findIndex(row=>row.status===200)]);
+if(replay.status!==200||JSON.stringify(await replay.json())!==JSON.stringify(successful.body))throw Error('Claim replay changed its outcome');
+fs.writeFileSync('claim-race.json',JSON.stringify(rows));
+const claim=successful.body,artifact=path.resolve('race.md');fs.writeFileSync(artifact,'Exactly one task claim.');
+console.log(command({action:'report.submit',attempt:claim.attempt,summary:'One concurrent claim succeeded.',artifacts:[artifact],limitations:[],checks:[{criterion:'Result checked',result:'passed',evidence:[artifact]}]}));
+})().catch(error=>{console.error(error);process.exitCode=1;});`;
+  const f=await fixture(t,{body});const worker=await f.worker('race');const task=await f.task(['race']);
+  await f.command({action:'task.publish',items:[task.id]});const board=await f.until(state=>state.reports.length===1&&state.attempts[0].ended!==null);
+  assert.equal(board.attempts.length,1);const rows=JSON.parse(await readFile(join(worker.project,'claim-race.json'),'utf8'));
+  assert.deepEqual(rows.map(row=>row.status).sort(),[200,409]);
+});
+
+test('resource overlap and mission parallelism bound wakes without worker polling',options,async t=>{
+  const f=await fixture(t);await f.worker('alpha');await f.worker('beta');await f.worker('gamma');
+  const first=await f.task(['alpha'],{resources:[join(f.demo.project,'shared')]}),second=await f.task(['beta'],{resources:[join(f.demo.project,'shared','child')]}),third=await f.task(['gamma']);
+  await f.command({action:'task.publish',items:[first.id,second.id,third.id]});
+  let board=await f.until(state=>state.reports.length===2&&state.attempts.every(attempt=>attempt.ended!==null));
+  assert.equal(board.attempts.length,2);assert.equal(board.items.find(item=>item.id===second.id).worker,null);
+  assert.match(board.graph.tasks.find(row=>row.item===second.id).reason,/exclusive resources/);
+  const firstAttempt=board.attempts.find(attempt=>attempt.item===first.id);await f.accept(board.reports.find(report=>report.attempt===firstAttempt.id));
+  board=await f.until(state=>state.reports.length===3);assert.equal(board.attempts.length,3);
+});
+
+test('a child ending without a claim leaves a visible blocker and never repeatedly wakes itself',options,async t=>{
+  const f=await fixture(t,{omit:true});await f.worker('idle');const item=await f.task(['idle']);
+  await f.command({action:'task.publish',items:[item.id]});
+  let board=await f.until(state=>state.items[0].blocker!==null);
+  assert.match(board.items[0].blocker,/before claiming/);assert.equal(board.attempts.length,0);
+  assert.equal(board.inbox.filter(message=>message.graph).length,1);assert.equal(board.inbox.find(message=>message.graph).graph.outcome,'unclaimed');
+  await f.command({action:'worker.send',actor:'commander',worker:'idle',text:'Inspect without claiming.'});
+  await f.until(state=>state.workers.find(worker=>worker.id==='idle').ready);
+  board=await f.board();assert.equal(board.inbox.filter(message=>message.graph).length,1);
+  await f.command({action:'task.claim',actor:'idle',mission:f.mission.id,item:item.id},409);
+  await f.command({action:'task.publish',items:[item.id]});
+  board=await f.until(state=>state.inbox.filter(message=>message.graph?.outcome==='unclaimed').length===2);
+  assert.equal(board.attempts.length,0,'republish is explicit, and no fabricated execution attempt is created');
+});
+
+test('paused and reopened graphs require explicit resume and never dispatch automatically on restart',options,async t=>{
+  const f=await fixture(t);await f.worker('restart');const task=await f.task(['restart']);
+  await f.command({action:'mission.pause',mission:f.mission.id});await f.command({action:'task.publish',items:[task.id]});
+  let board=await f.board();assert.equal(board.attempts.length,0);assert.equal(board.inbox.filter(message=>message.graph).length,0);
+  await f.restart();board=await f.board();assert.equal(board.missions[0].state,'paused');assert.equal(board.attempts.length,0);
+  await f.command({action:'mission.resume',mission:f.mission.id});board=await f.until(state=>state.reports.length===1&&state.attempts[0].ended!==null);
+  assert.equal(board.attempts.length,1);
+  await f.restart();board=await f.board();assert.equal(board.missions[0].state,'paused');assert.equal(board.attempts.length,1);
+  assert.equal(board.attempts[0].state,'review','a completed review attempt does not become an uncertain replay');
+});
+
+test('pause during an active wake rejects work without looping and publication waits for that turn to end',options,async t=>{
+  const f=await fixture(t,{holdBeforeClaim:true});await f.worker('paused');const task=await f.task(['paused']);
+  await f.command({action:'task.publish',items:[task.id]});await f.until(()=>f.isHeld());
+  await f.command({action:'worker.close',actor:'commander',worker:'paused',reason:'Still belongs to the graph'},409);
+  await f.command({action:'task.resolve',actor:'paused',item:task.id,outcome:'cancelled',reason:'Foreign authority'},409);
+  await f.command({action:'task.resolve',actor:'commander',item:task.id,outcome:'cancelled',reason:'Active wake'},409);
+  await f.command({action:'mission.pause',mission:f.mission.id});
+  const claim=await f.command({action:'task.claim',actor:'paused',mission:f.mission.id,item:task.id});
+  assert.equal(claim.claimed,false);assert.match(claim.reason,/paused/);
+  await f.command({action:'task.publish',items:[task.id]},409);
+  f.release();const board=await f.until(state=>state.workers.find(worker=>worker.id==='paused').ready);
+  assert.equal(board.attempts.length,0);assert.equal(board.inbox.filter(message=>message.graph).length,1);
+});
+
+test('restart before claim records an interrupted wake and requires inspection instead of replay',options,async t=>{
+  const f=await fixture(t,{holdBeforeClaim:true});await f.worker('interrupted');const task=await f.task(['interrupted']);
+  await f.command({action:'task.publish',items:[task.id]});await f.until(()=>f.isHeld());
+  await f.restart(true);f.release();let board=await f.board();
+  assert.equal(board.missions[0].state,'paused');assert.equal(board.attempts.length,0);
+  assert.match(board.items[0].blocker,/restarted before the child claimed/);
+  assert.equal(board.inbox.find(message=>message.graph).graph.outcome,'interrupted');
+  await f.command({action:'mission.resume',mission:f.mission.id});board=await f.board();
+  assert.equal(board.inbox.filter(message=>message.graph).length,1);assert.equal(board.attempts.length,0);
+});
+
+test('restart after claim preserves unknown ownership and submitted evidence without automatic redispatch',options,async t=>{
+  const f=await fixture(t,{holdAfterReport:true});await f.worker('claimed');const task=await f.task(['claimed']);
+  await f.command({action:'task.publish',items:[task.id]});await f.until(state=>state.reports.length===1&&f.isHeld());
+  await f.restart(true);f.release();const board=await f.board();
+  assert.equal(board.attempts.length,1);assert.equal(board.attempts[0].state,'unknown');assert.equal(board.items[0].state,'unknown');
+  assert.equal(board.reports.length,1);assert.equal(board.reports[0].decision,'pending');
+  await f.command({action:'task.publish',items:[task.id]},409);
+  await f.command({action:'report.review',report:board.reports[0].id,decision:'accepted',review:'Unconfirmed turn'},409);
+});
+
+test('uncertain wake delivery requires explicit inspected resolution before the worker can be reused',options,async t=>{
+  const f=await fixture(t,{failWake:true});await f.worker('recoverable');const task=await f.task(['recoverable']);
+  await f.command({action:'task.publish',items:[task.id]});let board=await f.until(state=>state.items[0].blocker!==null);
+  const message=board.inbox.find(row=>row.graph);assert.equal(message.state,'unknown');assert.equal(message.graph.outcome,'unclaimed');
+  await f.command({action:'message.cancel',actor:'commander',message:message.id,reason:'Cannot discard uncertainty'},409);
+  await f.command({action:'message.resolve',actor:'recoverable',message:message.id,reason:'Not the main Session'},409);
+  await f.command({action:'task.publish',items:[task.id]},409);board=await f.board();assert.equal(board.inbox.filter(row=>row.graph).length,1);
+  await f.command({action:'message.resolve',actor:'commander',message:message.id,reason:'Inspected native Session: preparation failed before any graph work.'});
+  await f.command({action:'task.publish',items:[task.id]});board=await f.until(state=>state.reports.length===1&&state.attempts[0].ended!==null);
+  const original=board.inbox.find(row=>row.id===message.id);assert.equal(original.state,'unknown');assert.match(original.graph.resolution,/Inspected native Session/);
+  assert.equal(board.attempts.length,1);assert.equal(board.inbox.filter(row=>row.graph).length,2);
+});
+
+test('report submission retains a parallelism slot until the native turn actually ends',options,async t=>{
+  const f=await fixture(t,{parallelism:1,holdAfterReport:true});await f.worker('first');await f.worker('second');
+  const first=await f.task(['first']),second=await f.task(['second']);await f.command({action:'task.publish',items:[first.id,second.id]});
+  let board=await f.until(state=>state.reports.length===1&&f.isHeld());assert.equal(board.attempts[0].ended,null);
+  assert.equal(board.inbox.filter(message=>message.graph).length,1,'a submitted report still owns its active native slot');
+  assert.match(board.graph.tasks.find(row=>row.item===second.id).reason,/parallelism/);
+  f.release();board=await f.until(state=>state.reports.length===2&&state.attempts[1].ended!==null);
+  assert.equal(board.attempts.length,2);assert.equal(board.reports[0].decision,'pending','independent work needs capacity, not unrelated report acceptance');
+});
+
+test('a returned pooled task can move to an idle child while its previous owner works elsewhere',options,async t=>{
+  let unrelatedId;
+  const f=await fixture(t,{holdAfterReport:result=>unrelatedId!==undefined&&result.output.includes(unrelatedId)});
+  await f.worker('previous');await f.worker('available');
+  const returned=await f.task(['previous','available']);await f.command({action:'task.publish',items:[returned.id]});
+  let board=await f.until(state=>state.reports.length===1&&state.attempts[0].ended!==null);
+  const original=board.attempts[0];assert.equal(original.worker,'previous');
+  await f.command({action:'report.review',actor:'commander',report:board.reports[0].id,decision:'returned',review:'An independent child must add the missing verification.'});
+  const unrelated=await f.task(['previous'],{title:'Unrelated verification'});unrelatedId=unrelated.id;
+  await f.command({action:'task.publish',items:[unrelated.id]});
+  board=await f.until(state=>state.reports.length===2&&f.isHeld());
+  assert.equal(board.attempts.find(attempt=>attempt.item===unrelated.id).ended,null);
+  assert.equal(board.workers.find(worker=>worker.id==='previous').ready,false);
+  await f.command({action:'task.publish',items:[returned.id]});
+  board=await f.until(state=>state.attempts.some(attempt=>attempt.item===returned.id&&attempt.worker==='available'&&attempt.ended!==null));
+  const attempts=board.attempts.filter(attempt=>attempt.item===returned.id);
+  assert.equal(attempts.length,2);assert.equal(attempts[0].id,original.id);assert.equal(attempts[0].state,'failed');
+  assert.equal(attempts[1].worker,'available');assert.equal(attempts[1].state,'review');
+  assert.equal(board.attempts.find(attempt=>attempt.item===unrelated.id).ended,null,'the unrelated native turn remains active');
+  f.release();await f.until(state=>state.attempts.every(attempt=>attempt.ended!==null));
+});

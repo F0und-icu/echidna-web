@@ -120,6 +120,20 @@ If a child’s default configuration cannot be synchronized, its error remains v
 
 [Task map](readme/command-map.png) · [Main conversation](command-main-session.png) · [Child Session](command-sessions.png) · [Results](command-results.png) · [Memory](command-memory.png) · [Command output](command-output.png) · [Sent prompts](command-requests.png) · [Scoped pages](command-navigation.png) · [Mobile](command-mobile.png)
 
+The main Session plans a shared dependency graph, designs a small pool of child
+personas and methods, chooses their models, then publishes the nodes. Eligible
+children are woken to read and claim work from that single graph. Each claim
+executes one task and submits a report; the main Session's acceptance unlocks
+dependent nodes automatically. Children reuse their Sessions and memory without
+idle model polling or one manual dispatch message per node. The main model and
+effort remain your selection. [Protocol and diagrams →](task-graph.md)
+
+The **Session pool** strip opens each child's conversation or memory. It scrolls
+independently of the map so more identities do not shrink the task graph. Task
+nodes show readiness, waiting reasons, claims and reports; the task inspector
+links dependencies and the actual attempt's historical conversation. Icon chips
+highlight ready, working, review, waiting and completed work.
+
 The **Recent sessions** tree keeps the main commander above its child Sessions.
 Click a child to switch readers; **Main conversation** returns to the commander
 and preserves its unsent draft. User messages go through the main Session;
@@ -199,13 +213,23 @@ the grid. On narrow screens the cards use a scrollable single column.
 Result files show their relative paths to distinguish repeated names, and
 JavaScript `.mjs` / `.cjs` results support text previews.
 
-The map uses a hexagonal commander, circular Session nodes, diamond tasks,
-document-shaped reports and layered memory nodes. Worker territories and typed
-arrows show dispatch, dependencies and outputs. Drag the canvas or individual
-nodes, scroll or use the zoom buttons, and select **Fit view** to see the whole mission.
-The minimap recenters the view. Arrow keys pan; `+` / `−` zoom and `0` fits.
-Status highlighting, node positions and the camera survive live refreshes;
-arrangement is a browser view and does not change task assignments.
+Task Map combines the shared task graph with its reusable Session pool. Task
+cards show status, ownership, readiness and report checks in dependency-depth
+lanes. A hexagonal main Session, document-shaped reports and layered memory
+nodes retain the map's visual landmarks. Select a task to highlight upstream
+and downstream work and its eligible or owning children; select a Session to
+highlight its owned and eligible tasks. The inspector links prerequisites,
+dependants, the actual Attempt conversation and its report.
+
+Search tasks and use **Next** or Enter to visit matches. **Active** selects and
+centers current work; **Selection** locates the selected node. Large graphs
+open at a readable scale; **Fit overview** shows the whole mission. Drag the
+canvas or individual nodes, scroll or use zoom buttons. Wider canvases include
+a minimap for navigation. Arrow keys pan; `+` / `−` zoom, `0` fits and `F` focuses
+active work. Status highlighting uses icon buttons. Node positions, camera and
+the Session pool's horizontal scroll survive live refreshes. Arrangement is a
+browser view and does not change task assignments; displayed progress comes
+from actual states and acceptance, without estimated completion percentages.
 
 Session output uses the same conversation renderer as Overview: Markdown replies,
 grouped Activity, expandable commands, separate stdout/stderr and exit codes,

@@ -2,7 +2,8 @@
 
 Read `command-context.json` in your execution Project for the absolute Node/CLI
 argv, current workspace endpoint, worker ID and source project. Use run_command
-with that argv. Append `status` for the compact board, `help` for this interface,
+with that argv. Append `graph --mission ID` for the compact task graph,
+`status` for the full board, `help` for this interface,
 or `command --file /absolute/command.json` for a mutation. Do not invent native
 Echidna slash commands for coordination.
 This guide is loaded as an Agent method. Use the control CLI's `help` command to
@@ -20,12 +21,26 @@ Actions and fields (strings unless indicated):
   Agent-originated creation requires both persona and methods unless it reuses
   an existing definition. Design expertise/style/boundaries in persona and the
   procedure/checks/reporting/escalation rules in methods before model selection.
-- `task.create`: mission, title, objective, worker; inputs, acceptance,
+- `task.create`: mission, title, objective; either `workers` (nonempty array of
+  eligible child IDs for pooled work) or `worker` (one explicitly assigned child).
+  Use pooled tasks for the ordinary shared-graph workflow. Provide inputs, acceptance,
   dependencies and resources (string arrays). Acceptance must not be empty.
   Resources name exclusive writable files/directories or devices. Use absolute
   file paths. Dependencies contain existing work-item IDs in this mission.
+- `task.publish`: items (nonempty array of exact pooled task IDs). Validate and
+  publish the batch together. The host wakes eligible idle workers only when
+  dependencies, resources and the parallelism limit permit work. Queued nodes
+  remain in the same durable task graph until claimed. Failed/cancelled tasks
+  need explicit republication after inspection; unknown execution is never retried.
+- `task.claim`: mission; optional item (the exact node named in the wake). Child only, during its active graph-wake
+  turn. Atomically claim the reserved eligible node and return `claimed:true` with
+  task, attempt and sourceProject. A `claimed:false` reply means no task was
+  granted: end the turn without polling or executing. Claim at most one node
+  per wake, then submit its report and end. Only the host may wake workers; do
+  not send yourself follow-up inputs or change your own model/persona to gain work.
 - `task.dispatch`: item; optional new_session (boolean). Accepted dependencies,
-  free resources and the mission's parallelism determine when it starts.
+  free resources and the mission's parallelism determine when it starts. This
+  existing path is for an explicitly assigned task, not a pooled graph node.
 - `worker.send`: worker, text. While busy the message is queued until the next
   input boundary. It is not applied to a running sample.
   Pending native controls (exact `/resume`, `/context`, `/agent reload`) run first,
@@ -72,6 +87,15 @@ Actions and fields (strings unless indicated):
   Read status first and cancel only a message whose instruction is obsolete;
   this does not cancel a task or erase a previous delivery. The commander may
   discard its own stale automated notifications after checking current facts.
+- `message.resolve`: message (exact graph-wake message ID), reason. Commander
+  or operator only. After inspecting the stopped/disconnected child's actual
+  Session and effects, explicitly resolve an uncertain graph wake that never
+  claimed a task. The host refuses an active turn or a claimed wake. Original
+  unknown delivery remains recorded with the inspection reason; it is not
+  relabeled sent or cancelled. This releases the delivery blocker only. Inspect
+  the task, recover the native Session if required, then explicitly task.publish
+  when another attempt is justified. This command cannot resolve ordinary user
+  messages or an unknown claimed execution; use existing task.resolve for that.
 - `worker.configure`: worker, selection (the same model picker edit returned by
   `worker.settings`), preserving both revision and resourcesRevision. Changes while
   busy apply after normal task completion and before the next input.
@@ -143,6 +167,39 @@ projection; reports reference native Session facts. `inspect --worker ID
 [--session ID]` reads active or historical Session content without switching it.
 Status includes the latest 100 durable events. Wait returns at most 100 events
 after the supplied cursor; continue from its returned cursor to read history.
+
+## Shared task graph
+
+The main Session plans a dependency DAG, designs and configures a few persistent
+children, creates pooled nodes, then publishes them once. Children inspect the
+same graph and claim work. Task, claim/attempt, report and acceptance facts live
+in the existing coordinator store; do not duplicate them in a file-based queue.
+Graph reads are derived current views, not another authority. Published nodes
+unlock only after dependencies are accepted; report submission alone is not
+acceptance. An idle worker can reuse its Session for later nodes without being
+recreated. No model-powered idle polling is required.
+
+Example envelopes (replace all IDs with values returned by control commands):
+
+```json
+{"operation_id":"plan-node-1","action":"task.create","mission":"mission-id","title":"Inspect inputs","objective":"Produce the specified inventory.","workers":["reader","reviewer"],"inputs":["/absolute/input"],"acceptance":["Inventory checked against input"],"dependencies":[],"resources":["/absolute/inventory.md"]}
+```
+
+```json
+{"operation_id":"publish-plan-1","action":"task.publish","items":["task-id-1","task-id-2"]}
+```
+
+```json
+{"operation_id":"claim-wake-1","action":"task.claim","mission":"mission-id"}
+```
+
+After publication the commander ends its turn and reviews reports when woken.
+After acceptance, eligible dependent work wakes automatically. Returned work
+needs an explicit corrected publication. A wake that ends without a claim or
+loses its process becomes a visible blocker, not an endless re-wake loop. The
+commander inspects it before republishing. Pause holds new claims and wakes;
+restart stays paused and never replays unknown work. Existing operation IDs,
+resource locks, native stop/recovery and report evidence rules still apply.
 
 ## Reclaim child Sessions
 

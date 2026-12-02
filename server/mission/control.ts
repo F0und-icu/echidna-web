@@ -21,7 +21,8 @@ async function main() {
     if(values.session)query.set('session',values.session);
     path+='/inspect?'+query;
   } else if(action==='help') path+='/help';
-  else if(action!=='status') throw new Error('Use status, command, wait, inspect or help.');
+  else if(action==='graph')path+='/graph'+(values.mission?'?'+new URLSearchParams({mission:values.mission}):'');
+  else if(action!=='status') throw new Error('Use status, graph, command, wait, inspect or help.');
   const response=await fetch(context.origin+path,body?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)}:undefined);
   const result=await response.json();
   if(!response.ok) throw new Error((result as {error:string}).error);

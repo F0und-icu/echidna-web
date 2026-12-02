@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict';
+import type {Page} from 'playwright-core';
+import type {MissionSnapshot,WorkItem} from '../../shared/mission.js';
+import {screenshot} from './support.ts';
+
+/** Graph presentation uses coordinator facts; this fixture performs no mutations. */
+export async function missionGraphChecks(workspace:Page,screenshots?:string) {
+  const fixture:MissionSnapshot=await(await workspace.request.get('/api/missions')).json();
+  const mission=fixture.missions.at(-1)!,original=fixture.items.find(item=>item.mission===mission.id&&item.state==='accepted')!;
+  const attempt=fixture.attempts.findLast(attempt=>attempt.item===original.id)!,worker=fixture.workers.find(worker=>worker.id===attempt.worker)!;
+  const idle=fixture.workers.find(candidate=>!candidate.commander&&candidate.id!==worker.id)!;
+  const oldSession=attempt.session!,currentSession='graph-current-session';
+  worker.sessions.push(currentSession);worker.session=currentSession;worker.sessionStates[currentSession]='active';worker.connected=true;worker.ready=false;
+  idle.connected=true;idle.ready=true;
+  const task=(id:string,title:string,dependencies:string[],state:WorkItem['state']='queued',owner:string|null=null):WorkItem=>({
+    ...original,id,title,objective:'## Shared graph task\n\nRead the graph, claim work, and submit a report.',dependencies,state,worker:owner,
+    eligibleWorkers:[worker.id,idle.id],blocker:null,dispatched:true,
+  });
+  const completed={...original,dependencies:[]};
+  const waiting=task('graph-waiting','Verify the implementation',['graph-ready']),ready=task('graph-ready','Implement the change',[completed.id]);
+  const running=task('graph-running','Inspect the workspace',[],'running',worker.id);
+  // Dependants deliberately precede their prerequisite in the snapshot.
+  fixture.missions=[{...mission,state:'active',report:null}];fixture.items=[waiting,ready,running,completed];
+  fixture.attempts=fixture.attempts.filter(row=>row.item===completed.id);
+  fixture.graph={revision:fixture.revision,tasks:[
+    {item:waiting.id,ready:false,reason:'Waiting for Implement the change to be accepted.',dependencies:[ready.id]},
+    {item:ready.id,ready:true,reason:null,dependencies:[]},
+    {item:running.id,ready:false,reason:'Claimed by '+worker.name,dependencies:[]},
+    {item:completed.id,ready:false,reason:'Accepted',dependencies:[]},
+  ],workers:[{worker:worker.id,state:'working',item:running.id},{worker:idle.id,state:'idle',item:null}]};
+  const context=await workspace.context().browser()!.newContext({baseURL:new URL(workspace.url()).origin,viewport:{width:1672,height:941}});
+  const page=await context.newPage(),errors:string[]=[],inspected:string[]=[];let mutations=0;
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',request=>{if(!['GET','HEAD'].includes(request.method()))mutations++;});
+  try {
+    await page.route('**/api/missions',route=>route.fulfill({json:fixture}));
+    await page.route('**/api/missions/command',route=>route.fulfill({status:400,json:{error:'Graph presentation is read-only.'}}));
+    await page.route(url=>url.pathname==='/api/missions/inspect',route=>{
+      const query=new URL(route.request().url()).searchParams;inspected.push(query.get('session')!);
+      return route.fulfill({json:{messages:[
+        {role:'user',text:'[Echidna graph wake; not a new operator instruction]\n{"mission":"fixture","item":"fixture-node"}',time:null,state:null},
+        {role:'assistant',text:'## Task output\n\nConversation for **'+query.get('session')+'**.',time:null,state:null},
+      ]}});
+    });
+    await page.goto('/missions?mission='+mission.id);
+    const map=page.locator('.mission-map'),detail=page.locator('.mission-detail');
+    await map.locator('.mission-task[data-task=graph-ready]').waitFor();
+    await page.getByRole('button',{name:'Maximize Task map',exact:true}).click();
+    await page.getByRole('button',{name:'Fit map',exact:true}).click();
+    assert.equal(await map.locator('select').count(),0,'graph controls use icon chips');
+    assert.equal(await map.locator('.mission-task').count(),4,'unclaimed nodes stay in the graph');
+    const workerNode=map.locator(`.mission-pool-worker[data-key="worker:${idle.id}"]`);
+    assert.match(await workerNode.innerText(),/Idle · ready to claim/,'an idle worker with no assigned tasks remains visible');
+    assert.equal(await map.locator('.mission-edges path[data-kind=dependency]').count(),2);
+    const x=async(id:string)=>Number((await map.locator(`.mission-task[data-task="${id}"]`).getAttribute('transform'))!.match(/translate\(([^ ]+)/)![1]);
+    assert.ok(await x(waiting.id)>await x(ready.id),'dependency depth does not depend on snapshot order');
+    const readyCard=map.locator(`.mission-task[data-task="${ready.id}"]`),waitingCard=map.locator(`.mission-task[data-task="${waiting.id}"]`);
+    assert.match(await readyCard.locator('.mission-task-title').allTextContents().then(lines=>lines.join(' ')),/Implement the change/);
+    assert.match(await readyCard.locator('.mission-task-owner').textContent()??'',/Unclaimed/);
+    await readyCard.press('Enter');
+    assert.equal(await readyCard.getAttribute('data-relation'),'selected');
+    assert.equal(await map.locator(`.mission-task[data-task="${completed.id}"]`).getAttribute('data-relation'),'upstream');
+    assert.equal(await waitingCard.getAttribute('data-relation'),'downstream');
+    assert.equal(await map.locator('.mission-task.is-muted').count(),1,'only the unrelated branch is muted');
+    assert.equal(await map.locator('.mission-edges path[data-kind=dependency][data-related=true]').count(),2);
+    assert.equal(await map.locator('.mission-pool-card[data-relation=eligible]').count(),2,'unclaimed task highlights its configured eligible pool');
+    await workerNode.click();
+    assert.equal(await readyCard.getAttribute('data-relation'),'eligible');
+    assert.equal(await waitingCard.getAttribute('data-relation'),'eligible');
+    assert.equal(await map.locator(`.mission-task[data-task="${running.id}"]`).getAttribute('data-relation'),null,'another worker’s claim is not available to this child');
+    await map.locator(`.mission-pool-worker[data-key="worker:${worker.id}"]`).click();
+    assert.equal(await map.locator(`.mission-task[data-task="${running.id}"]`).getAttribute('data-relation'),'owned');
+    await page.keyboard.press('Escape');
+    await page.getByRole('button',{name:'Highlight ready tasks',exact:true}).click();
+    assert.equal(await map.locator('.mission-task:not(.is-dimmed)').count(),1);
+    assert.equal(await map.locator('.mission-task:not(.is-dimmed)').getAttribute('data-task'),ready.id);
+    assert.equal(await page.getByRole('button',{name:'Highlight ready tasks',exact:true}).getAttribute('aria-pressed'),'true');
+    await page.getByRole('button',{name:'Highlight all tasks',exact:true}).click();
+    const search=page.getByRole('searchbox',{name:'Search tasks',exact:true});
+    await page.getByRole('button',{name:'Highlight running tasks',exact:true}).click();
+    await search.fill('implementation');
+    await page.getByRole('button',{name:'Next matching task',exact:true}).click();
+    assert.equal(await waitingCard.getAttribute('aria-pressed'),'true','search locates and selects the matching task');
+    assert.equal(await waitingCard.evaluate(element=>element.classList.contains('is-dimmed')),false,'search reveals results outside the previous status filter');
+    assert.match(await map.locator('.mission-map-search-count').textContent()??'',/1/);
+    await search.fill('not-present-in-graph');
+    assert.match(await map.locator('.mission-map-search-count').textContent()??'',/0/);
+    assert.equal(await page.getByRole('button',{name:'Next matching task',exact:true}).isDisabled(),true);
+    await search.fill('');
+    await page.keyboard.press('Escape');
+    const maximizeMap=page.getByRole('button',{name:'Maximize Task map',exact:true});
+    if(await maximizeMap.isVisible())await maximizeMap.click();
+    await page.getByRole('button',{name:'Fit map',exact:true}).click();
+    await screenshot(page,screenshots,'mission-shared-task-graph.png');
+    const beforePool=await map.locator('.mission-map-zoom').textContent();
+    for(let index=0;index<10;index++)fixture.workers.push({...idle,id:'graph-extra-'+index,name:'Reusable specialist '+(index+1),session:null,sessions:[],sessionStates:{},connected:false,ready:false,settings:null});
+    const poolRefresh=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await poolRefresh;
+    await map.locator('.mission-pool-worker').nth(11).waitFor();
+    await page.getByRole('button',{name:'Fit map',exact:true}).click();
+    assert.equal(await map.locator('.mission-map-zoom').textContent(),beforePool,'a pool of 12 workers does not shrink the task graph');
+    assert.ok(await map.locator('.mission-worker-pool').evaluate(element=>element.scrollWidth>element.clientWidth),'extra identities remain reachable in the compact pool strip');
+    const pool=map.locator('.mission-worker-pool'),scrolled=await pool.evaluate(element=>{element.scrollLeft=element.scrollWidth-element.clientWidth;return element.scrollLeft;});
+    assert.ok(scrolled>0);
+    const scrolledRefresh=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await scrolledRefresh;
+    assert.equal(await pool.evaluate(element=>element.scrollLeft),scrolled,'live updates retain access to the scrolled child pool');
+    await pool.evaluate(element=>{element.scrollLeft=0;});
+    await screenshot(page,screenshots,'mission-shared-task-graph-pool-12.png');
+    await page.getByRole('button',{name:'Restore Task map',exact:true}).click();
+    await page.getByRole('button',{name:'Fit map',exact:true}).click();
+    await map.locator(`.mission-task[data-task="${waiting.id}"]`).click();
+    await detail.getByText('Waiting for Implement the change to be accepted.',{exact:true}).waitFor();
+    assert.equal(await detail.getByRole('button',{name:'View conversation',exact:true}).count(),0,'unclaimed work does not open an unrelated Session');
+    await detail.getByRole('button').filter({hasText:ready.title}).click();
+    await detail.locator('h3').filter({hasText:ready.title}).waitFor();
+    assert.equal(await detail.locator('.mission-task-readiness').innerText(),'Ready to claim');
+    assert.deepEqual(await detail.locator('.mission-task-stages li').evaluateAll(stages=>stages.map(stage=>stage.getAttribute('data-observed'))),['true','false','false','false'],'publication does not fabricate a claim, report or acceptance');
+    assert.equal(await detail.locator('.mission-prose h2').innerText(),'Shared graph task','task instructions retain Markdown rendering');
+    const priorReport=fixture.reports.find(report=>report.id===attempt.report)!;
+    fixture.attempts.push({...attempt,id:'graph-prior-attempt',item:ready.id,state:'failed',report:'graph-prior-report'});
+    fixture.reports.push({...priorReport,id:'graph-prior-report',attempt:'graph-prior-attempt',decision:'returned',review:'Correct the earlier result before acceptance.'});
+    const returnedRefresh=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await returnedRefresh;
+    await detail.getByText('Correct the earlier result before acceptance.',{exact:true}).waitFor();
+    assert.deepEqual(await detail.locator('.mission-task-stages li').evaluateAll(stages=>stages.map(stage=>stage.getAttribute('data-observed'))),['true','false','false','false'],'an old returned attempt does not claim or report the newly queued attempt');
+    await detail.getByRole('button',{name:'Locate on map',exact:true}).click();
+    assert.equal(await readyCard.getAttribute('aria-pressed'),'true');
+    await detail.getByRole('button').filter({hasText:waiting.title}).click();
+    await detail.locator('h3').filter({hasText:waiting.title}).waitFor();
+    await detail.getByRole('button').filter({hasText:ready.title}).click();
+    fixture.graph.tasks.find(task=>task.item===ready.id)!.ready=false;
+    fixture.graph.tasks.find(task=>task.item===ready.id)!.reason='Waiting for the shared workspace.';
+    const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await refreshed;
+    await detail.getByText('Waiting for the shared workspace.',{exact:true}).waitFor();
+    assert.equal(await map.locator(`.mission-task[data-task="${ready.id}"]`).getAttribute('data-phase'),'waiting','readiness refreshes from the graph projection');
+    await map.locator(`.mission-task[data-task="${completed.id}"]`).press('Enter');
+    assert.deepEqual(await detail.locator('.mission-task-stages li').evaluateAll(stages=>stages.map(stage=>stage.getAttribute('data-observed'))),['true','true','true','true']);
+    await detail.getByRole('button',{name:'View report',exact:true}).click();
+    await detail.locator('[role=tab][aria-selected=true]').filter({hasText:'Results'}).waitFor();
+    await map.locator(`.mission-task[data-task="${completed.id}"]`).press('Enter');
+    await detail.getByRole('button',{name:'View conversation',exact:true}).click();
+    await detail.locator('.mission-transcript strong').filter({hasText:oldSession}).waitFor();
+    const wake=detail.locator('.mission-handoff');
+    assert.equal(await wake.locator('summary').innerText(),'Graph work available · original handoff');
+    assert.equal(await wake.evaluate(element=>(element as HTMLDetailsElement).open),false,'graph wake envelopes do not bury child output');
+    await wake.locator('summary').click();
+    assert.match(await wake.locator('pre').innerText(),/"item":"fixture-node"/,'the original host input remains available');
+    assert.equal(await page.getByRole('button',{name:'Session history',exact:true}).getAttribute('data-session'),oldSession,'task output opens its actual attempt, not the worker’s newest Session');
+    assert.ok(inspected.includes(oldSession));
+    await page.setViewportSize({width:390,height:844});
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert.ok(await map.evaluate(element=>element.scrollWidth<=element.clientWidth),'graph chips fit the mobile panel');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'graph view does not widen the mobile page');
+    await screenshot(page,screenshots,'mission-shared-task-graph-mobile.png');
+    assert.equal(mutations,0);assert.deepEqual(errors,[]);
+  }finally{await context.close();}
+  await largeGraphChecks(workspace,fixture,screenshots);
+}
+
+/** A dense saved mission must open at a readable scale, not fit 100 labels into a thumbnail. */
+async function largeGraphChecks(workspace:Page,source:MissionSnapshot,screenshots?:string) {
+  const fixture=structuredClone(source),mission=fixture.missions[0],template=fixture.items[0];
+  const sourceAttempt=fixture.attempts[0],sourceReport=fixture.reports.find(report=>report.id===sourceAttempt.report)!;
+  const worker=fixture.workers.find(worker=>!worker.commander)!;
+  fixture.items=Array.from({length:100},(_,index):WorkItem=>({
+    ...template,id:'dense-'+index,title:index===55?'Active integration check':'Task '+String(index+1).padStart(3,'0')+' · verify bounded deliverable',
+    dependencies:index<10?[]:['dense-'+(index-10)],state:index<50?'accepted':index===55?'running':'queued',
+    worker:index<50||index===55?worker.id:null,blocker:null,
+  }));
+  fixture.attempts=fixture.items.filter(task=>['accepted','running'].includes(task.state)).map(task=>({...sourceAttempt,
+    id:'attempt-'+task.id,item:task.id,worker:worker.id,state:task.state,session:task.state==='running'?worker.session:sourceAttempt.session,
+    ended:task.state==='running'?null:sourceAttempt.ended,report:task.state==='accepted'?'report-'+task.id:null,
+  }));
+  fixture.reports=fixture.attempts.filter(attempt=>attempt.report!==null).map(attempt=>({...sourceReport,id:attempt.report!,attempt:attempt.id}));
+  fixture.graph={revision:fixture.revision,tasks:fixture.items.map(task=>{
+    const dependencies=task.dependencies.filter(id=>fixture.items.find(task=>task.id===id)!.state!=='accepted'),ready=task.state==='queued'&&!dependencies.length;
+    return {item:task.id,ready,reason:ready?null:task.state==='running'?'Claimed by '+worker.name:task.state==='accepted'?'Accepted':'Waiting for accepted dependencies.',dependencies};
+  }),workers:[{worker:worker.id,state:'working',item:'dense-55'}]};
+  const context=await workspace.context().browser()!.newContext({baseURL:new URL(workspace.url()).origin,viewport:{width:1672,height:941},reducedMotion:'reduce'});
+  const page=await context.newPage(),errors:string[]=[],writes:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',request=>{if(!['GET','HEAD'].includes(request.method()))writes.push(request.method()+' '+request.url());});
+  try {
+    await page.route('**/api/missions',route=>route.fulfill({json:fixture}));
+    await page.route('**/api/missions/command',route=>route.fulfill({status:400,json:{error:'Read-only graph fixture.'}}));
+    await page.goto('/missions?mission='+mission.id);
+    const map=page.locator('.mission-map'),active=map.locator('.mission-task[data-task="dense-55"]');
+    await active.waitFor();
+    assert.equal(await map.locator('.mission-task').count(),100);
+    const readability=await active.evaluate(element=>{
+      const title=element.querySelector('.mission-task-title')!,card=element.querySelector('.mission-task-card')!;
+      return {font:parseFloat(getComputedStyle(title).fontSize)*Math.abs((element as SVGGElement).getScreenCTM()!.a),width:card.getBoundingClientRect().width};
+    });
+    assert.ok(readability.font>=11.9,JSON.stringify(readability));
+    assert.ok(readability.width>=180,JSON.stringify(readability));
+    await page.getByRole('button',{name:'Focus active tasks',exact:true}).click();
+    const activeBox=(await active.locator('.mission-task-card').boundingBox())!,stage=(await map.locator('.mission-map-stage').boundingBox())!;
+    assert.ok(activeBox.x>=stage.x-1&&activeBox.x+activeBox.width<=stage.x+stage.width+1,'active task is horizontally visible');
+    assert.ok(activeBox.y>=stage.y-1&&activeBox.y+activeBox.height<=stage.y+stage.height+1,'active task is vertically visible');
+    await screenshot(page,screenshots,'mission-task-map-dense-readable.png');
+    const search=page.getByRole('searchbox',{name:'Search tasks',exact:true});
+    await search.fill('Task 100');await page.getByRole('button',{name:'Next matching task',exact:true}).click();
+    const last=map.locator('.mission-task[data-task="dense-99"]');
+    assert.equal(await last.getAttribute('aria-pressed'),'true');
+    await page.getByRole('button',{name:'Focus selection',exact:true}).click();
+    const camera=await map.locator('.mission-world').getAttribute('transform');
+    const refreshed=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await refreshed;
+    assert.equal(await map.locator('.mission-world').getAttribute('transform'),camera,'live snapshots do not refit a dense graph');
+    await page.getByRole('button',{name:'Fit map',exact:true}).click();
+    assert.ok(Number.parseInt(await map.locator('.mission-map-zoom').innerText())<75,'full overview remains an explicit action');
+    await search.fill('');
+    await page.setViewportSize({width:390,height:844});
+    await page.getByRole('button',{name:'Highlight done tasks',exact:true}).click();
+    await page.getByRole('button',{name:'Focus active tasks',exact:true}).click();
+    assert.equal(await active.getAttribute('data-relation'),'selected','active focus replaces an unrelated previous selection');
+    assert.equal(await active.evaluate(element=>element.classList.contains('is-muted')||element.classList.contains('is-dimmed')),false,'active focus clears conflicting path and status dimming');
+    assert.ok((await active.locator('.mission-task-card').boundingBox())!.width>=180,'mobile focus keeps task cards readable');
+    assert.ok(await map.evaluate(element=>element.scrollWidth<=element.clientWidth),'dense map controls fit the mobile panel');
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'dense graph does not widen the page');
+    assert.ok(await map.locator('.mission-edges path[data-active=true]').evaluateAll(elements=>elements.every(element=>getComputedStyle(element).animationName==='none')),'reduced-motion preference suppresses moving connectors');
+    await screenshot(page,screenshots,'mission-task-map-dense-mobile.png');
+    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+  }finally{await context.close();}
+}

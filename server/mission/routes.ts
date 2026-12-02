@@ -38,6 +38,7 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
     service(request).request(text(request.query.worker,'a worker ID'),text(request.query.session,'a Session ID'),text(request.query.id,'a request ID'))
       ?? reply.code(404).send({error:'No request record belongs to this Session.'}));
   app.get('/api/missions',request=>service(request).snapshot());
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/graph',request=>service(request).graph(optionalText(request.query.mission,'a mission ID')));
   app.get('/api/missions/sidebar',request=>service(request).sidebar());
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID'),
     optionalText(request.query.worker,'a worker ID'),catalogRefresh(request.query.refresh)));

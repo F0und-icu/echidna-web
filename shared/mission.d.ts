@@ -13,7 +13,8 @@ export interface Worker {
 }
 export interface WorkItem {
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
-  dependencies:string[]; resources:string[]; worker:string; state:WorkState; dispatched:boolean; blocker:string|null; created:string;
+  dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
+  state:WorkState; dispatched:boolean; blocker:string|null; created:string;
 }
 export interface Attempt {
   id:string; item:string; worker:string; session:string | null; state:WorkState; started:string; ended:string | null;
@@ -39,7 +40,13 @@ export interface Evaluation {
   candidateMetrics:{accepted:boolean; elapsedMs:number | null; reports:number; tokens:number};
 }
 export interface MissionEvent {sequence:number; time:string; mission:string | null; worker:string | null; item:string | null; kind:string; text:string}
-export interface InboxMessage {id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string}
+export interface InboxMessage {
+  id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string;
+  graph?:{mission:string;item:string;outcome?:'claimed'|'unclaimed'|'interrupted';resolution?:string};
+}
+export interface GraphTask {item:string;ready:boolean;reason:string|null;dependencies:string[]}
+export interface GraphWorker {worker:string;state:'idle'|'waking'|'working'|'review'|'blocked'|'disconnected';item:string|null}
+export interface TaskGraph {revision:number;tasks:GraphTask[];workers:GraphWorker[]}
 export interface MissionData {
   missions:Mission[]; workers:Worker[]; items:WorkItem[]; attempts:Attempt[]; reports:Report[];
   lessons:Lesson[]; evaluations:Evaluation[]; inbox:InboxMessage[];
@@ -52,5 +59,6 @@ export type SidebarWorker=Pick<WorkerView,'id'|'name'|'purpose'|'commander'|'ses
 export interface MissionSidebar { workers:SidebarWorker[] }
 export interface MissionSnapshot extends Omit<MissionData, 'workers'> {
   workers:WorkerView[]; revision:number; events:MissionEvent[]; sourceProject:string; controlCommand:string[]; defaults:ComposerSettings;
+  graph?:TaskGraph;
 }
 export interface MissionCommand {operation_id:string; action:string; [key:string]:unknown}

@@ -988,3 +988,121 @@ no existing user Session was deleted and no model request was made. Evidence:
 Native verification is composed coverage (1,311 unique passes, four ignored):
 one whole-run fixture timeout passed alone unchanged and remains recorded as
 an original failure, not a clean full invocation.
+
+## 2026-12-02 — Shared graph and reusable child pool
+
+The main Session now plans a dependency graph, configures eligible child
+identities and publishes pooled nodes with `task.publish`. Event-driven host
+wakes let children read the current graph and atomically `task.claim` one node
+within their active native turn. Reports use the existing acceptance owner;
+acceptance unlocks published dependents without another per-node dispatch.
+Existing fixed-worker dispatch remains supported. See [the graph contract and
+diagrams](task-graph.md) for role guidance, commands and recovery semantics.
+
+One SQLite mission state still owns tasks, attempts, reports and wake records.
+Claim reservations reuse the existing inbox. Native Session/configuration/usage
+ownership is unchanged, and no native code or dependency was added. Unknown
+wake delivery requires explicit `message.resolve` after inspection, preserving
+the original unknown fact; uncertain execution still requires task recovery.
+Unclaimed wakes become visible blockers instead of repeating model calls.
+The main's selected models remain user-owned; child personas, methods and model
+choices remain main-managed. Retained identities learn the new protocol through
+their current operating guide without replacing their sources or memory.
+
+The map shows dependency levels and all nodes, including unclaimed tasks. A
+separate scrollable child pool avoids shrinking the graph as identities grow.
+Icon filters, waiting reasons, dependency navigation and actual Attempt Session
+links preserve the existing window and conversation behavior. Graph wake JSON
+is folded into an expandable original handoff, keeping result text prominent.
+
+Verification: final typecheck/build, **274/274 Node tests with zero skips**, and
+the complete desktop/mobile browser suite passed. Eleven new real-native offline
+graph cases cover the control CLI, atomic claims, usage, Session reuse, review
+gates, resource/parallel limits, returned-task handover, pause, interruption and
+explicit uncertain-delivery recovery. A fresh independent cross-feature audit
+APPROVE and two bounded final-delta reviews APPROVE preceded completion. The
+final browser suite was repeated after the handoff-rendering fix and passed.
+No real model planning/obedience or general efficiency improvement is claimed.
+
+Logs: `/tmp/echidna-task-graph-full-node.log`,
+`/tmp/echidna-task-graph-final-browser.log`; final screenshots:
+`/tmp/echidna-task-graph-final-screenshots/`.
+
+The existing workbench at `127.0.0.1:60925` was updated from the verified isolated
+build, preserving its native binary. Data comparison covered **33,279 protected
+entries** and retained **13 database business projections, all original history
+prefixes and 48 queued messages**. Only the previously connected Chat was restored; its
+history appended only `session.resumed`. The commander and children stayed
+disconnected. Read-only graph CLI and current commander-guide checks passed on
+the existing data at mission revision 1299. The last client-only handoff update
+was installed atomically without a second process restart and served bytes were
+verified. Evidence and rollback copies are under
+`/tmp/echidna-task-graph-delivery-bjyx1m5w/` and
+`/tmp/echidna-task-graph-backup-x1oolhgc/`.
+
+Lean review: reuse the current coordinator, queue, report, configuration and
+renderer owners. No extra task database, generic workflow layer, idle polling,
+lease-expiry takeover, automatic execution retry or memory replacement. Added
+guards address observed duplicate claims, unclaimed wake loops, unknown delivery
+deadlock, report-before-turn-end concurrency and historical Session navigation.
+Returned work can rejoin the pool while its former owner is busy elsewhere;
+the actual old turn must have ended before that re-publication.
+
+## 2026-12-02 — Integrated Task Map visualization
+
+The existing Task Map now presents readable task cards in dependency lanes,
+alongside main Session, report and memory shapes. Selecting a task highlights
+its upstream/downstream path and owning or eligible children; selecting a child
+highlights its tasks. Search, next-match navigation, active-work focus, selection
+focus and explicit overview fit keep large graphs usable. Live refreshes retain
+the camera, dragged positions and pool scroll. The task inspector links both
+dependency directions, actual Attempt conversations and reports, and displays
+recorded publication/claim/report/acceptance stages. Returned tasks do not carry
+old Attempt stages forward. See [the interface guide](task-graph.md#interface).
+
+Verification: final typecheck/build and the complete isolated desktop/mobile
+browser suite passed. Focused checks cover 100 tasks/50 reports, a 12-child
+pool, path and owner links, search/focus, returned-task stages, historical
+conversation/report navigation, refresh retention and reduced motion. The
+independent visualization audit and final narrow re-review both APPROVE. Test
+log: `/tmp/echidna-map-visual-final-browser.log`; screenshots:
+`/tmp/echidna-map-visual-final-screenshots/`. These are offline presentation and
+integration checks, not new real-model execution evidence.
+
+The verified frontend assets were installed at `127.0.0.1:60925` without a
+server restart. The served JavaScript/CSS match the tested build; emitted server
+code is byte-identical. A read-only browser smoke rendered the existing
+100-task mission and 10-child pool at readable scale, with zero page errors
+or state-changing requests. Before/after state, mission and sidebar snapshots
+match exactly: mission revision 1299, 48 queued messages, 68 Chat requests and
+all command workers disconnected. Evidence and prior asset backups:
+`/tmp/echidna-map-visual-delivery-_kpy5kql/`.
+
+Lean review: this visualization uses the existing graph projection and window
+owners, with no backend, protocol, dependency or model-request changes. Status
+counts and stages come from recorded facts; no estimated progress, duplicate
+task state, retry or hidden recovery path was added. Dense views stay readable
+through presentation-only camera behavior rather than hiding task nodes.
+
+## 2026-12-02 — GPT-6.1 Sol real graph acceptance
+
+An isolated Codex subscription task completed four model-planned pooled nodes
+using two reusable children, each with two claims in its original Session.
+Main high / implementer medium / verifier high all used `gpt-6.1-sol`, confirmed
+by 143 captured requests and applied configuration. The independent audit
+correlated 31 Agent control operations with native model Tool execution,
+verified acceptance-before-claim dependency ordering and all nine report
+artifact hashes. The functional oracle passed 70/70; independently rerunning
+the model-authored suite passed 20/20. The model's 119 extra checks remain a
+separate evidence set. The mission is completed and all workers idle.
+
+One Provider `server_is_overloaded` failure required explicit `/resume` and
+same-task continuation. That recovery intervention is retained, not reported
+as an uninterrupted run. No task-level operation was performed for the models.
+The existing workbench remains at revision 1299 with all 48 queued messages
+unchanged. Task and artifacts:
+`/Users/f0und/2026/echidna-graph-live-20261202-cFTwFF/`; provenance report:
+`evidence/independent-provenance-audit.json`. External oracle and final check:
+`/tmp/echidna-gpt61sol-oracle-preliminary.json`,
+`/tmp/echidna-gpt61sol-final-acceptance.json`. See the
+[live acceptance limits](task-graph.md#gpt-61-sol-live-acceptance).

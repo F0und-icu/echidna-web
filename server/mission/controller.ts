@@ -3,7 +3,7 @@ import {mkdir,realpath,writeFile} from 'node:fs/promises';
 import {constants,fsyncSync,realpathSync} from 'node:fs';
 import {join,dirname,basename,isAbsolute,sep} from 'node:path';
 import {stringify} from 'smol-toml';
-import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,Worker,WorkItem,WorkState} from '../../shared/mission.js';
+import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {MemoryScope} from '../../shared/workbench.js';
@@ -30,12 +30,15 @@ import {boolean,identifier,member,object,optionalText,strings,text} from './inpu
 import {controlCli,provision,writeContext} from './provision.js';
 import {evidence,metrics,submittedReport,verifyReport} from './reports.js';
 
-type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string};
+type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
+  claimWake?:{message:string;session:string;baselineAudits:string[]}};
 const now=()=>new Date().toISOString();
 const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
 const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='queued';
+const executing=(attempt:Attempt)=>live(attempt)&&attempt.ended===null;
 const nativeControls=new Set(['/resume','/context','/agent reload']);
 const messagePriority=(message:InboxMessage)=>nativeControls.has(message.text.trim())?0:message.kind==='operator'?1:2;
+const pendingMessage=(message:InboxMessage)=>message.state==='queued'||message.state==='unknown'&&message.graph?.resolution===undefined;
 const defaultsSyncMessage='Saved Session configuration has not been synchronized to worker defaults. Retry worker.configure before opening or sending new work.';
 async function resource(path:string):Promise<string> {
   if(!isAbsolute(path))return path;
@@ -71,6 +74,15 @@ export class MissionControl {
         const attempt=member(data.attempts,old.id,'attempt');
         attempt.state='unknown';attempt.error='Workspace restarted before the attempt reached a confirmed boundary.';
         member(data.items,attempt.item,'task').state='unknown';
+      }
+    });
+    const wakes=this.store.read().inbox.filter(message=>message.graph&&!message.graph.outcome&&message.state!=='cancelled');
+    if(wakes.length)this.update('graph.interrupted','Unfinished graph wake-ups require inspection before publishing again.',{},data=>{
+      for(const wake of wakes) {
+        const message=member(data.inbox,wake.id,'message');message.graph!.outcome='interrupted';
+        if(message.state==='queued')message.state='cancelled';
+        const item=member(data.items,message.graph!.item,'task');
+        if(item.state==='queued')item.blocker='Workspace restarted before the child claimed this task. Inspect its Session, then publish explicitly.';
       }
     });
   }
@@ -167,7 +179,7 @@ export class MissionControl {
     })};
   }
   private async readSnapshot():Promise<MissionSnapshot> {
-    const data=this.store.read(),revision=this.store.revision,events=this.store.events(Math.max(0,revision-100));
+    const data=this.store.read(),revision=this.store.revision,events=this.store.events(Math.max(0,revision-100)),graph=this.graphProjection(data,revision);
     const states=new Map([...this.connections].map(([id,connection])=>[id,connection.runtime.overview()]));
     for(const attempt of data.attempts){const current=states.get(attempt.worker);
       if(attempt.ended===null&&current?.session===attempt.session)attempt.usage=this.connections.get(attempt.worker)!.archive.usages(attempt.session).filter(row=>!attempt.baselineAudits.includes(row.audit_id));}
@@ -182,7 +194,7 @@ export class MissionControl {
     }));
     const file=this.sourceConfiguration();
     const defaults=composerSettings(file,'',file.read().revision,undefined,undefined,this.workbench.sharedResources);
-    return {...data,workers:await workers,revision,events,sourceProject:this.workbench.runtime.project,
+    return {...data,workers:await workers,revision,events,graph,sourceProject:this.workbench.runtime.project,
       controlCommand:[process.execPath,controlCli],defaults:await defaults};
   }
   wait(after:number,mission:string|undefined,timeout:number,signal:AbortSignal) {
@@ -264,8 +276,8 @@ export class MissionControl {
   private assertIdleWorker(worker:Worker) {
     const data=this.store.read();
     if(data.attempts.some(attempt=>attempt.worker===worker.id&&(!terminal.has(attempt.state)||attempt.ended===null))||
-      data.items.some(item=>item.worker===worker.id&&item.dispatched&&!terminal.has(item.state))||
-      data.inbox.some(message=>message.worker===worker.id&&(message.state==='queued'||message.state==='unknown'))) {
+      data.items.some(item=>(item.worker===worker.id||item.eligibleWorkers?.includes(worker.id))&&item.dispatched&&!terminal.has(item.state))||
+      data.inbox.some(message=>message.worker===worker.id&&pendingMessage(message))) {
       throw new Conflict('This identity still has queued, unfinished or unconfirmed work. Resolve it before reclaiming its Sessions.');
     }
   }
@@ -288,7 +300,7 @@ export class MissionControl {
     if(action!=='restore') {
       const data=this.store.read();
       if(data.missions.some(mission=>mission.state!=='completed'&&(mission.commander===worker.id||
-        data.items.some(item=>item.mission===mission.id&&item.worker===worker.id)))) {
+        data.items.some(item=>item.mission===mission.id&&(item.worker===worker.id||item.eligibleWorkers?.includes(worker.id)))))) {
         throw new Conflict('This identity belongs to an unfinished mission. Complete the mission before archiving or deleting its Sessions.');
       }
       this.assertIdleWorker(worker);
@@ -440,10 +452,10 @@ export class MissionControl {
     this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
     return this.settings(worker.id);
   }
-  private addMessage(worker:string,message:string,kind:'operator'|'host'|'agent') {
+  private addMessage(worker:string,message:string,kind:'operator'|'host'|'agent',graph?:InboxMessage['graph']) {
     const id=randomUUID();
     this.update('message.queued',kind==='host'?'Queued coordinator event':'Queued a message',{worker},data=>{
-      data.inbox.push({id,worker,text:message,kind,state:'queued',created:now()});
+      data.inbox.push({id,worker,text:message,kind,state:'queued',created:now(),...(graph?{graph}:{})});
     });
     return {id,state:'queued'};
   }
@@ -467,8 +479,13 @@ export class MissionControl {
         if(attempt)attempt.session=runtime.session;
       });
     }
+    if(connection.claimWake&&((runtime.ready&&runtime.lastTurn!==null)||!runtime.active)) {
+      const message=member(this.store.read().inbox,connection.claimWake.message,'message');
+      delete connection.claimWake;
+      this.endWake(message,'The child ended or disconnected before claiming its graph task. Inspect its Session, then publish explicitly.');
+    }
     const attempt=this.store.read().attempts.findLast(a=>a.worker===id&&live(a));
-    if(attempt&&attempt.session&&attempt.inputStarted&&attempt.ended===null) {
+    if(attempt&&attempt.state!=='unknown'&&attempt.session&&attempt.inputStarted&&attempt.ended===null) {
       let state:WorkState|undefined;
       if(runtime.ready&&runtime.lastTurn==='completed')state=attempt.report?'review':'awaiting_report';
       else if(runtime.ready&&runtime.lastTurn==='cancelled')state='cancelled';
@@ -501,34 +518,102 @@ export class MissionControl {
   private resourceConflict(a:string,b:string) {
     return a===b||(isAbsolute(a)&&isAbsolute(b)&&(a.startsWith(b+sep)||b.startsWith(a+sep)));
   }
-  private eligible(item:WorkItem,data:MissionData) {
+  graph(mission?:string) {
+    const data=this.store.read();
+    if(mission!==undefined)member(data.missions,mission,'mission');
+    const items=data.items.filter(item=>mission===undefined||item.mission===mission);
+    const attempts=items.flatMap(item=>{const latest=data.attempts.findLast(attempt=>attempt.item===item.id);return latest?[latest]:[];});
+    return {...this.graphProjection(data,this.store.revision,mission),
+      missions:data.missions.filter(row=>mission===undefined||row.id===mission),items,
+      claims:attempts.map(({id,item,worker,session,state,report,error})=>({id,item,worker,session,state,report,error})),
+      reports:data.reports.filter(report=>attempts.some(attempt=>attempt.id===report.attempt))};
+  }
+  private graphProjection(data:MissionData,revision:number,mission?:string):TaskGraph {
+    const items=data.items.filter(item=>mission===undefined||item.mission===mission);
+    const pool=new Set(items.flatMap(item=>item.eligibleWorkers??[]));
+    return {revision,tasks:items.map(item=>{
+      let reason=this.taskReason(item,data)??this.reservedReason(item,data);
+      if(reason===null) {
+        const candidates=item.eligibleWorkers??(item.worker?[item.worker]:[]);
+        if(!candidates.some(id=>this.workerReason(id,data)===null&&!data.inbox.some(message=>message.worker===id&&pendingMessage(message)))) {
+          reason='Waiting for an eligible child to become available.';
+        }
+      }
+      return {item:item.id,ready:reason===null,reason,dependencies:item.dependencies.filter(id=>member(data.items,id,'dependency').state!=='accepted')};
+    }),workers:[...pool].map(id=>{
+      const attempt=data.attempts.findLast(row=>row.worker===id&&live(row));
+      const wake=data.inbox.find(row=>row.worker===id&&row.graph&&!row.graph.outcome&&row.state!=='cancelled');
+      const runtime=this.connections.get(id)?.runtime;
+      return {worker:id,item:attempt?.item??wake?.graph?.item??null,state:attempt?(attempt.state==='running'?'working':attempt.state==='review'?'review':'blocked'):
+        wake?'waking':!runtime?.active?'disconnected':this.workerReason(id,data)?'blocked':'idle'};
+    })};
+  }
+  private taskReason(item:WorkItem,data:MissionData):string|null {
     const mission=member(data.missions,item.mission,'mission');
-    if(mission.state!=='active'||item.state!=='queued'||!item.dispatched)return false;
-    if(member(data.workers,item.worker,'worker').defaultsSyncSession!==undefined)return false;
-    const runtime=this.connections.get(item.worker)?.runtime;
-    if(runtime?.active&&!runtime.ready)return false;
-    if(runtime&&['cancelled','stopped'].includes(runtime.lastTurn??''))return false;
-    if(item.dependencies.some(id=>member(data.items,id,'dependency').state!=='accepted'))return false;
+    if(mission.state!=='active')return 'Mission is '+mission.state+'.';
+    if(item.state!=='queued')return 'Task is '+item.state+'.';
+    if(!item.dispatched)return 'Draft; publish this task to allow claims.';
+    if(item.blocker)return item.blocker;
+    if(item.dependencies.some(id=>member(data.items,id,'dependency').state!=='accepted'))return 'Waiting for accepted dependency reports.';
     const active=data.attempts.filter(live);
-    if(active.some(a=>a.worker===item.worker))return false;
-    const running=data.attempts.filter(a=>a.state==='running');
-    if(running.filter(a=>member(data.items,a.item,'task').mission===mission.id).length>=mission.parallelism)return false;
-    return !active.some(a=>member(data.items,a.item,'task').resources.some(x=>item.resources.some(y=>this.resourceConflict(x,y))));
+    if(active.filter(a=>executing(a)&&member(data.items,a.item,'task').mission===mission.id).length>=mission.parallelism)return 'Mission parallelism is full.';
+    if(active.some(a=>member(data.items,a.item,'task').resources.some(x=>item.resources.some(y=>this.resourceConflict(x,y)))))return 'Waiting for exclusive resources.';
+    return null;
+  }
+  private workerReason(id:string,data:MissionData,claim=false):string|null {
+    if(member(data.workers,id,'worker').defaultsSyncSession!==undefined)return defaultsSyncMessage;
+    if(data.attempts.some(a=>a.worker===id&&live(a)))return 'Resolve or review the child’s current attempt.';
+    const runtime=this.connections.get(id)?.runtime;
+    if(runtime&&['cancelled','stopped'].includes(runtime.lastTurn??''))return 'The child requires explicit recovery.';
+    if(!claim&&runtime?.active&&!runtime.ready)return 'The child is working.';
+    return null;
+  }
+  private pendingWakes(data:MissionData) {
+    return data.inbox.filter(message=>message.graph&&!message.graph.outcome&&message.state!=='cancelled');
+  }
+  private reservedReason(item:WorkItem,data:MissionData):string|null {
+    const wakes=this.pendingWakes(data),mission=member(data.missions,item.mission,'mission');
+    if(wakes.some(message=>message.graph!.item===item.id))return 'Waiting for the woken child to claim this task.';
+    const running=data.attempts.filter(a=>executing(a)&&member(data.items,a.item,'task').mission===item.mission).length;
+    if(running+wakes.filter(message=>message.graph!.mission===item.mission).length>=mission.parallelism)return 'Mission parallelism is reserved by graph wake-ups.';
+    if(wakes.some(message=>member(data.items,message.graph!.item,'task').resources.some(x=>item.resources.some(y=>this.resourceConflict(x,y)))))return 'Exclusive resources are reserved by a graph wake-up.';
+    return null;
+  }
+  private endWake(message:InboxMessage,reason:string) {
+    const item=member(this.store.read().items,message.graph!.item,'task');
+    this.update('graph.unclaimed',reason,{mission:item.mission,item:item.id,worker:message.worker},data=>{
+      member(data.inbox,message.id,'message').graph!.outcome='unclaimed';
+      const task=member(data.items,item.id,'task');if(task.state==='queued')task.blocker=reason;
+    });
+    this.notifyCommander(item,reason);
+  }
+  private eligible(item:WorkItem,data:MissionData) {
+    return !item.eligibleWorkers&&item.worker!==null&&this.taskReason(item,data)===null&&this.reservedReason(item,data)===null&&this.workerReason(item.worker,data)===null;
   }
   private async pump() {
     let data=this.store.read();
     // Sort only pending delivery: controls first, then user input; stable ties retain FIFO.
     for(const message of data.inbox.filter(row=>row.state==='queued').sort((a,b)=>messagePriority(a)-messagePriority(b))) {
       if(member(data.workers,message.worker,'worker').defaultsSyncSession!==undefined)continue;
-      if(data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&i.worker===message.worker))))continue;
+      if(message.graph?member(data.missions,message.graph.mission,'mission').state!=='active':
+        data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&(i.worker===message.worker||i.eligibleWorkers?.includes(message.worker))))))continue;
       const connection=this.connections.get(message.worker);
       if(!connection?.runtime.ready)continue;
       if(['cancelled','stopped'].includes(connection.runtime.lastTurn??'')&&!['/resume','/context'].includes(message.text.trim()))continue;
+      if(message.graph) {
+        const current=this.store.read(),item=member(current.items,message.graph.item,'task');
+        const reason=this.taskReason(item,current)??this.workerReason(message.worker,current);
+        if(reason){this.update('graph.wake.cancelled',reason,{item:item.id,worker:message.worker},next=>{
+          const row=member(next.inbox,message.id,'message');row.state='cancelled';row.graph!.outcome='unclaimed';
+        });continue;}
+      }
       this.update('message.sending','Sending input to CLI',{worker:message.worker},next=>{
         member(next.inbox,message.id,'message').state='unknown';
       });
       try {
         await connection.workbench.send(connection.runtime.session,message.text,undefined,async()=>{
+          if(message.graph)connection.claimWake={message:message.id,session:connection.runtime.session!,
+            baselineAudits:connection.runtime.state().usage.map(row=>row.audit_id)};
           const attempt=this.store.read().attempts.findLast(a=>a.worker===message.worker&&a.state==='awaiting_report');
           if(attempt&&!message.text.trimStart().startsWith('/')) {
             await this.captureConfiguration(this.worker(message.worker),connection,attempt.id);
@@ -540,11 +625,38 @@ export class MissionControl {
         this.update('message.sent','Input written to CLI; adoption is recorded by the native Session',{worker:message.worker},next=>{
           member(next.inbox,message.id,'message').state='sent';
         });
-      } catch(error) {this.update('message.unknown',errorMessage(error),{worker:message.worker},()=>{});}
+      } catch(error) {
+        this.update('message.unknown',errorMessage(error),{worker:message.worker},()=>{});
+        if(message.graph){delete connection.claimWake;this.endWake(message,'Graph wake delivery needs inspection: '+errorMessage(error));}
+      }
     }
     data=this.store.read();
     for(const item of data.items) {
       if(this.eligible(item,this.store.read()))await this.dispatch(item);
+    }
+    await this.wakeGraphWorkers();
+  }
+  private async wakeGraphWorkers() {
+    for(const candidate of this.store.read().items) {
+      const data=this.store.read(),item=member(data.items,candidate.id,'task');
+      if(!item.eligibleWorkers||this.taskReason(item,data)!==null)continue;
+      const wakes=this.pendingWakes(data);
+      if(this.reservedReason(item,data)!==null)continue;
+      const id=item.eligibleWorkers.find(id=>this.workerReason(id,data)===null&&
+        !data.inbox.some(message=>message.worker===id&&pendingMessage(message))&&!wakes.some(message=>message.worker===id));
+      if(id===undefined)continue;
+      const worker=this.worker(id);
+      const wake=this.addMessage(id,'[Echidna graph wake; not a new operator instruction]\n'+JSON.stringify({mission:item.mission,item:item.id,
+        instruction:'Read the shared graph, then call task.claim for this mission and item. Do not perform task work until the claim succeeds. Complete one claimed task, submit its report and end this turn. If no claim is available, end this turn without polling.',
+        sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')},null,2),'host',{mission:item.mission,item:item.id});
+      try {
+        if(!this.connections.get(id)?.runtime.active)await this.open(worker);
+        this.scheduleRequested=true;
+      } catch(error) {
+        const message=member(this.store.read().inbox,wake.id,'message');
+        this.update('graph.wake.failed',errorMessage(error),{item:item.id,worker:id},next=>{member(next.inbox,wake.id,'message').state='cancelled';});
+        this.endWake(message,'The child could not open for graph work: '+errorMessage(error));
+      }
     }
   }
   private async captureConfiguration(worker:Worker,connection:Connection,attemptId:string) {
@@ -587,6 +699,38 @@ export class MissionControl {
       });
       this.notifyCommander(item,'Dispatch needs inspection: '+errorMessage(error));
     }
+  }
+  private async claim(input:Record<string,unknown>) {
+    const worker=this.worker(input.actor);
+    if(worker.commander)throw new Conflict('Only a child Session can claim graph work.');
+    const connection=this.connections.get(worker.id),wake=connection?.claimWake;
+    if(!connection||!wake||!connection.runtime.active||connection.runtime.ready||!connection.runtime.turnInProgress||connection.runtime.session!==wake.session) {
+      throw new Conflict('Claim once from the active graph wake turn; do not start another input or claim from an idle Session.');
+    }
+    const data=this.store.read(),message=member(data.inbox,wake.message,'message');
+    const mission=member(data.missions,input.mission,'mission'),item=member(data.items,message.graph!.item,'task');
+    if(item.mission!==mission.id||input.item!==undefined&&input.item!==item.id)throw new Conflict('Claim the exact task supplied by this graph wake.');
+    if(!item.eligibleWorkers?.includes(worker.id))throw new Conflict('This child is not eligible for the graph task.');
+    const reason=this.taskReason(item,data)??this.workerReason(worker.id,data,true);
+    if(reason){delete connection.claimWake;this.endWake(message,reason);return {claimed:false,reason};}
+    const id=randomUUID();
+    this.update('task.claimed','Claimed '+item.title,{mission:mission.id,item:item.id,worker:worker.id},next=>{
+      Object.assign(member(next.items,item.id,'task'),{worker:worker.id,state:'running'});
+      member(next.inbox,message.id,'message').graph!.outcome='claimed';
+      next.attempts.push({id,item:item.id,worker:worker.id,session:wake.session,state:'running',started:now(),ended:null,inputStarted:true,
+        configRevision:null,configPath:null,model:null,effort:null,vision:null,visionEffort:null,configurations:[],
+        baselineAudits:wake.baselineAudits,usage:[],error:null,report:null});
+    });
+    delete connection.claimWake;
+    try {await this.captureConfiguration(worker,connection,id);}
+    catch(error) {
+      this.update('attempt.unknown',errorMessage(error),{mission:mission.id,item:item.id,worker:worker.id},next=>{
+        Object.assign(member(next.attempts,id,'attempt'),{state:'unknown',error:errorMessage(error)});member(next.items,item.id,'task').state='unknown';
+      });
+      this.notifyCommander(item,'Claim configuration needs inspection: '+errorMessage(error));throw error;
+    }
+    return {claimed:true,task:member(this.store.read().items,item.id,'task'),attempt:id,session:wake.session,
+      sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')};
   }
 
   private async perform(action:string,input:Record<string,unknown>):Promise<unknown> {
@@ -652,8 +796,24 @@ export class MissionControl {
         if(message.state!=='queued')throw new Conflict('Only a queued message can be cancelled. Sent or unconfirmed input cannot be recalled.');
         this.update('message.cancelled','Cancelled queued message '+message.id+': '+reason,{worker:message.worker},data=>{
           member(data.inbox,message.id,'message').state='cancelled';
+          if(message.graph) {
+            member(data.inbox,message.id,'message').graph!.outcome='unclaimed';
+            member(data.items,message.graph.item,'task').blocker='Graph wake cancelled: '+reason;
+          }
         });
         return {id:message.id,state:'cancelled'};
+      }
+      case 'message.resolve': {
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander or operator resolves uncertain graph wake delivery.');
+        const message=member(this.store.read().inbox,input.message,'message'),reason=text(input.reason,'an inspected resolution');
+        if(message.state!=='unknown'||!message.graph||message.graph.outcome==='claimed'||message.graph.resolution!==undefined) {
+          throw new Conflict('Resolve an unconfirmed, unclaimed graph wake after inspecting its Session.');
+        }
+        const runtime=this.connections.get(message.worker)?.runtime;
+        if(runtime?.active&&!runtime.ready)throw new Conflict('Wait for the graph wake turn to settle before resolving its delivery.');
+        this.update(action,'Inspected uncertain graph wake '+message.id+': '+reason,{worker:message.worker,item:message.graph.item},data=>{
+          member(data.inbox,message.id,'message').graph!.resolution=reason;
+        });return {id:message.id,state:'unknown',resolved:true};
       }
       case 'mission.create': {
         const title=text(input.title,'a mission title'),goal=text(input.goal,'a mission goal'),acceptance=strings(input.acceptance,'mission criteria');
@@ -698,39 +858,76 @@ export class MissionControl {
         this.update(action,'Mission completed',{mission:mission.id},next=>Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification}));return {ok:true};
       }
       case 'task.create': {
-        const data=this.store.read(),mission=member(data.missions,input.mission,'mission'),worker=this.worker(input.worker);
-        if(mission.state==='completed'||worker.commander)throw new BadRequest('Choose an active mission and an execution worker.');
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander plans the task graph.');
+        const data=this.store.read(),mission=member(data.missions,input.mission,'mission');
+        if(input.worker!==undefined&&input.workers!==undefined)throw new BadRequest('Choose one assigned worker or an eligible worker pool.');
+        const eligibleWorkers=input.workers===undefined?undefined:[...new Set(strings(input.workers,'eligible workers'))];
+        if(eligibleWorkers?.length===0)throw new BadRequest('A pooled task needs at least one eligible child.');
+        const workers=eligibleWorkers?.map(id=>this.worker(id))??[this.worker(input.worker)];
+        if(mission.state==='completed'||workers.some(worker=>worker.commander))throw new BadRequest('Choose an unfinished mission and execution children.');
         const dependencies=[...new Set(strings(input.dependencies,'dependencies'))];
         for(const id of dependencies)if(member(data.items,id,'dependency').mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
         const acceptance=strings(input.acceptance,'task criteria');
         if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Task criteria must be nonempty and distinct.');
-        const item:WorkItem={id:randomUUID(),mission:mission.id,worker:worker.id,title:text(input.title,'a task title'),
+        const item:WorkItem={id:randomUUID(),mission:mission.id,worker:eligibleWorkers?null:workers[0]!.id,...(eligibleWorkers?{eligibleWorkers}:{}),title:text(input.title,'a task title'),
           objective:text(input.objective,'an objective'),inputs:strings(input.inputs,'inputs'),acceptance,dependencies,
           resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
           state:'queued',dispatched:false,blocker:null,created:now()};
-        this.update(action,item.title,{mission:mission.id,item:item.id,worker:worker.id},next=>next.items.push(item));return item;
+        this.update(action,item.title,{mission:mission.id,item:item.id,...(item.worker?{worker:item.worker}:{})},next=>next.items.push(item));return item;
       }
+      case 'task.publish': {
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander publishes graph work.');
+        const data=this.store.read(),ids=[...new Set(strings(input.items,'task IDs'))];
+        if(!ids.length)throw new BadRequest('Publish at least one graph task.');
+        const items=ids.map(id=>member(data.items,id,'task'));
+        for(const item of items) {
+          if(!item.eligibleWorkers||!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Publish pooled queued tasks, or explicitly retry failed/cancelled tasks after inspection.');
+          if(member(data.missions,item.mission,'mission').state==='completed')throw new Conflict('This mission is complete.');
+          if(this.pendingWakes(data).some(message=>message.graph!.item===item.id))throw new Conflict('This task already has an unfinished graph wake.');
+          if(data.inbox.some(message=>message.graph?.item===item.id&&message.state==='unknown'&&message.graph.resolution===undefined)) {
+            throw new Conflict('Inspect the child Session and use message.resolve before publishing its uncertain graph wake again.');
+          }
+          const lastWake=data.inbox.findLast(message=>message.graph?.item===item.id);
+          if(lastWake&&lastWake.graph!.outcome!=='claimed'&&this.connections.get(lastWake.worker)?.runtime.active&&!this.connections.get(lastWake.worker)!.runtime.ready) {
+            throw new Conflict('Wait for the previous graph wake turn to finish before publishing again.');
+          }
+          const latest=data.attempts.findLast(attempt=>attempt.item===item.id);
+          if(latest?.ended===null) {
+            throw new Conflict('Wait for the previous child turn to settle before publishing again.');
+          }
+        }
+        this.update(action,'Published '+items.length+' graph tasks',{},next=>{
+          for(const item of items)Object.assign(member(next.items,item.id,'task'),{worker:null,state:'queued',dispatched:true,blocker:null});
+        });return {published:ids};
+      }
+      case 'task.claim':return this.claim(input);
       case 'task.dispatch': {
         const data=this.store.read(),item=member(data.items,input.item,'task');
+        if(item.eligibleWorkers)throw new Conflict('Use task.publish for pooled graph work; eligible children claim it.');
         if(this.worker(item.worker).defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Resolve or review the current attempt before dispatching again.');
         if(boolean(input.new_session)) {
           if(data.attempts.some(a=>a.worker===item.worker&&live(a)))throw new Conflict('Resolve the worker’s existing attempt before rotating Sessions.');
           await this.open(this.worker(item.worker),true);
         }
-        this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker},next=>{
+        this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker!},next=>{
           Object.assign(member(next.items,item.id,'task'),{state:'queued',dispatched:true,blocker:null});
         });return {queued:true,item:item.id};
       }
       case 'task.block': {
         const item=member(this.store.read().items,input.item,'task'),reason=text(input.reason,'a blocker');
-        this.update(action,reason,{mission:item.mission,item:item.id,worker:item.worker},data=>{member(data.items,item.id,'task').blocker=reason;});
+        if(input.actor!==undefined&&input.actor!=='commander'&&input.actor!==item.worker)throw new Conflict('Only the commander or claimed child can block a task.');
+        this.update(action,reason,{mission:item.mission,item:item.id,...(item.worker?{worker:item.worker}:{})},data=>{member(data.items,item.id,'task').blocker=reason;});
         this.notifyCommander(item,'Blocker: '+reason);return {ok:true};
       }
       case 'task.resolve': {
         const data=this.store.read(),item=member(data.items,input.item,'task'),reason=text(input.reason,'a resolution reason'),outcome=input.outcome;
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander or operator resolves graph work.');
         if(outcome!=='failed'&&outcome!=='cancelled')throw new BadRequest('Resolve as failed or cancelled.');
-        if(this.connections.get(item.worker)?.runtime.active&&!this.connections.get(item.worker)!.runtime.ready)throw new Conflict('Wait for the worker to stop before resolving its task.');
+        if(this.pendingWakes(data).some(message=>message.graph!.item===item.id))throw new Conflict('Wait for the graph wake to settle before resolving this task.');
+        const wake=data.inbox.findLast(message=>message.graph?.item===item.id);
+        if(wake&&this.connections.get(wake.worker)?.runtime.active&&!this.connections.get(wake.worker)!.runtime.ready)throw new Conflict('Wait for the graph wake turn to settle before resolving this task.');
+        if(item.worker&&this.connections.get(item.worker)?.runtime.active&&!this.connections.get(item.worker)!.runtime.ready)throw new Conflict('Wait for the worker to stop before resolving its task.');
         if(item.state==='accepted')throw new Conflict('An accepted task cannot be resolved again.');
         this.update(action,reason,{mission:item.mission,item:item.id},next=>{
           member(next.items,item.id,'task').state=outcome;

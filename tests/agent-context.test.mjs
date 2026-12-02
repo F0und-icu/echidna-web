@@ -140,6 +140,19 @@ test('current commander guide grants scoped child reclamation without granting i
   assert.deepEqual(data(commander).agent,binding,'current bindings need no persona or Session replacement');
 });
 
+test('current graph guidance reaches retained mission identities without changing Chat ownership',()=>{
+  const commander=render(binding,'commander'),worker=render(binding,'worker');
+  assert.match(commander,/task.create with workers.*task.publish with items/);
+  assert.match(commander,/Acceptance unlocks published dependents automatically/);
+  assert.match(commander,/Your own model and effort remain user-owned/);
+  assert.match(worker,/Only claimed:true grants the returned task and attempt/);
+  assert.match(worker,/Claim at most one node in this wake turn/);
+  assert.match(worker,/claimed:false means end the turn without executing or polling/);
+  assert.match(worker,/Saved methods may predate this interface/);
+  assert.doesNotMatch(render(binding,'chat'),/task.claim|task.publish|## Coordinate through/);
+  assert.deepEqual(data(worker).agent,binding,'graph guidance retains the bound identity and memory');
+});
+
 test('proactive improvement retains evidence, task and model boundaries without mandatory reflection',()=>{
   for(const role of ['chat','commander','worker']) {
     const text=render(binding,role);
