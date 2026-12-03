@@ -16,15 +16,14 @@ Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请
 
 ### 自动安装 Harness 和 Web
 
-[安装器](https://github.com/F0und-icu/echidna-agent/blob/main/scripts/install-workbench.sh)
-面向 macOS/Linux。先准备 Git、Rust/rustup、Node.js 22.16+、npm 和 C
+[Web 安装入口](../scripts/install.sh) 调用同一份
+[Harness 安装器](https://github.com/F0und-icu/echidna-agent/blob/main/scripts/install-workbench.sh)，
+面向 macOS/Linux。先准备 curl、Bash、Git、Rust/rustup、Node.js 22.16+、npm 和 C
 编译工具（macOS Command Line Tools / Linux 构建工具）；Rust 使用 Harness 仓库
 固定的工具链。安装器直接下载两个公开仓库，不需要 GitHub 登录或访问令牌。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/F0und-icu/echidna-agent/main/scripts/install-workbench.sh -o install-echidna.sh &&
-bash install-echidna.sh
-"$HOME/.local/bin/echidna-web" --demo
+curl -fsSL https://raw.githubusercontent.com/F0und-icu/echidna-web/main/scripts/install.sh -o install-echidna.sh && bash install-echidna.sh
 ```
 
 安装流程为：下载两个仓库 → 锁定依赖构建 → 检查本地运行依赖 → 一起切换版本。
@@ -50,7 +49,28 @@ bash install-echidna.sh --prefix "$HOME/Apps/Echidna" --bin-dir "$HOME/bin" \
 
 两个 ref 可指定分支、标签或提交；默认取各自 `main`，安装记录保存实际提交。
 需要复现或回到已验证组合时，明确传入两边的提交号。安装器不声称任意混搭版本都兼容。
+可运行 `bash install-echidna.sh --help` 查看安装参数。
+
+### 启动已安装的工作台
+
+安装完成后，启动离线演示：
+
+```sh
+"$HOME/.local/bin/echidna-web" --demo
+```
+
+打开 [本地工作台](http://127.0.0.1:8765)。演示会创建临时写作项目，自动运行一次“总结现场笔记”。CLI、文件读取、HTTP 请求和记忆写入均实际执行，模型回答与用量由本机测试服务给出。退出服务会清理演示项目和归档。
+
+接入自己的已初始化项目时，指定项目目录和原有 Provider 配置，再从侧栏新建或恢复会话。
+
+```sh
+"$HOME/.local/bin/echidna-web" --project /path/to/project --config /path/to/provider.toml
+```
+
 不带参数运行 `echidna-web` 只显示启动说明；真实项目需要显式传入 `--project` 和 `--config`。
+安装器已绑定配套 CLI；可用 `--port` 修改监听端口。服务仅监听本机回环地址。
+
+按 Ctrl-C 关闭服务。若 CLI 正在处理一轮任务，服务会等待它完成持久化并退出，耗时取决于当前请求或工具。
 
 ### 从开发目录启动
 
@@ -63,17 +83,13 @@ export ECHIDNA_BIN=/path/to/echidna
 npm start -- --demo
 ```
 
-打开 [本地工作台](http://127.0.0.1:8765)。演示会创建临时写作项目，自动运行一次“总结现场笔记”。CLI、文件读取、HTTP 请求和记忆写入均实际执行，模型回答与用量由本机测试服务给出。退出服务会清理演示项目和归档。
-
-接入自己的已初始化项目时，指定项目目录和原有 Provider 配置，再从侧栏新建或恢复会话。
+也可从开发目录接入自己的已初始化项目：
 
 ```sh
 npm start -- --project /path/to/project --config /path/to/config.toml
 ```
 
 如 `echidna` 已在 PATH 上，可省去 `ECHIDNA_BIN`。也可用 `--binary` 选择可执行文件，或用 `--port` 修改监听端口。服务仅监听本机回环地址。
-
-按 Ctrl-C 关闭服务。若 CLI 正在处理一轮任务，服务会等待它完成持久化并退出，耗时取决于当前请求或工具。
 
 <a id="architecture"></a>
 

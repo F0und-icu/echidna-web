@@ -25,15 +25,19 @@
 
 ## 开始使用
 
-**macOS / Linux · Git · Rust/rustup · Node.js 22.16+**
+**macOS / Linux · curl · Bash · Git · Rust/rustup · C 编译工具 · Node.js 22.16+ · npm**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/F0und-icu/echidna-agent/main/scripts/install-workbench.sh -o install-echidna.sh &&
-bash install-echidna.sh
-"$HOME/.local/bin/echidna-web" --demo
+curl -fsSL https://raw.githubusercontent.com/F0und-icu/echidna-web/main/scripts/install.sh -o install-echidna.sh && bash install-echidna.sh
 ```
 
 自动下载公开的 Harness 和 Web、锁定依赖构建，再安装成一组，无需 GitHub 登录。首次安装需要编译时间；[安装目录、更新与固定版本 →](docs/guide.md#installation)
+
+安装完成后，启动离线演示：
+
+```sh
+"$HOME/.local/bin/echidna-web" --demo
+```
 
 打开 **[localhost:8765](http://127.0.0.1:8765)**。`--demo` 使用本机测试 Provider；真实任务使用你配置的模型服务。[环境要求与接入说明 →](docs/guide.md#startup)
 
