@@ -3,25 +3,30 @@
 import {execFile} from 'node:child_process';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {dirname,join} from 'node:path';
+import {basename,dirname,join,resolve} from 'node:path';
 import {parseArgs,promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright-core';
 
-const {values,positionals}=parseArgs({options:{chrome:{type:'string'}},allowPositionals:true});
+const {values,positionals}=parseArgs({options:{chrome:{type:'string'},source:{type:'string'}},allowPositionals:true});
 if(!values.chrome)throw new Error('Pass --chrome /path/to/chrome.');
-const folder=dirname(fileURLToPath(import.meta.url));
-const names=positionals.length?positionals:['banner','architecture','architecture-mobile'];
+if(values.source&&positionals.length)throw new Error('Use --source or a named Web asset, not both.');
+const folder=values.source?dirname(resolve(values.source)):dirname(fileURLToPath(import.meta.url));
+const names=positionals.length?positionals:['banner','banner-mobile','architecture','architecture-mobile'];
+if(values.source){
+  if(!values.source.endsWith('.svg'))throw new Error('The source must be an SVG file.');
+  names.splice(0,names.length,basename(values.source,'.svg'));
+}
 const run=promisify(execFile),browser=await chromium.launch({executablePath:values.chrome});
 const frames=96,fps=12;
 try {
   for(const name of names){
-    if(!['banner','architecture','architecture-mobile'].includes(name))throw new Error('Unknown README asset: '+name);
+    if(!values.source&&!['banner','banner-mobile','architecture','architecture-mobile'].includes(name))throw new Error('Unknown README asset: '+name);
     const source=await readFile(join(folder,name+'.svg'),'utf8');
     const stage=await mkdtemp(join(tmpdir(),'echidna-readme-frames-'));
     const page=await browser.newPage({deviceScaleFactor:1});
     try {
-      await page.setContent('<!doctype html><style>html,body{margin:0;overflow:hidden;background:#131318}svg{display:block}</style>'+source);
+      await page.setContent('<!doctype html><style>html,body{margin:0;overflow:hidden;background:#11151b}svg{display:block}</style>'+source);
       const size=await page.evaluate(()=>{
         const svg=document.querySelector('svg');svg.pauseAnimations();svg.setCurrentTime(0);
         return {width:svg.viewBox.baseVal.width,height:svg.viewBox.baseVal.height};

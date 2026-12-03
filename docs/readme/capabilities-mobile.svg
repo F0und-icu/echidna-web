@@ -1,127 +1,71 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="640" height="800" viewBox="0 0 640 800" fill="none" role="img" aria-labelledby="title description">
-  <title id="title">Six ways to work with Echidna</title>
-  <desc id="description">A compact illustrated capability atlas: Chat, Command Map, Requests, shared model configuration with independent Session choices, persona and memory, and usage and acceptance reports. These are conceptual drawings, not live status or sample data.</desc>
-  <defs>
-    <radialGradient id="paper-glow">
-      <stop stop-color="#b7a4dc" stop-opacity=".13"/>
-      <stop offset="1" stop-color="#b7a4dc" stop-opacity="0"/>
-    </radialGradient>
-    <pattern id="paper-grain" width="20" height="20" patternUnits="userSpaceOnUse">
-      <circle cx="1" cy="1" r=".65" fill="#19171f" opacity=".055"/>
-    </pattern>
-    <marker id="arrow" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto-start-reverse">
-      <path d="m1 1 4.5 2.5L1 6" stroke="#686371" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <g id="chat" stroke="#19171f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="126" cy="71" rx="109" ry="61" fill="url(#paper-glow)" stroke="none"/>
-      <path d="M104 61H211Q222 61 222 72V101Q222 112 211 112H135L119 123V112H104Q93 112 93 101V72Q93 61 104 61Z" fill="#e6ebe0" stroke="#809477"/>
-      <path d="M117 82H193M117 93H169" stroke="#809477"/>
-      <path d="M31 12H164Q177 12 177 25V70Q177 83 164 83H70L47 98V83H31Q18 83 18 70V25Q18 12 31 12Z" fill="#f4f1e9"/>
-      <path d="M38 35H113M38 48H145M38 61H96" stroke="#8d8795"/>
-      <path d="M123 29V41M120 29H126M120 41H126" stroke="#8a6ea9"/>
-      <path d="m204 92 3 27 7-8 10-2Z" fill="#c5ad7d" stroke="#8a764f"/>
-      <path d="M211 29H225M218 22V36" stroke="#a49a8e" stroke-width="1"/>
-    </g>
-    <g id="command" stroke="#19171f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="130" cy="66" rx="108" ry="61" fill="url(#paper-glow)" stroke="none"/>
-      <path d="M73 66C102 66 92 27 126 27M73 66C102 66 92 105 126 105" stroke="#8d9984"/>
-      <path d="M161 27H193M161 105H193" stroke="#9c95a6" stroke-dasharray="3 5" marker-end="url(#arrow)"/>
-      <path d="m47 36 26 15v30L47 96 21 81V51Z" fill="#e1e7da" stroke="#64795b"/>
-      <path d="M41 78V54H55L51 60 55 66H41" stroke="#64795b"/>
-      <circle cx="143" cy="27" r="18" fill="#f4f1e9"/>
-      <circle cx="143" cy="105" r="18" fill="#f4f1e9"/>
-      <circle cx="143" cy="23" r="3.7"/>
-      <path d="M136 35V33A7 7 0 0 1 150 33V35"/>
-      <circle cx="143" cy="101" r="3.7"/>
-      <path d="M136 113V111A7 7 0 0 1 150 111V113"/>
-      <path d="m211 10 17 17-17 17-17-17Z" fill="#e9e1d0" stroke="#a58a53"/>
-      <path d="m211 88 17 17-17 17-17-17Z" fill="#e8e1ef" stroke="#9681b3"/>
-      <path d="M211 44V88" stroke="#b5ac9d" stroke-width="1" stroke-dasharray="2 5"/>
-    </g>
-    <g id="requests" stroke="#19171f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="124" cy="67" rx="108" ry="60" fill="url(#paper-glow)" stroke="none"/>
-      <path d="M31 24H66L81 39V105H31Z" fill="#f4f1e9"/>
-      <path d="M66 24V39H81M42 54H68M42 65H65M42 76H68M42 87H58" stroke="#8d8795"/>
-      <path d="M162 24H207Q216 24 216 33V92Q216 101 207 101H187L174 112V101H162Q153 101 153 92V33Q153 24 162 24Z" fill="#f4f1e9"/>
-      <path d="M166 44H201M166 55H194M166 66H201M166 77H186" stroke="#8d8795"/>
-      <path d="M91 46H144" stroke="#9681b3" marker-end="url(#arrow)"/>
-      <path d="M144 85H91" stroke="#9a855a" marker-end="url(#arrow)"/>
-      <path d="M105 39H124V53H105Z" fill="#e6dfee" stroke="#9681b3"/>
-      <path d="M112 78H131V92H112Z" fill="#e9e1d0" stroke="#a58a53"/>
-      <path d="M109 7H125M117 0V14" stroke="#b9aea0" stroke-width="1"/>
-    </g>
-    <g id="models" stroke="#19171f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="120" cy="67" rx="111" ry="61" fill="url(#paper-glow)" stroke="none"/>
-      <path d="M120 49V68M36 79V68H204V79M120 68V79" stroke="#a39ba9"/>
-      <rect x="85" y="8" width="70" height="42" rx="7" fill="#e7e1ee" stroke="#9681b3"/>
-      <path d="M98 22H142M98 36H142" stroke="#9681b3"/>
-      <circle cx="111" cy="22" r="4" fill="#f4f1e9" stroke="#9681b3"/>
-      <circle cx="132" cy="36" r="4" fill="#f4f1e9" stroke="#9681b3"/>
-      <circle cx="36" cy="103" r="24" fill="#f4f1e9"/>
-      <circle cx="120" cy="103" r="24" fill="#f4f1e9"/>
-      <circle cx="204" cy="103" r="24" fill="#f4f1e9"/>
-      <path d="M26 111V102M36 111V94M46 111V98" stroke="#809477" stroke-width="3"/>
-      <path d="M110 111V98M120 111V103M130 111V94" stroke="#9681b3" stroke-width="3"/>
-      <path d="M194 111V94M204 111V98M214 111V103" stroke="#a58a53" stroke-width="3"/>
-      <path d="M63 28H69M171 28H177" stroke="#b9aea0" stroke-width="1"/>
-    </g>
-    <g id="memory" stroke="#19171f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="126" cy="69" rx="106" ry="61" fill="url(#paper-glow)" stroke="none"/>
-      <path d="M49 45 117 27 140 112 72 130Z" fill="#e5eadd" stroke="#809477"/>
-      <path d="M79 25 150 17 160 115 89 123Z" fill="#e9e1d0" stroke="#a58a53"/>
-      <path d="M111 8H176L191 23V111H111Z" fill="#f4f1e9"/>
-      <path d="M176 8V23H191"/>
-      <path d="M127 62H175M127 74H175M127 86H164M127 98H151" stroke="#8d8795"/>
-      <path d="M127 33H141V47H127Z" fill="#e7e1ee" stroke="#9681b3"/>
-      <path d="M149 33H174M149 44H165" stroke="#9681b3"/>
-      <circle cx="68" cy="65" r="4" stroke="#809477"/>
-      <path d="M63 80 62 77A7 7 0 0 1 75 73" stroke="#809477"/>
-      <path d="M91 44 94 68M94 56 102 55M98 68 103 67" stroke="#a58a53"/>
-      <path d="M209 66H221M215 60V72" stroke="#b9aea0" stroke-width="1"/>
-    </g>
-    <g id="reports" stroke="#19171f" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-      <ellipse cx="124" cy="68" rx="109" ry="61" fill="url(#paper-glow)" stroke="none"/>
-      <path d="M69 10H153V121L146 116 139 121 132 116 125 121 118 116 111 121 104 116 97 121 90 116 83 121 76 116 69 121Z" fill="#f4f1e9"/>
-      <path d="M84 28H134M84 41H116M84 84H110M84 95H126" stroke="#8d8795"/>
-      <path d="M85 68V60M97 68V53M109 68V57M121 68V48M133 68V62" stroke="#a58a53" stroke-width="3"/>
-      <path d="M84 75H135" stroke="#c9beaa" stroke-width="1"/>
-      <ellipse cx="47" cy="94" rx="16" ry="6" fill="#e7e1ee" stroke="#9681b3"/>
-      <path d="M31 94V108C31 116 63 116 63 108V94M31 101C31 109 63 109 63 101" stroke="#9681b3"/>
-      <circle cx="179" cy="88" r="28" fill="#e5eadd" stroke="#809477"/>
-      <circle cx="179" cy="88" r="21" stroke="#a6b99d" stroke-width="1" stroke-dasharray="2 4"/>
-      <path d="m168 88 7 7 15-16" stroke="#64795b" stroke-width="2"/>
-      <path d="M186 27H198M192 21V33" stroke="#b9aea0" stroke-width="1"/>
-    </g>
-  </defs>
-  <style>
-    .name { font-family: Georgia, 'Times New Roman', serif; font-size: 31px; letter-spacing: -.7px; fill: #19171f; }
-    .note { font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 20px; letter-spacing: 1px; fill: #78717c; }
-    .index { font-family: Menlo, Consolas, monospace; font-size: 14px; letter-spacing: 1px; fill: #99918c; }
-  </style>
-  <rect width="640" height="800" rx="24" fill="#f4f1e9"/>
-  <rect width="640" height="800" rx="24" fill="url(#paper-grain)"/>
-  <rect x=".5" y=".5" width="639" height="799" rx="23.5" stroke="#d8d1c7"/>
-  <path d="M320 26V774M24 266H616M24 534H616" stroke="#d8d1c7" stroke-width=".8"/>
-  <g stroke="#b5a99a" stroke-width="1">
-    <path d="M315.5 266H324.5M320 261.5V270.5M315.5 534H324.5M320 529.5V538.5"/>
-  </g>
-  <g class="index">
-    <text x="24" y="31">01</text><text x="344" y="31">02</text>
-    <text x="24" y="299">03</text><text x="344" y="299">04</text>
-    <text x="24" y="567">05</text><text x="344" y="567">06</text>
-  </g>
-  <use xlink:href="#chat" x="40" y="34"/>
-  <use xlink:href="#command" x="360" y="34"/>
-  <use xlink:href="#requests" x="40" y="302"/>
-  <use xlink:href="#models" x="360" y="302"/>
-  <use xlink:href="#memory" x="40" y="570"/>
-  <use xlink:href="#reports" x="360" y="570"/>
-  <g text-anchor="middle">
-    <text x="160" y="207" class="name">Chat</text><text x="160" y="240" class="note">清晰交互</text>
-    <text x="480" y="207" class="name">Command Map</text><text x="480" y="240" class="note">任务协作地图</text>
-    <text x="160" y="475" class="name">Requests</text><text x="160" y="508" class="note">请求响应可见</text>
-    <text x="480" y="475" class="name">Models</text><text x="480" y="508" class="note">共享配置独立选择</text>
-    <text x="160" y="743" class="name">Memory</text><text x="160" y="776" class="note">人格方法记忆</text>
-    <text x="480" y="743" class="name">Reports</text><text x="480" y="776" class="note">用量与验收</text>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="710" viewBox="0 0 640 710" fill="none" role="img" aria-labelledby="title desc">
+<title id="title">Echidna capability atlas</title>
+<desc id="desc">Conceptual diagrams of a shared task graph, independent model choices, editable instructions and visible requests.</desc>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+<circle cx="1" cy="1" r=".65" fill="#11151b" opacity=".08"/>
+</pattern>
+<marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+<path d="m1 1 5 3-5 3" stroke="#c3b0ee" fill="none"/>
+</marker>
+</defs>
+<style>text{font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif}.serif{font-family:Georgia,'Times New Roman',serif}.mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.5px}@media(prefers-reduced-motion:reduce){.motion{display:none}}</style>
+<rect width="640" height="710" rx="24" fill="#f4efe6"/>
+<rect width="640" height="710" rx="24" fill="url(#grid)"/>
+<rect x=".5" y=".5" width="639" height="709" rx="23.5" stroke="#d8d0c4"/>
+<text x="30" y="45" font-size="12" fill="#86798f" class="mono">01</text>
+<g transform="translate(42 68)">
+<path d="M27 61H62M85 61C106 61 101 26 127 26M85 61C106 61 101 98 127 98M160 26C184 26 181 61 207 61M160 98C184 98 181 61 207 61" fill="none" stroke="#79628e" stroke-width="1.5" />
+<circle cx="19" cy="61" r="9" fill="#b6dcb7"/>
+<rect x="62" y="45" width="24" height="32" rx="5" fill="#ddcfee" stroke="#79628e"/>
+<rect x="127" y="10" width="33" height="32" rx="5" fill="#ddcfee" stroke="#79628e"/>
+<rect x="127" y="82" width="33" height="32" rx="5" fill="#ddcfee" stroke="#79628e"/>
+<path d="m222 46 15 15-15 15-15-15z" fill="#d7bb91" stroke="#8a704d"/>
+</g>
+<text x="30" y="245" font-size="23" fill="#28232e" class="serif">Shared task graph</text>
+<text x="30" y="279" font-size="17" fill="#514959" >一张图，拆分到验收</text>
+<text x="30" y="315" font-size="8" fill="#7d6f85" class="mono">PLAN → CLAIM → REVIEW</text>
+<text x="340" y="45" font-size="12" fill="#86798f" class="mono">02</text>
+<g transform="translate(352 68)">
+<rect x="65" y="2" width="116" height="34" rx="8" fill="#e0d5ec" stroke="#8e79a2"/>
+<text x="123" y="24" font-size="11" fill="#655173" class="mono" text-anchor="middle">PROVIDERS</text>
+<path d="M123 36V61M38 63H208M38 63V86M123 63V86M208 63V86" fill="none" stroke="#82768c" stroke-width="1.5" />
+<circle cx="38" cy="108" r="23" fill="#e1d6ed" stroke="#8b7e88"/>
+<text x="38" y="113" font-size="17" fill="#403747" text-anchor="middle">M</text>
+<circle cx="123" cy="108" r="23" fill="#e0e9db" stroke="#8b7e88"/>
+<text x="123" y="113" font-size="17" fill="#403747" text-anchor="middle">A</text>
+<circle cx="208" cy="108" r="23" fill="#e8ddca" stroke="#8b7e88"/>
+<text x="208" y="113" font-size="17" fill="#403747" text-anchor="middle">B</text>
+</g>
+<text x="340" y="245" font-size="23" fill="#28232e" class="serif">Models per Session</text>
+<text x="340" y="279" font-size="17" fill="#514959" >共享配置，各自选模型</text>
+<text x="340" y="315" font-size="8" fill="#7d6f85" class="mono">YOU PICK MAIN · MAIN PICKS CHILDREN</text>
+<text x="30" y="389" font-size="12" fill="#86798f" class="mono">03</text>
+<g transform="translate(42 412)">
+<g transform="translate(48 11) rotate(-10 60 50)">
+<rect x="0" y="15" width="76" height="96" rx="5" fill="#dbe5d6" stroke="#809475"/>
+<path d="M16 41h42M16 55h37M16 69h33" fill="none" stroke="#809475" stroke-width="1.5" />
+</g>
+<g transform="translate(102 5) rotate(8 40 50)">
+<rect x="0" y="0" width="80" height="103" rx="5" fill="#dfd2eb" stroke="#927aa5"/>
+<text x="15" y="26" font-size="11" fill="#6e557e" >persona</text>
+<path d="M15 42h49M15 54h49M15 66h30" fill="none" stroke="#927aa5" stroke-width="1.5" />
+</g>
+<path d="M204 43a30 30 0 1 1-11 50M193 93l-2-15M193 93l15-2" fill="none" stroke="#8a704d" stroke-width="1.5" />
+</g>
+<text x="30" y="589" font-size="23" fill="#28232e" class="serif">An evolving Agent</text>
+<text x="30" y="623" font-size="17" fill="#514959" >人格、方法、作用域记忆</text>
+<text x="30" y="659" font-size="8" fill="#7d6f85" class="mono">EDIT → VALIDATE → RELOAD</text>
+<text x="340" y="389" font-size="12" fill="#86798f" class="mono">04</text>
+<g transform="translate(352 412)">
+<rect x="10" y="6" width="156" height="70" rx="7" fill="#e2d6ed" stroke="#947aa5"/>
+<text x="25" y="29" font-size="11" fill="#79628e" class="mono">SENT</text>
+<path d="M25 44h119M25 57h79" fill="none" stroke="#947aa5" stroke-width="1.5" />
+<rect x="88" y="55" width="155" height="76" rx="7" fill="#dce8d5" stroke="#7d9470"/>
+<text x="103" y="80" font-size="11" fill="#596f4d" class="mono">RESPONSE</text>
+<path d="M103 95h114M103 108h94" fill="none" stroke="#7d9470" stroke-width="1.5" />
+</g>
+<text x="340" y="589" font-size="23" fill="#28232e" class="serif">Visible execution</text>
+<text x="340" y="623" font-size="17" fill="#514959" >对话、请求、响应与用量</text>
+<text x="340" y="659" font-size="8" fill="#7d6f85" class="mono">MARKDOWN · REQUESTS · USAGE</text>
 </svg>

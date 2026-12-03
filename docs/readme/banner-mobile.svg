@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="940" viewBox="0 0 640 940" fill="none" role="img" aria-labelledby="title desc">
+<title id="title">Echidna Web — Work, connected.</title>
+<desc id="desc">Mobile conceptual shared graph, reusable child Sessions, and report review loop. Motion is illustrative.</desc>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+<circle cx="1" cy="1" r=".65" fill="#f4efe6" opacity=".08"/>
+</pattern>
+<radialGradient id="aura">
+<stop stop-color="#c3b0ee" stop-opacity=".13"/>
+<stop offset="1" stop-color="#11151b" stop-opacity="0"/>
+</radialGradient>
+<marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+<path d="m1 1 5 3-5 3" stroke="#c3b0ee" fill="none"/>
+</marker>
+</defs>
+<style>text{font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif}.serif{font-family:Georgia,'Times New Roman',serif}.mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.5px}@media(prefers-reduced-motion:reduce){.motion{display:none}}</style>
+<rect width="640" height="940" rx="24" fill="#11151b"/>
+<rect width="640" height="940" rx="24" fill="url(#grid)"/>
+<rect x=".5" y=".5" width="639" height="939" rx="23.5" stroke="#303844"/>
+<text x="40" y="48" font-size="13" fill="#c3b0ee" class="mono">ECHIDNA / WEB</text>
+<text x="40" y="147" font-size="86" fill="#f4efe6" class="serif" letter-spacing="-3">Echidna</text>
+<text x="42" y="212" font-size="44" fill="#c3b0ee" class="serif" font-style="italic">Work, connected.</text>
+<text x="44" y="253" font-size="23" fill="#f4efe6" >规划有图，协作有迹。</text>
+<path d="M320 353V390M320 458V480Q320 494 305 494H163Q147 494 147 510V522M320 480Q320 494 335 494H477Q493 494 493 510V522M147 590V620Q147 638 165 638H282M493 590V620Q493 638 475 638H358" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<path d="m320 287 30 17v36l-30 17-30-17v-36z" fill="#202733" stroke="#c3b0ee"/>
+<circle cx="320" cy="316" r="6" stroke="#c3b0ee"/>
+<path d="M308 337v-4a12 12 0 0 1 24 0v4" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<text x="367" y="327" font-size="13" fill="#c3b0ee" class="mono">MAIN / PLAN</text>
+<rect x="243" y="390" width="154" height="68" rx="12" fill="#1b222b" stroke="#c3b0ee"/>
+<text x="259" y="413" font-size="10" fill="#c3b0ee" class="mono">01</text>
+<text x="259" y="440" font-size="23" fill="#f4efe6" >Inspect</text>
+<rect x="70" y="522" width="154" height="68" rx="12" fill="#1b222b" stroke="#c3b0ee"/>
+<text x="86" y="545" font-size="10" fill="#c3b0ee" class="mono">02</text>
+<text x="86" y="572" font-size="23" fill="#f4efe6" >Build</text>
+<rect x="416" y="522" width="154" height="68" rx="12" fill="#1b222b" stroke="#c3b0ee"/>
+<text x="432" y="545" font-size="10" fill="#c3b0ee" class="mono">03</text>
+<text x="432" y="572" font-size="23" fill="#f4efe6" >Analyze</text>
+<path d="m320 600 38 38-38 38-38-38z" fill="#28251f" stroke="#ddb98b"/>
+<path d="m307 638 9 9 18-20" fill="none" stroke="#ddb98b" stroke-width="1.5" />
+<text x="320" y="705" font-size="12" fill="#ddb98b" class="mono" text-anchor="middle">REVIEW → ACCEPT → UNLOCK</text>
+<path d="M282 638H48Q30 638 30 620V337Q30 322 48 322H286" fill="none" stroke="#ddb98b" stroke-width="1.5" stroke-dasharray="4 7"/>
+<rect x="40" y="747" width="560" height="128" rx="18" fill="#181f27" stroke="#303844"/>
+<text x="62" y="773" font-size="11" fill="#a3a9b4" class="mono">REUSABLE SESSION POOL</text>
+<circle cx="85" cy="820" r="25" stroke="#c3b0ee"/>
+<circle cx="85" cy="812" r="5" stroke="#c3b0ee"/>
+<path d="M75 833v-4a10 10 0 0 1 20 0v4" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<text x="123" y="818" font-size="22" fill="#f4efe6" >Builder</text>
+<text x="123" y="841" font-size="9" fill="#c3b0ee" class="mono">METHOD · MEMORY</text>
+<circle cx="367" cy="820" r="25" stroke="#b6dcb7"/>
+<circle cx="367" cy="812" r="5" stroke="#b6dcb7"/>
+<path d="M357 833v-4a10 10 0 0 1 20 0v4" fill="none" stroke="#b6dcb7" stroke-width="1.5" />
+<text x="405" y="818" font-size="22" fill="#f4efe6" >Analyst</text>
+<text x="405" y="841" font-size="9" fill="#b6dcb7" class="mono">METHOD · MEMORY</text>
+<text x="40" y="914" font-size="10" fill="#a3a9b4" class="mono">WORKFLOW ILLUSTRATION / LOCAL-FIRST</text>
+<g class="motion" fill="#c3b0ee">
+<circle r="3"/>
+<animateMotion dur="8s" repeatCount="indefinite" path="M320 353V390M320 458V480Q320 494 305 494H163Q147 494 147 510V522"/>
+</g>
+</svg>

@@ -1,82 +1,105 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="600" viewBox="0 0 1280 600" fill="none" role="img" aria-labelledby="title desc">
-  <title id="title">Echidna Web — Follow the work.</title>
-  <desc id="desc">An illustrated local agent workspace. A commander connects Sessions, tasks and reports. Moving lights are a workflow illustration, not live activity.</desc>
-  <defs>
-    <radialGradient id="light"><stop stop-color="#706681" stop-opacity=".28"/><stop offset="1" stop-color="#17171d" stop-opacity="0"/></radialGradient>
-    <linearGradient id="surface" x1="0" y1="0" x2="1280" y2="600" gradientUnits="userSpaceOnUse"><stop stop-color="#131318"/><stop offset="1" stop-color="#202125"/></linearGradient>
-    <linearGradient id="rim" x1="620" y1="50" x2="1190" y2="470" gradientUnits="userSpaceOnUse"><stop stop-color="#cbbbe6" stop-opacity=".65"/><stop offset=".5" stop-color="#b7c6af" stop-opacity=".16"/><stop offset="1" stop-color="#c9b889" stop-opacity=".5"/></linearGradient>
-    <pattern id="grain" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".65" fill="#eee9dd" opacity=".07"/></pattern>
-    <filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="5"/></filter>
-    <path id="branch-a" d="M904 246C859 246 842 159 794 159"/>
-    <path id="branch-b" d="M960 248C1003 248 1020 151 1075 151"/>
-    <path id="branch-c" d="M959 273C1005 285 1015 364 1082 364"/>
-    <path id="return" d="M1081 385C1014 443 835 450 784 341"/>
-  </defs>
-  <rect width="1280" height="600" rx="28" fill="url(#surface)"/>
-  <ellipse cx="980" cy="245" rx="430" ry="370" fill="url(#light)"/>
-  <rect width="1280" height="600" rx="28" fill="url(#grain)"/>
-  <rect x=".5" y=".5" width="1279" height="599" rx="27.5" stroke="#d5cedd" stroke-opacity=".18"/>
-  <path d="M58 112V58h54M1168 58h54v54M58 438v28h28M1222 438v28h-28" stroke="#aaa1b8" stroke-opacity=".35"/>
-  <g font-family="Menlo, Consolas, monospace" fill="#aaa4b3" font-size="12" letter-spacing="2.5">
-    <text x="83" y="87">ECHIDNA / WEB</text>
-    <text x="922" y="87">LOCAL AGENT WORKSPACE</text>
-  </g>
-  <g font-family="Georgia, 'Times New Roman', serif">
-    <text x="66" y="239" fill="#eee9dd" font-size="122" letter-spacing="-5">Echidna</text>
-    <text x="72" y="314" fill="#bcb0cc" font-size="56" font-style="italic" letter-spacing="-1">Follow the work.</text>
-  </g>
-  <text x="76" y="372" fill="#c3c0b9" font-family="'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="22" letter-spacing="7">对话 · 调度 · 观察 · 验收</text>
-  <g font-family="Menlo, Consolas, monospace" font-size="10" letter-spacing="2" fill="#a5b39f">
-    <path d="M76 408h22" stroke="#a5b39f"/><text x="108" y="412">CLI NATIVE</text>
-    <path d="M260 408h22" stroke="#c4b18b"/><text x="292" y="412" fill="#c4b18b">LOCAL STATE</text>
-  </g>
-  <!-- Orbit and links are a conceptual illustration, not a product screenshot. -->
-  <g transform="rotate(-17 932 260)" stroke="url(#rim)">
-    <ellipse cx="932" cy="260" rx="246" ry="153" stroke-opacity=".38"/>
-    <ellipse cx="932" cy="260" rx="203" ry="193" stroke-opacity=".23" stroke-dasharray="2 12"/>
-    <ellipse cx="932" cy="260" rx="139" ry="139" stroke-opacity=".18"/>
-  </g>
-  <g stroke-width="1.3" stroke-linecap="round">
-    <use href="#branch-a" stroke="#b8a7d1" stroke-opacity=".55"/>
-    <use href="#branch-b" stroke="#a7b89e" stroke-opacity=".6"/>
-    <use href="#branch-c" stroke="#c9b688" stroke-opacity=".6"/>
-    <use href="#return" stroke="#a7b89e" stroke-opacity=".22" stroke-dasharray="4 7"/>
-  </g>
-  <circle cx="932" cy="260" r="76" stroke="#c3b5d7" opacity=".12">
-    <animate attributeName="r" values="73;82;73" dur="8s" repeatCount="indefinite"/>
-    <animate attributeName="opacity" values=".12;.28;.12" dur="8s" repeatCount="indefinite"/>
-  </circle>
-  <path d="m932 202 50 29v58l-50 29-50-29v-58z" fill="#24232c" stroke="url(#rim)" stroke-width="1.5"/>
-  <g transform="translate(902 229) scale(.44)" stroke="#eee9dd" stroke-width="7" stroke-linecap="round">
-    <path d="M84 46H71C29 46 29 83 68 83H94M68 83C27 83 31 124 73 124H112" transform="translate(-15 -40)"/>
-  </g>
-  <path d="M946 234c-2-10 0-15 7-19 5 8 4 14-3 19m-6 4c-9 0-14 3-15 10 8 3 14 0 17-7" fill="#c5b6d8"/>
-  <g stroke-width="1.2">
-    <circle cx="777" cy="159" r="32" fill="#23222b" stroke="#b8a7d1"/>
-    <circle cx="1097" cy="151" r="28" fill="#242b25" stroke="#a7b89e"/>
-    <path d="m1107 334 30 30-30 30-30-30z" fill="#2a2823" stroke="#c9b688"/>
-    <path d="M762 310h36l12 12v42h-48zM798 310v13h12" fill="#22272d" stroke="#9bb4c6"/>
-  </g>
-  <g stroke="#ddd8d1" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
-    <circle cx="777" cy="151" r="6"/><path d="M766 171v-3a11 11 0 0 1 22 0v3"/>
-    <circle cx="1097" cy="145" r="5"/><path d="M1087 163v-3a10 10 0 0 1 20 0v3"/>
-    <path d="m1097 365 7 7 14-16M773 336h22m-22 9h17"/>
-  </g>
-  <g font-family="Menlo, Consolas, monospace" font-size="11" letter-spacing="1.5" text-anchor="middle" fill="#b5b0be">
-    <text x="777" y="212">SESSION</text><text x="1097" y="202" fill="#b6c2af">SESSION</text>
-    <text x="1107" y="418" fill="#c9b688">TASK</text><text x="786" y="387" fill="#9bb4c6">REPORT</text>
-    <text x="932" y="349">COMMAND</text>
-  </g>
-  <g class="motion" fill="#d6c6ed">
-    <g><circle r="8" filter="url(#glow)" opacity=".45"/><circle r="2.7"/><animateMotion dur="8s" repeatCount="indefinite" path="M904 246C859 246 842 159 794 159"/></g>
-    <g fill="#cedcc4"><circle r="8" filter="url(#glow)" opacity=".4"/><circle r="2.7"/><animateMotion dur="8s" begin="-2s" repeatCount="indefinite" path="M960 248C1003 248 1020 151 1075 151"/></g>
-    <g fill="#e4d2a6"><circle r="8" filter="url(#glow)" opacity=".4"/><circle r="2.7"/><animateMotion dur="8s" begin="-4s" repeatCount="indefinite" path="M959 273C1005 285 1015 364 1082 364"/></g>
-    <g fill="#c2d4b6"><circle r="2"/><animateMotion dur="8s" begin="-6s" repeatCount="indefinite" path="M1081 385C1014 443 835 450 784 341"/></g>
-  </g>
-  <path d="M58 484h1164" stroke="#d5cedd" stroke-opacity=".16"/>
-  <g font-family="Menlo, Consolas, monospace" font-size="11" letter-spacing="2" fill="#99939f">
-    <text x="76" y="546">01 / BRIEF</text><text x="370" y="546">02 / DISPATCH</text>
-    <text x="692" y="546">03 / OBSERVE</text><text x="1006" y="546">04 / REVIEW</text>
-  </g>
-  <g stroke="#d0c0e4" stroke-opacity=".25"><path d="M210 542h120m208 0h116m185 0h125"/></g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none" role="img" aria-labelledby="title desc">
+<title id="title">Echidna Web — Work, connected.</title>
+<desc id="desc">Conceptual shared task graph: the main Session plans and reviews, reusable child Sessions claim ready tasks and submit reports. Animation illustrates flow, not live work.</desc>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+<circle cx="1" cy="1" r=".65" fill="#f4efe6" opacity=".08"/>
+</pattern>
+<radialGradient id="aura">
+<stop stop-color="#c3b0ee" stop-opacity=".13"/>
+<stop offset="1" stop-color="#11151b" stop-opacity="0"/>
+</radialGradient>
+<marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+<path d="m1 1 5 3-5 3" stroke="#c3b0ee" fill="none"/>
+</marker>
+</defs>
+<style>text{font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif}.serif{font-family:Georgia,'Times New Roman',serif}.mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.5px}@media(prefers-reduced-motion:reduce){.motion{display:none}}</style>
+<rect width="1280" height="640" rx="24" fill="#11151b"/>
+<rect width="1280" height="640" rx="24" fill="url(#grid)"/>
+<rect x=".5" y=".5" width="1279" height="639" rx="23.5" stroke="#303844"/>
+<ellipse cx="925" cy="266" rx="410" ry="340" fill="url(#aura)"/>
+<path d="M48 92H1232" fill="none" stroke="#303844" stroke-width="1.5" />
+<text x="58" y="57" font-size="13" fill="#c3b0ee" class="mono">ECHIDNA / WEB</text>
+<text x="1224" y="57" font-size="12" fill="#a3a9b4" class="mono" text-anchor="end">LOCAL AGENT WORKSPACE</text>
+<text x="58" y="208" font-size="96" fill="#f4efe6" class="serif" letter-spacing="-4">Echidna</text>
+<text x="62" y="282" font-size="54" fill="#c3b0ee" class="serif" font-style="italic">Work,</text>
+<text x="62" y="342" font-size="54" fill="#c3b0ee" class="serif" font-style="italic">connected.</text>
+<text x="64" y="396" font-size="23" fill="#f4efe6" >规划有图，协作有迹。</text>
+<path d="M64 447h20" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<text x="98" y="451" font-size="12" fill="#c3b0ee" class="mono">PLAN A SHARED GRAPH</text>
+<path d="M64 475h20" fill="none" stroke="#b6dcb7" stroke-width="1.5" />
+<text x="98" y="479" font-size="12" fill="#b6dcb7" class="mono">REUSE YOUR SESSIONS</text>
+<path d="M64 503h20" fill="none" stroke="#ddb98b" stroke-width="1.5" />
+<text x="98" y="507" font-size="12" fill="#ddb98b" class="mono">REVIEW &amp; UNLOCK</text>
+<text x="570" y="136" font-size="11" fill="#a3a9b4" class="mono">01 / THE PLAN</text>
+<path d="M630 240H690" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M822 240C857 240 858 184 892 184" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M822 240C857 240 858 312 892 312" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M1054 184C1090 184 1088 240 1118 240" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M1054 312C1090 312 1088 240 1118 240" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
+<path d="M600 205l30 17v36l-30 17-30-17v-36z" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<g stroke="#c3b0ee" stroke-width="1.5">
+<path d="M590 252v-4a10 10 0 0 1 20 0v4" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<circle cx="600" cy="232" r="5"/>
+</g>
+<text x="600" y="303" font-size="12" fill="#c3b0ee" class="mono" text-anchor="middle">MAIN</text>
+<rect x="690" y="204" width="132" height="72" rx="12" fill="#1b222b" stroke="#b6dcb7"/>
+<circle cx="707" cy="224" r="3" fill="#b6dcb7"/>
+<text x="718" y="228" font-size="10" fill="#b6dcb7" class="mono">01</text>
+<text x="706" y="257" font-size="22" fill="#f4efe6" >Inspect</text>
+<rect x="892" y="148" width="162" height="72" rx="12" fill="#1b222b" stroke="#c3b0ee"/>
+<circle cx="909" cy="168" r="3" fill="#c3b0ee"/>
+<text x="920" y="172" font-size="10" fill="#c3b0ee" class="mono">02</text>
+<text x="908" y="201" font-size="22" fill="#f4efe6" >Build</text>
+<rect x="892" y="276" width="162" height="72" rx="12" fill="#1b222b" stroke="#c3b0ee"/>
+<circle cx="909" cy="296" r="3" fill="#c3b0ee"/>
+<text x="920" y="300" font-size="10" fill="#c3b0ee" class="mono">03</text>
+<text x="908" y="329" font-size="22" fill="#f4efe6" >Analyze</text>
+<path d="m1156 202 38 38-38 38-38-38z" fill="#28251f" stroke="#ddb98b"/>
+<path d="m1143 240 9 9 18-20" fill="none" stroke="#ddb98b" stroke-width="1.5" />
+<text x="1156" y="310" font-size="11" fill="#ddb98b" class="mono" text-anchor="middle">REVIEW</text>
+<path d="M1156 284V362Q1156 380 1138 380H618Q600 380 600 362V316" fill="none" stroke="#ddb98b" stroke-width="1.5" stroke-dasharray="4 7"/>
+<text x="879" y="372" font-size="10" fill="#ddb98b" class="mono" text-anchor="middle">ACCEPT → UNLOCK DEPENDENCIES</text>
+<rect x="570" y="418" width="650" height="124" rx="18" fill="#151b22" stroke="#303844"/>
+<text x="592" y="444" font-size="11" fill="#a3a9b4" class="mono">02 / REUSABLE SESSION POOL</text>
+<circle cx="630" cy="491" r="25" fill="#202832" stroke="#c3b0ee"/>
+<g stroke="#c3b0ee" stroke-width="1.5">
+<path d="M620 503v-4a10 10 0 0 1 20 0v4" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<circle cx="630" cy="483" r="5"/>
+</g>
+<text x="672" y="486" font-size="20" fill="#f4efe6" >Builder</text>
+<text x="672" y="509" font-size="9" fill="#c3b0ee" class="mono">PERSONA · METHOD · MEMORY</text>
+<circle cx="935" cy="491" r="25" fill="#202832" stroke="#b6dcb7"/>
+<g stroke="#b6dcb7" stroke-width="1.5">
+<path d="M925 503v-4a10 10 0 0 1 20 0v4" fill="none" stroke="#b6dcb7" stroke-width="1.5" />
+<circle cx="935" cy="483" r="5"/>
+</g>
+<text x="977" y="486" font-size="20" fill="#f4efe6" >Analyst</text>
+<text x="977" y="509" font-size="9" fill="#b6dcb7" class="mono">PERSONA · METHOD · MEMORY</text>
+<path d="M716 418V397" fill="none" stroke="#c3b0ee" stroke-width="1.5" stroke-dasharray="3 5"/>
+<path d="M1017 418V397" fill="none" stroke="#b6dcb7" stroke-width="1.5" stroke-dasharray="3 5"/>
+<path d="M48 568H1232" fill="none" stroke="#303844" stroke-width="1.5" />
+<text x="58" y="605" font-size="11" fill="#f4efe6" class="mono">CHAT + COMMAND MAP</text>
+<text x="458" y="605" font-size="10" fill="#a3a9b4" class="mono">SHARED MODELS / INDIVIDUAL CHOICES</text>
+<text x="1222" y="605" font-size="10" fill="#a3a9b4" class="mono" text-anchor="end">WORKFLOW ILLUSTRATION</text>
+<g class="motion" fill="#c3b0ee">
+<circle r="8" opacity=".13"/>
+<circle r="3"/>
+<animateMotion dur="8s" begin="0s" repeatCount="indefinite" path="M630 240H690"/>
+</g>
+<g class="motion" fill="#c3b0ee">
+<circle r="8" opacity=".13"/>
+<circle r="3"/>
+<animateMotion dur="8s" begin="-2s" repeatCount="indefinite" path="M822 240C857 240 858 184 892 184"/>
+</g>
+<g class="motion" fill="#b6dcb7">
+<circle r="8" opacity=".13"/>
+<circle r="3"/>
+<animateMotion dur="8s" begin="-4s" repeatCount="indefinite" path="M822 240C857 240 858 312 892 312"/>
+</g>
+<g class="motion" fill="#ddb98b">
+<circle r="8" opacity=".13"/>
+<circle r="3"/>
+<animateMotion dur="8s" begin="-3s" repeatCount="indefinite" path="M1156 284V362Q1156 380 1138 380H618Q600 380 600 362V316"/>
+</g>
 </svg>

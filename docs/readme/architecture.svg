@@ -1,166 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="680" viewBox="0 0 1280 680" fill="none" role="img" aria-labelledby="title description">
-  <title id="title">Echidna Web — from interface to execution</title>
-  <desc id="description">Conceptual architecture. The browser communicates with the local Web service over HTTP and SSE. The Web service exchanges process input and JSONL events with the Echidna CLI for each Session, and stores display archives and mission records in local SQLite. The CLI communicates with the configured model provider and project files and tools. Animated paths illustrate relationships, not live traffic.</desc>
-  <defs>
-    <radialGradient id="atmosphere" cx="0" cy="0" r="1" gradientTransform="translate(636 287) rotate(90) scale(430 540)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#b7a4dc" stop-opacity=".085"/>
-      <stop offset="1" stop-color="#131318" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="service" x1="480" y1="210" x2="790" y2="420" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#2c2933"/>
-      <stop offset="1" stop-color="#1d1d25"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="64" y1="210" x2="1215" y2="420" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#eee9dd" stop-opacity=".25"/>
-      <stop offset=".5" stop-color="#b7a4dc" stop-opacity=".48"/>
-      <stop offset="1" stop-color="#eee9dd" stop-opacity=".14"/>
-    </linearGradient>
-    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
-      <circle cx="1" cy="1" r=".7" fill="#eee9dd" opacity=".09"/>
-    </pattern>
-    <marker id="arrow-lilac" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
-      <path d="m1 1 5 3-5 3" stroke="#b7a4dc" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="arrow-sage" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
-      <path d="m1 1 5 3-5 3" stroke="#a6b99d" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="arrow-gold" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
-      <path d="m1 1 5 3-5 3" stroke="#c5ad7d" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <path id="browser-web" d="M348 312H472"/>
-    <path id="web-cli" d="M798 312H897"/>
-    <path id="web-store" d="M635 428V484"/>
-    <path id="cli-provider" d="M1055 428V443Q1055 460 1038 460H958Q941 460 941 477V484"/>
-    <path id="cli-project" d="M1055 428V443Q1055 460 1072 460H1112Q1129 460 1129 477V484"/>
-  </defs>
-  <style>
-    .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; }
-    .serif { font-family: Georgia, 'Times New Roman', serif; }
-    .mono { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; }
-    @media (prefers-reduced-motion: reduce) { .motion { display: none; } }
-  </style>
-
-  <rect width="1280" height="680" rx="36" fill="#131318"/>
-  <rect width="1280" height="680" rx="36" fill="url(#atmosphere)"/>
-  <rect width="1280" height="680" rx="36" fill="url(#grid)"/>
-  <rect x=".5" y=".5" width="1279" height="679" rx="35.5" stroke="#eee9dd" stroke-opacity=".12"/>
-
-  <g class="mono" font-size="11" letter-spacing="2.4">
-    <text x="64" y="47" fill="#c5ad7d">SYSTEM ANATOMY</text>
-    <text x="1215" y="47" fill="#8c8995" text-anchor="end">ECHIDNA / WEB</text>
-  </g>
-  <text x="64" y="105" class="serif" font-size="43" letter-spacing="-.8" fill="#eee9dd">From interface to execution.</text>
-  <text x="66" y="139" class="mono" font-size="12" letter-spacing="2" fill="#aaa6b2">INTERFACE / COORDINATION / EXECUTION</text>
-  <path d="M64 171H1215" stroke="#eee9dd" stroke-opacity=".12"/>
-
-  <!-- Transport lines remain readable without animation. -->
-  <g stroke-width="1.25" stroke-opacity=".58" stroke-linecap="round">
-    <use xlink:href="#browser-web" stroke="#b7a4dc" marker-start="url(#arrow-lilac)" marker-end="url(#arrow-lilac)"/>
-    <use xlink:href="#web-cli" stroke="#c5ad7d" marker-start="url(#arrow-gold)" marker-end="url(#arrow-gold)"/>
-    <use xlink:href="#web-store" stroke="#b7a4dc" marker-start="url(#arrow-lilac)" marker-end="url(#arrow-lilac)"/>
-    <use xlink:href="#cli-provider" stroke="#a6b99d" marker-start="url(#arrow-sage)" marker-end="url(#arrow-sage)"/>
-    <use xlink:href="#cli-project" stroke="#a6b99d" marker-start="url(#arrow-sage)" marker-end="url(#arrow-sage)"/>
-  </g>
-  <g class="mono" text-anchor="middle" font-size="10" letter-spacing=".8" fill="#b4aebd">
-    <text x="410" y="290">HTTP / SSE</text>
-    <text x="847" y="286">PROCESS</text>
-    <text x="847" y="302">/ JSONL</text>
-  </g>
-
-  <!-- Three principal surfaces; accent rules and line icons carry the hierarchy. -->
-  <rect x="64" y="210" width="276" height="210" rx="18" fill="#1b1b21" stroke="url(#rim)"/>
-  <rect x="480" y="210" width="310" height="210" rx="18" fill="url(#service)" stroke="url(#rim)"/>
-  <rect x="905" y="210" width="310" height="210" rx="18" fill="#1b1e20" stroke="url(#rim)"/>
-  <path d="M84 210H159" stroke="#eee9dd" stroke-opacity=".65" stroke-width="2"/>
-  <path d="M500 210H575" stroke="#b7a4dc" stroke-width="2"/>
-  <path d="M925 210H1000" stroke="#a6b99d" stroke-width="2"/>
-
-  <g class="mono" font-size="10" letter-spacing="1.5" fill="#93909c">
-    <text x="313" y="242" text-anchor="end">01 / VIEW</text>
-    <text x="763" y="242" text-anchor="end">02 / COORDINATE</text>
-    <text x="1188" y="242" text-anchor="end">03 / EXECUTE</text>
-  </g>
-
-  <g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-    <g stroke="#eee9dd">
-      <rect x="88" y="242" width="37" height="29" rx="5"/>
-      <path d="M88 251H125M94 247H95M100 247H101M95 257H105M95 263H118"/>
-    </g>
-    <g stroke="#b7a4dc">
-      <path d="m524 239 19 11v22l-19 11-19-11v-22z"/>
-      <path d="m514 255 10-6 10 6v12l-10 6-10-6z"/>
-      <path d="M524 239V249M543 250 534 255M543 272 534 267M524 283V273M505 272 514 267M505 250 514 255"/>
-    </g>
-    <g stroke="#a6b99d">
-      <rect x="929" y="242" width="40" height="30" rx="5"/>
-      <path d="m938 250 6 7-6 7M950 264H960"/>
-    </g>
-  </g>
-
-  <g class="serif" font-size="33" fill="#eee9dd" letter-spacing="-.5">
-    <text x="88" y="323">Browser</text>
-    <text x="504" y="323">Local Web</text>
-    <text x="929" y="323">Echidna CLI</text>
-  </g>
-  <g class="sans" font-size="16" fill="#b2aeb9">
-    <text x="88" y="353">Chat · Command Map</text>
-    <text x="504" y="353">Fastify · HTTP / SSE</text>
-    <text x="929" y="353">Native execution per Session</text>
-  </g>
-  <g stroke-width="1" stroke-opacity=".3">
-    <path d="M88 391H314" stroke="#eee9dd"/>
-    <path d="M504 391H764" stroke="#b7a4dc"/>
-    <path d="M929 391H1189" stroke="#a6b99d"/>
-  </g>
-
-  <!-- Storage is owned by the Web layer. Provider and project I/O belong to the CLI. -->
-  <rect x="480" y="492" width="310" height="112" rx="16" fill="#1b1921" stroke="#b7a4dc" stroke-opacity=".22"/>
-  <rect x="858" y="492" width="165" height="112" rx="16" fill="#191d1c" stroke="#a6b99d" stroke-opacity=".22"/>
-  <rect x="1043" y="492" width="172" height="112" rx="16" fill="#191d1c" stroke="#a6b99d" stroke-opacity=".22"/>
-
-  <g stroke="#b7a4dc" stroke-width="1.25" stroke-linecap="round">
-    <ellipse cx="517" cy="523" rx="12" ry="4.5"/>
-    <path d="M505 523V542C505 548 529 548 529 542V523M505 532C505 538 529 538 529 532"/>
-  </g>
-  <text x="547" y="539" class="serif" font-size="27" fill="#eee9dd">Local SQLite</text>
-  <text x="504" y="577" class="sans" font-size="14" fill="#aaa3b6">Display archive · mission records</text>
-
-  <g stroke="#a6b99d" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
-    <path d="m884 513 5 10 11 2-8 8 2 11-10-5-10 5 2-11-8-8 11-2z"/>
-    <path d="M1065 524V518C1065 516 1067 514 1069 514H1078L1083 520H1096C1098 520 1099 522 1099 524V541H1065Z"/>
-  </g>
-  <text x="875" y="566" class="serif" font-size="24" fill="#eee9dd">Provider</text>
-  <text x="875" y="589" class="sans" font-size="12" fill="#9ea99b">Configured models</text>
-  <text x="1060" y="566" class="serif" font-size="24" fill="#eee9dd">Project</text>
-  <text x="1060" y="589" class="sans" font-size="12" fill="#9ea99b">Files &amp; tools</text>
-
-  <g class="mono" font-size="10.5" letter-spacing="1" fill="#7e7a86">
-    <text x="64" y="653">SCHEMATIC / CONNECTIONS, NOT LIVE TRAFFIC</text>
-    <text x="1215" y="653" text-anchor="end">LOCAL INTERFACE → NATIVE EXECUTION</text>
-  </g>
-
-  <!-- Restrained, reversible 8-second flows. No live status or performance data. -->
-  <g class="motion" fill="#d4c6ed">
-    <circle r="8" opacity=".12"/><circle r="2.7"/>
-    <animateMotion dur="8s" repeatCount="indefinite" keyPoints="0;1;1;0;0" keyTimes="0;.35;.5;.85;1" calcMode="linear"><mpath xlink:href="#browser-web"/></animateMotion>
-  </g>
-  <g class="motion" fill="#dfccaa">
-    <circle r="8" opacity=".12"/><circle r="2.7"/>
-    <animateMotion dur="8s" begin="-2s" repeatCount="indefinite" keyPoints="0;1;1;0;0" keyTimes="0;.35;.5;.85;1" calcMode="linear"><mpath xlink:href="#web-cli"/></animateMotion>
-  </g>
-  <g class="motion" fill="#d4c6ed">
-    <circle r="7" opacity=".12"/><circle r="2.4"/>
-    <animateMotion dur="8s" begin="-4s" repeatCount="indefinite" keyPoints="0;1;1;0;0" keyTimes="0;.35;.5;.85;1" calcMode="linear"><mpath xlink:href="#web-store"/></animateMotion>
-  </g>
-  <g class="motion" fill="#c3d0bc">
-    <circle r="7" opacity=".12"/><circle r="2.4"/>
-    <animateMotion dur="8s" begin="-1s" repeatCount="indefinite" keyPoints="0;1;1;0;0" keyTimes="0;.35;.5;.85;1" calcMode="linear"><mpath xlink:href="#cli-provider"/></animateMotion>
-  </g>
-  <g class="motion" fill="#c3d0bc">
-    <circle r="7" opacity=".12"/><circle r="2.4"/>
-    <animateMotion dur="8s" begin="-5s" repeatCount="indefinite" keyPoints="0;1;1;0;0" keyTimes="0;.35;.5;.85;1" calcMode="linear"><mpath xlink:href="#cli-project"/></animateMotion>
-  </g>
-  <rect class="motion" x="480" y="210" width="310" height="210" rx="18" stroke="#b7a4dc" stroke-opacity=".14">
-    <animate attributeName="stroke-opacity" values=".1;.32;.1" dur="8s" repeatCount="indefinite"/>
-  </rect>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="692" viewBox="0 0 1280 692" fill="none" role="img" aria-labelledby="title desc">
+<title id="title">One workspace. Clear ownership.</title>
+<desc id="desc">Web owns shared graph coordination and display projections. Each native Session owns one AgentLoop. Shared provider resources supply independent Session model choices. Native loops execute model and tool calls.</desc>
+<defs>
+<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+<circle cx="1" cy="1" r=".65" fill="#f4efe6" opacity=".08"/>
+</pattern>
+<marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+<path d="m1 1 5 3-5 3" stroke="#c3b0ee" fill="none"/>
+</marker>
+</defs>
+<style>text{font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif}.serif{font-family:Georgia,'Times New Roman',serif}.mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.5px}@media(prefers-reduced-motion:reduce){.motion{display:none}}</style>
+<rect width="1280" height="692" rx="24" fill="#11151b"/>
+<rect width="1280" height="692" rx="24" fill="url(#grid)"/>
+<rect x=".5" y=".5" width="1279" height="691" rx="23.5" stroke="#303844"/>
+<text x="40" y="45" font-size="11" fill="#c3b0ee" class="mono">SYSTEM / OWNERSHIP</text>
+<text x="40" y="100" font-size="43" fill="#f4efe6" class="serif">One workspace. Clear ownership.</text>
+<rect x="40" y="160" width="530" height="270" rx="18" fill="#1a202a" stroke="#c3b0ee"/>
+<text x="64" y="194" font-size="12" fill="#c3b0ee" class="mono">WEB / COORDINATE</text>
+<rect x="64" y="220" width="229" height="72" rx="10" fill="#222936" stroke="#303844"/>
+<rect x="317" y="220" width="229" height="72" rx="10" fill="#222936" stroke="#303844"/>
+<text x="82" y="264" font-size="25" fill="#f4efe6" >Chat</text>
+<text x="335" y="264" font-size="25" fill="#f4efe6" >Command Map</text>
+<path d="M64 314h482" fill="none" stroke="#303844" stroke-width="1.5" />
+<ellipse cx="92" cy="343" rx="14" ry="6" stroke="#c3b0ee"/>
+<path d="M78 343v23c0 8 28 8 28 0v-23M78 354c0 8 28 8 28 0" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
+<text x="126" y="351" font-size="19" fill="#f4efe6" >Shared graph · claims · reports</text>
+<text x="126" y="378" font-size="14" fill="#a3a9b4" >SQLite state + display archive</text>
+<text x="64" y="410" font-size="10" fill="#a3a9b4" class="mono">ONE GRAPH OWNER</text>
+<rect x="722" y="160" width="518" height="270" rx="18" fill="#18211f" stroke="#b6dcb7"/>
+<text x="746" y="194" font-size="12" fill="#b6dcb7" class="mono">HARNESS / EXECUTE</text>
+<rect x="746" y="217" width="470" height="51" rx="10" fill="#1e2b26" stroke="#34483d"/>
+<text x="764" y="249" font-size="21" fill="#f4efe6" >Main Session</text>
+<text x="1198" y="249" font-size="14" fill="#b6dcb7" class="mono" text-anchor="end">1 AgentLoop</text>
+<rect x="746" y="282" width="470" height="51" rx="10" fill="#1e2b26" stroke="#34483d"/>
+<text x="764" y="314" font-size="21" fill="#f4efe6" >Child A</text>
+<text x="1198" y="314" font-size="14" fill="#b6dcb7" class="mono" text-anchor="end">1 AgentLoop</text>
+<rect x="746" y="347" width="470" height="51" rx="10" fill="#1e2b26" stroke="#34483d"/>
+<text x="764" y="379" font-size="21" fill="#f4efe6" >Child B</text>
+<text x="1198" y="379" font-size="14" fill="#b6dcb7" class="mono" text-anchor="end">1 AgentLoop</text>
+<path d="M570 295H722" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
+<g class="motion" fill="#c3b0ee">
+<circle r="8" opacity=".12"/>
+<circle r="3"/>
+<animateMotion dur="8s" repeatCount="indefinite" path="M570 295H722"/>
+</g>
+<text x="646" y="270" font-size="10" fill="#a3a9b4" class="mono" text-anchor="middle">PROCESS</text>
+<text x="646" y="290" font-size="10" fill="#a3a9b4" class="mono" text-anchor="middle">/ JSONL</text>
+<rect x="40" y="491" width="530" height="113" rx="14" fill="#1d2029" stroke="#303844"/>
+<text x="64" y="523" font-size="11" fill="#c3b0ee" class="mono">SHARED CONFIGURATION</text>
+<text x="64" y="556" font-size="21" fill="#f4efe6" >Providers · authentication · capabilities</text>
+<text x="64" y="583" font-size="15" fill="#a3a9b4" >Models and reasoning effort stay Session-specific.</text>
+<path d="M305 491V454H692V295H710" fill="none" stroke="#c3b0ee" stroke-width="1.5" stroke-dasharray="3 6"/>
+<rect x="722" y="491" width="247" height="100" rx="14" fill="#1b241f" stroke="#303844"/>
+<text x="742" y="526" font-size="27" fill="#f4efe6" class="serif">Models</text>
+<text x="742" y="560" font-size="15" fill="#b6dcb7" >Text + optional vision</text>
+<rect x="993" y="491" width="247" height="100" rx="14" fill="#24211e" stroke="#303844"/>
+<text x="1013" y="526" font-size="27" fill="#f4efe6" class="serif">Project</text>
+<text x="1013" y="560" font-size="15" fill="#ddb98b" >Files · tools · MCP</text>
+<path d="M981 430V471H845.5V491" fill="none" stroke="#b6dcb7" stroke-width="1.5" />
+<path d="M981 471H1116.5V491" fill="none" stroke="#ddb98b" stroke-width="1.5" />
+<text x="40" y="644" font-size="12" fill="#a3a9b4" class="mono">WEB ORCHESTRATES · EACH NATIVE SESSION EXECUTES ITS OWN LOOP</text>
+<text x="40" y="668" font-size="9" fill="#a3a9b4" class="mono">ARCHITECTURE ILLUSTRATION / NOT LIVE TRAFFIC</text>
 </svg>
