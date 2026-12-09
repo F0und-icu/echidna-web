@@ -1,0 +1,155 @@
+import assert from 'node:assert/strict';
+import type {Page} from 'playwright-core';
+import type {Message} from '../../shared/conversation.js';
+import type {WorkspaceState} from '../../shared/workbench.js';
+import {openDetails,screenshot,state,stateEndpoint,waitText} from './support.ts';
+
+/** Presentation is available before a held Resume; the held operation is never reported ready. */
+export async function chatPerformanceChecks(workspace:Page,screenshots?:string) {
+  const base=await state(workspace),page=await workspace.context().newPage(),errors:string[]=[],posts:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  const ids=['A','B','C','D','E'],session=(key:string)=>'chat-view-'+key;
+  let active='A',revision=base.revision+100,listed=[...ids],failRead=false,interim:Partial<WorkspaceState>|undefined;
+  const messages=new Map(ids.map(key=>[key,Array.from({length:key==='A'||key==='B'?1200:40},(_,index):Message=>({
+    role:index%2?'assistant':'user',text:`## ${key} saved ${index}\n\nA **verified** paragraph with \`code\`.\n\n- First\n- Second`,
+    time:new Date(1796400000000+index*1000).toISOString(),state:null,
+  }))]));
+  const last=(key:string)=>messages.get(key)!.at(-1)!.text.replace(/^## /,'').split('\n')[0];
+  messages.get('A')!.push({role:'assistant',text:'A saved 1200',time:null,state:null,audio_artifact:'voice'});
+  messages.get('A')!.splice(1,0,{role:'tool',stage:'recorded',time:null,state:'succeeded',name:'run_command',call_id:'saved-command',text:'{}'});
+  const audioQueries:string[]=[],outputQueries:string[]=[];
+  const wav=Buffer.alloc(44+8000*2*30);wav.write('RIFF');wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
+  wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(8000,24);
+  wav.writeUInt32LE(16000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(wav.length-44,40);
+  const body=()=>({...base,session:session(active),ready:true,connected:true,revision,
+    sessions:listed.map(key=>({id:session(key),title:'Fixture '+key,updated:'2026-12-05T00:00:00Z',status:'active'})),
+    requests:[],usage:[],messages:messages.get(active)!,...interim});
+  let nextSwitch:{wait:Promise<void>;release:()=>void;reject:boolean;failRead:boolean}|undefined;
+  let nextRead:{wait:Promise<void>;release:()=>void}|undefined;
+  const releases:(()=>void)[]=[];
+  function hold(reject=false,failRead=false) {
+    let release!:()=>void;const wait=new Promise<void>(resolve=>{release=resolve;});
+    nextSwitch={wait,release,reject,failRead};releases.push(release);return release;
+  }
+  const recent=(key:string)=>page.locator(`.recent-session[data-id="${session(key)}"]`);
+  const transcript=()=>page.locator('#conversation-content .conversation-log');
+  const notice=page.locator('.conversation-restore');
+  async function ready(key:string) {
+    await page.locator('#new-session:enabled').waitFor({state:'attached'});await waitText(page.locator('#session-label'),session(key));
+    await transcript().locator('.chat-entry').last().filter({hasText:last(key)}).waitFor();
+  }
+  async function select(key:string) {await recent(key).click();await ready(key);}
+  async function refresh() {
+    await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/state'),
+      page.evaluate(()=>window.dispatchEvent(new Event('online')))]);
+    await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);});
+  }
+  try {
+    await page.route(stateEndpoint,async route=>{
+      const snapshot=body(),pending=nextRead;nextRead=undefined;
+      if(pending)await pending.wait;
+      await route.fulfill(failRead?{status:503,json:{error:'Held state unavailable.'}}:{json:snapshot});
+    });
+    await page.route(url=>url.pathname==='/api/memory',route=>route.fulfill({json:{scope:'agent',identity:null,
+      available:false,writable:false,path:'',documents:[],text:'',revision:'empty'}}));
+    await page.route(url=>url.pathname==='/api/media',route=>{audioQueries.push(new URL(route.request().url()).searchParams.get('session')!);
+      return route.fulfill({contentType:'audio/wav',body:wav});});
+    await page.route(url=>url.pathname==='/api/command-output',route=>{
+      outputQueries.push(new URL(route.request().url()).searchParams.get('session')!);
+      return route.fulfill({json:{exit_code:0,streams:[{stream:'stdout',text:'Scoped output',complete:true,retained_bytes:13,observed_bytes:13}]}});
+    });
+    await page.route(url=>url.pathname==='/api/session',async route=>{
+      const {id}=route.request().postDataJSON();posts.push(id);
+      const pending=nextSwitch;nextSwitch=undefined;if(pending)await pending.wait;
+      if(pending?.reject){await route.fulfill({status:409,json:{error:'Held Session restore rejected.'}});return;}
+      active=id.slice(-1);revision++;interim=undefined;failRead=pending?.failRead??false;await route.fulfill({json:{}});
+    });
+    await page.goto('/');await ready('A');
+    const audio=transcript().locator('audio');
+    await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();
+      (window as unknown as {playing:HTMLAudioElement}).playing=element;});
+    await page.locator('#message-text').fill('Draft A');
+    await transcript().evaluate(log=>{log.scrollTop=280;(window as unknown as {chatRow:Element}).chatRow=log.firstElementChild!;});
+    await select('B');await page.locator('#message-text').fill('Draft B');
+    assert.equal(await page.evaluate(()=>(window as unknown as {playing:HTMLAudioElement}).playing.paused),true,'leaving a cached Session pauses its audio');
+    await page.getByRole('link',{name:'Command map',exact:true}).click();
+    const finish=hold();await recent('A').click();
+    await notice.waitFor();await waitText(notice,session('A'));
+    assert.ok(await page.locator('#mission-page').isHidden(),'returning from another page shows the selected preview');
+    assert.equal(await transcript().getAttribute('data-session'),session('A'));
+    assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {chatRow:Element}).chatRow),true,'cached Markdown DOM is retained');
+    assert.equal(await page.locator('#message-text').inputValue(),'Draft A');
+    assert.ok(await page.locator('#message-text').isDisabled());
+    assert.ok(await page.getByRole('button',{name:'Send message',exact:true}).isDisabled());
+    assert.ok(await page.getByRole('button',{name:'Text model',exact:true}).isHidden());
+    assert.equal(await page.locator('#session-label').textContent(),session('B'),'the runtime identity remains authoritative during preview');
+    assert.ok(Math.abs(await transcript().evaluate(log=>log.scrollTop)-280)<2,'returning restores the previous scroll');
+    await screenshot(page,screenshots,'chat-restoring-desktop.png');
+    await openDetails(transcript().locator('.chat-activity'),true);
+    await openDetails(transcript().locator('.tool-record'),true);
+    await waitText(transcript().locator('.stream-text'),'Scoped output');
+    assert.deepEqual(outputQueries,[session('A')],'lazy cached output reads target the viewed Session, not the still-connected runtime');
+    // A state read from the old Session must not overwrite the selected preview.
+    for(const update of [undefined,{session:null,connected:false,ready:false,messages:[]},
+      {session:session('A'),connected:true,ready:false,messages:[]}] as (Partial<WorkspaceState>|undefined)[]) {
+      interim=update;revision++;await refresh();assert.equal(await transcript().getAttribute('data-session'),session('A'));
+      assert.equal(await transcript().locator('.chat-entry').count(),1201,'intermediate restore frames do not clear the cached transcript');
+    }
+    finish();await ready('A');assert.ok(await notice.isHidden());
+    await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();});
+    await page.locator('.workspace-nav [data-view=requests]').click();
+    await page.waitForFunction(()=>(window as unknown as {playing:HTMLAudioElement}).playing.paused);
+    await recent('A').click();await ready('A');
+    await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();});
+    await page.getByRole('link',{name:'Command map',exact:true}).click();
+    await page.waitForFunction(()=>(window as unknown as {playing:HTMLAudioElement}).playing.paused);
+    await recent('A').click();await ready('A');
+    assert.ok(audioQueries.length>0&&audioQueries.every(id=>id===session('A')),'media URLs remain bound to their cached Session');
+
+    const reject=hold(true);await recent('B').click();await notice.waitFor();reject();
+    await page.locator('.client-error').filter({hasText:'Held Session restore rejected.'}).waitFor();await ready('A');
+    assert.equal(await transcript().getAttribute('data-session'),session('A'),'failed restoration returns to the actual Session');
+    assert.equal(await page.locator('#message-text').inputValue(),'Draft A');
+    const postCount=posts.length;await select('B');assert.equal(posts.length,postCount+1,'retry is an explicit single mutation');
+
+    // A late read captured before the switch is followed by a new authoritative read.
+    let releaseRead!:()=>void;const wait=new Promise<void>(resolve=>{releaseRead=resolve;});
+    nextRead={wait,release:releaseRead};releases.push(releaseRead);
+    await Promise.all([page.waitForRequest(request=>new URL(request.url()).pathname==='/api/state'),
+      page.evaluate(()=>window.dispatchEvent(new Event('online')))]);
+    const switched=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/session');
+    await recent('A').click();await switched;assert.ok(await notice.isVisible());releaseRead();await ready('A');
+
+    const unreadable=hold(false,true);await recent('B').click();await notice.waitFor();unreadable();
+    await page.locator('.client-error').filter({hasText:'Held state unavailable.'}).waitFor();
+    assert.ok(await page.locator('#message-text').isDisabled());
+    const beforeRetry=posts.length;failRead=false;await page.getByRole('button',{name:'Retry connection',exact:true}).click();
+    await ready('B');assert.equal(posts.length,beforeRetry,'read recovery does not repeat the switch');
+    assert.equal(await page.locator('#message-text').inputValue(),'Draft B');
+
+    await select('A');await page.getByRole('link',{name:'Command map',exact:true}).click();
+    listed=listed.filter(key=>key!=='B');revision++;await refresh();await recent('B').waitFor({state:'detached'});
+    messages.set('B',[{role:'assistant',text:'B saved 0\n\nReplacement content.',time:null,state:null}]);
+    listed.push('B');revision++;await refresh();await recent('B').waitFor();
+    const replaced=hold();await recent('B').click();assert.ok(await notice.isHidden(),'deleted views are not reused after the same ID returns');
+    replaced();await ready('B');assert.equal(await transcript().locator('.chat-entry').count(),1);
+
+    await select('A');await transcript().evaluate(log=>{(window as unknown as {oldest:Element}).oldest=log.firstElementChild!;});
+    await select('B');await transcript().evaluate(log=>{(window as unknown as {retained:Element}).retained=log.firstElementChild!;});
+    await select('C');await select('D');await select('E');
+    const fourth=hold();await recent('B').click();await notice.waitFor();
+    assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {retained:Element}).retained),true);
+    fourth();await ready('B');
+    const evicted=hold();await recent('A').click();assert.ok(await notice.isHidden(),'the fifth view evicts the oldest of four retained Sessions');
+    evicted();await ready('A');
+    assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {oldest:Element}).oldest),false);
+
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('#show-sidebar').click();const mobile=hold();await recent('B').click();await notice.waitFor();
+    assert.equal(await page.locator('#show-sidebar').getAttribute('aria-expanded'),'false');
+    await page.locator('#sidebar').waitFor({state:'hidden'});
+    await screenshot(page,screenshots,'chat-restoring-mobile.png');mobile();await ready('B');
+    assert.deepEqual(errors,[]);
+    console.log('Standalone Chat: retained Markdown, four-view eviction, drafts/scroll, truthful restore state, late reads, failure/retry, deletion and mobile navigation pass.');
+  } finally {for(const release of releases)release();await page.close();}
+}

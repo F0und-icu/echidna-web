@@ -73,9 +73,9 @@ export function commandOutput(block: HTMLElement, frame: ToolFrame, onReadOutput
     target.replaceChildren(el('p', 'output-note', 'Loading output…'));
     try {
       const data = onReadOutput && frame.call_id ? await onReadOutput(frame.call_id, frame.index ?? null) : null;
-      if (block.isConnected) renderOutput(target, frame, data);
+      // A retained Session view may be detached while this read completes.
+      renderOutput(target, frame, data);
     } catch (error) {
-      if (!block.isConnected) return;
       const missing = error instanceof Error && 'status' in error && error.status === 404;
       if (missing || savedCommandResult(frame)) renderOutput(target, frame, null);
       else target.replaceChildren();

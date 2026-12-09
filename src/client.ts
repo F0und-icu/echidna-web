@@ -131,12 +131,13 @@ async function changeSession(id: string | null) {
   }
   sessionChange=id===null?'create':'restore';
   setBusy(true);
+  if(id!==null&&conversation.restorePreview(id))showConversation();
   try {
     await api('/api/session', 'POST', {id});
     await refresh();
     if (!stateFailed && state?.session && (id===null || state.session===id)) showConversation();
-  } catch (error) { showError(error); }
-  finally { sessionChange=null;setBusy(false); }
+  } catch (error) { await refresh();showError(error,stateFailed); }
+  finally { sessionChange=null;conversation.restorePreview(null);setBusy(false); }
 }
 start.onclick = () => changeSession(null);
 recent.onclick = event => {

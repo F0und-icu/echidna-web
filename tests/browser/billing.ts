@@ -109,6 +109,10 @@ export async function billingNavigation(page: Page, folder?: string) {
     await device.detach();
     await direct.locator('.recent-session[data-id="' + after.session + '"]').click();
     await direct.locator('#workspace-title').filter({hasText:'Conversation'}).waitFor();
+    // A cached preview opens before Native restoration completes.
+    await direct.waitForFunction(session => document.querySelector('#session-label')?.textContent === session
+      && document.querySelector('#connection-status')?.getAttribute('data-state') === 'connected'
+      && !document.querySelector<HTMLButtonElement>('#new-session')!.disabled, after.session);
     assert.equal(await direct.locator('#session-label').textContent(),after.session);
     assert.equal(new URL(direct.url()).pathname,'/');
     await direct.locator('#billing-link').click();

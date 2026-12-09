@@ -3,6 +3,7 @@
 .request-tabs button[aria-selected=true] { border-bottom-color:var(--walnut); color:var(--walnut); }
 .request-sent-view[hidden],.request-response-view[hidden] { display:none; }
 .request-capture { margin:.8rem 1rem .2rem; padding:.65rem .75rem; border:1px solid var(--line); border-radius:.3rem; color:var(--muted); font-size:.78rem; line-height:1.6; white-space:pre-line; overflow-wrap:anywhere; }
+.request-sent-view > .prompt-message:not(:first-of-type) { content-visibility:auto; contain-intrinsic-block-size:auto 180px; }
 .observation-fold > summary { cursor:pointer; color:var(--sage); font:600 1.08rem/1.4 var(--serif); overflow-wrap:anywhere; }
 .observation-fold[open] > summary { margin-bottom:.65rem; }
 .observation-body { min-width:0; overflow-wrap:anywhere; }

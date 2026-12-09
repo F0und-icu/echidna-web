@@ -29,6 +29,9 @@ import {missionPickerChecks} from './mission-picker.ts';
 import {sessionNavigationChecks} from './session-navigation.ts';
 import {missionSessionLifecycleChecks,sessionDeletionFeedbackChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
 import {statePerformanceChecks} from './state-performance.ts';
+import {missionPerformanceChecks} from './mission-performance.ts';
+import {chatPerformanceChecks} from './chat-performance.ts';
+import {requestPerformanceChecks} from './request-performance.ts';
 import {mediaChecks} from './media.ts';
 import {mediaSelectionChecks} from './media-selection.ts';
 
@@ -86,6 +89,11 @@ try {
     await guidanceChecks(page,values.binary ? resolve(values.binary) : process.env.ECHIDNA_BIN ?? 'echidna',values.screenshots);
     console.log('Passed Agent source refresh, reload status, editing and desktop/mobile guidance checks.');return;
   }
+  if(values.suite==='navigation-performance') {
+    await missionPerformanceChecks(page);await statePerformanceChecks(page);
+    await chatPerformanceChecks(page,values.screenshots);await requestPerformanceChecks(page,values.screenshots);
+    console.log('Passed conversation navigation performance and state retention checks.');return;
+  }
   if(mode==='lifecycle') {
     await sessionLifecycleChecks(page,values.screenshots);
     await sessionDeletionFeedbackChecks(page,values.screenshots);
@@ -94,6 +102,9 @@ try {
   }
   await screenshot(page, values.screenshots, 'desktop.png');
   await statePerformanceChecks(page);
+  await missionPerformanceChecks(page);
+  await chatPerformanceChecks(page,values.screenshots);
+  await requestPerformanceChecks(page,values.screenshots);
   await selectionChecks(page);
   await requestChecks(page);
   await conversationChecks(page, values.screenshots);
@@ -143,5 +154,5 @@ try {
 }
 }
 
-if(!['media','media-selection','model-selection'].includes(values.suite??''))await run('lifecycle');
+if(!['media','media-selection','model-selection','navigation-performance'].includes(values.suite??''))await run('lifecycle');
 await run('workspace');

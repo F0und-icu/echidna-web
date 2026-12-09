@@ -1,4 +1,5 @@
 .conversation-log .chat-entry { padding: .15rem .4rem .7rem; }
+.conversation-log > :is(.chat-entry,.chat-activity) { content-visibility:auto; contain-intrinsic-block-size:auto 180px; }
 .conversation-log .chat-entry > header { gap: .65rem; }
 .conversation-log time { color: var(--muted); font: .72rem var(--mono); }
 .conversation-log .message-body { margin: .28rem 0 0; min-width: 0; white-space: normal; }

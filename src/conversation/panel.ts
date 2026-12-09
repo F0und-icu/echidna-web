@@ -3,7 +3,7 @@ import type {ComposerSettings} from '../../shared/composer.js';
 import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, updateSelectionProgress} from './timeline.js';
 import {api} from '../api.js';
-import {at, icon} from '../dom.js';
+import {at, icon, node} from '../dom.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 import {setupAttachment} from './attachment.js';
@@ -12,6 +12,7 @@ import type {ModelRole} from './model-options.js';
 
 export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
   let state: WorkspaceState | undefined, online = false, acting = false;
+  let previewSession:string|null=null;
   conversation.innerHTML = `
     <div class="conversation-log" aria-label="Session transcript" tabindex="0"></div>
     <div class="selection-progress" hidden><span id="selection-label" role="status">Selecting task context…</span>
@@ -25,11 +26,13 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       <button type="button" class="composer-option" data-role="vision" aria-label="Vision model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Vision</span><span class="composer-option-detail"></span></button>
     </div>
     <button type="submit" aria-label="Send message" title="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 19 9-19 9 3-8 10-1-10-1z" fill="currentColor"/></svg></button></div></form>`;
-  const transcript = at('.conversation-log', conversation), composer = at<HTMLFormElement>('form', conversation);
+  const initialTranscript = at<HTMLDivElement>('.conversation-log', conversation), composer = at<HTMLFormElement>('form', conversation);
+  const restoreNotice=node('div','conversation-restore panel-hint');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
+  initialTranscript.before(restoreNotice);
   const selectionProgress = at('.selection-progress', conversation);
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const inputDrafts = new Map<string, string>();
-  const attachment=setupAttachment(composer,{key:()=>state?.session??null,disabled:()=>input.disabled,
+  const attachment=setupAttachment(composer,{key:()=>previewSession??state?.session??null,disabled:()=>input.disabled,
     audio:()=>!!state?.media?.transcription.provider,changed:controls,error:showError});
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
@@ -54,17 +57,42 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       if (state?.session === session && !button.disabled) await picker.open(button, session, role);
     } catch (error) { showError(error); }
   }
-  const renderConversation = createConversationRenderer(transcript, {
-    onError: showError,
-    mediaSource:(source,blob)=>'/api/media?'+new URLSearchParams({session:state!.session!,source,...(blob?{blob}:{})}),
-    onListChildren: call => api<ChildListReply>('/api/command-output?' + new URLSearchParams({session: state!.session!, call})),
-    onReadOutput: (call, child) => {
-      const query = new URLSearchParams({session: state!.session!, call});
-      if (child != null) query.set('child', String(child));
-      return api<OutputReply>('/api/command-output?' + query);
-    },
-  });
-
+  function createView(session:string|null,transcript=node('div','conversation-log')) {
+    transcript.setAttribute('aria-label','Session transcript');transcript.tabIndex=0;
+    transcript.dataset.session=session??'';
+    const render=createConversationRenderer(transcript,{
+      onError:showError,
+      mediaSource:(source,blob)=>'/api/media?'+new URLSearchParams({session:session!,source,...(blob?{blob}:{})}),
+      onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call})),
+      onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,...(child==null?{}:{child:String(child)})})),
+    });
+    const saved={session,transcript,render,scrollTop:0};
+    transcript.onscroll=()=>{if(transcript.checkVisibility())saved.scrollTop=transcript.scrollTop;};
+    return saved;
+  }
+  const emptyView=createView(null,initialTranscript),views=new Map<string,ReturnType<typeof createView>>();
+  let view=emptyView;
+  function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
+  function showView(next:ReturnType<typeof createView>) {
+    if(view!==next) {
+      if(view.transcript.checkVisibility())view.scrollTop=view.transcript.scrollTop;
+      pause();
+      view.transcript.replaceWith(next.transcript);view=next;
+      view.transcript.scrollTop=view.scrollTop;
+      input.value=view.session?inputDrafts.get(view.session)||'':'';input.style.height='';
+    }
+    if(next.session) {
+      views.delete(next.session);views.set(next.session,next);
+      while(views.size>4)views.delete(views.keys().next().value!);
+    }
+  }
+  function visibility() {
+    if(!conversation.checkVisibility())pause();
+    else view.transcript.scrollTop=view.scrollTop;
+  }
+  new MutationObserver(visibility)
+    .observe(conversation.closest('[data-panel]')!,{attributes:true,attributeFilter:['hidden']});
+  document.addEventListener('workspace-page-change',visibility);
 
   input.oninput = () => {
     inputDrafts.set(state!.session!, input.value);
@@ -115,33 +143,51 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
 
 
   function controls() {
-    input.disabled = !online || !state?.session || !state.connected || acting;
+    input.disabled = !online || !state?.session || !state.connected || acting || previewSession!==null;
     attachment.render();
     send.disabled = input.disabled || !state?.ready || !input.value.trim();
     model.disabled = vision.disabled = input.disabled;
     for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=input.disabled;
-    input.placeholder = !state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
+    options.hidden=previewSession!==null||!state?.composer;
+    input.placeholder = previewSession!==null?'Restoring session…':!state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
       ? 'Session disconnected' : attachment.file(state.session) ? 'Ask about this attachment…' : 'Message Echidna…';
     if (!online) selectionProgress.hidden = true;
   }
-  return {
-    update(next: WorkspaceState, switched: boolean, live: boolean) {
+  function pruneViews(next:WorkspaceState) {
+    for(const id of views.keys())if(!next.sessions.some(row=>row.id===id&&row.status==='active'))views.delete(id);
+  }
+  function update(next: WorkspaceState, switched: boolean, live: boolean) {
       if (switched) picker?.close();
       state = next;
+      pruneViews(next);
+      if(previewSession!==null&&views.has(previewSession))return;
+      previewSession=null;restoreNotice.hidden=true;
+      showView(next.session?views.get(next.session)??createView(next.session):emptyView);
       options.hidden = !next.composer;
       if (next.composer) {
         renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
         mediaLabelsUpdate(options,next.media);
       }
-      if (switched) {
-        input.value = next.session ? inputDrafts.get(next.session) || '' : '';
-        input.style.height = '';
-        attachment.render();
-      }
+      attachment.render();
       updateSelectionProgress(selectionProgress, next, live);
-      renderConversation(next.messages, {switched, ready:next.ready, connected:next.connected, session:next.session});
+      view.render(next.messages, {switched:false, ready:next.ready, connected:next.connected, session:next.session});
+  }
+  return {
+    update,
+    restorePreview(session:string|null) {
+      if(session===null) {
+        if(previewSession===null)return false;
+        previewSession=null;restoreNotice.hidden=true;
+        if(state)update(state,false,online);
+        return false;
+      }
+      const cached=views.get(session);if(!cached)return false;
+      previewSession=session;picker?.close();showView(cached);
+      restoreNotice.textContent=`Restoring session · ${session}. Showing the last viewed conversation.`;
+      restoreNotice.hidden=false;selectionProgress.hidden=true;controls();
+      return true;
     },
-    selection(next: WorkspaceState, live: boolean) { updateSelectionProgress(selectionProgress, next, live); },
+    selection(next: WorkspaceState, live: boolean) { pruneViews(next);if(previewSession===null)updateSelectionProgress(selectionProgress, next, live); },
     availability(live: boolean, locked: boolean) { online = live; acting = locked; controls(); },
     get selecting() { return !selectionProgress.hidden; }
   };

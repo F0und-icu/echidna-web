@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import type {Page,Route} from 'playwright-core';
+import type {MissionSnapshot,WorkerView} from '../../shared/mission.js';
+import type {Message} from '../../shared/conversation.js';
+import {openDetails,waitText} from './support.ts';
+
+/** Browser-only long-history fixture; no worker mutation or model request. */
+export async function missionPerformanceChecks(page:Page) {
+  const snapshot:MissionSnapshot=await(await page.request.get('/api/missions')).json();
+  const workers:WorkerView[]=Array.from({length:5},(_,index)=>{
+    const id=index?'latency-child-'+index:'commander',session='latency-'+id;
+    return {id,name:id,purpose:'Navigation performance fixture',commander:index===0,project:'/fixture/'+id,
+      definition:'/fixture/'+id+'/agent.toml',config:'/fixture/config.toml',session,sessions:[session],created:'2026-12-09T00:00:00Z',
+      sessionStates:{[session]:'active'},connected:true,ready:true,recoveryRequired:false,activity:'Ready',activityTime:null,settings:snapshot.defaults};
+  });
+  const fixture={...snapshot,workers,missions:[],items:[],attempts:[],reports:[],lessons:[],evaluations:[],inbox:[],events:[]};
+  const messages=new Map(workers.map((worker,index)=>[worker.session!,Array.from({length:index<2?1200:2},(_,i):Message=>({
+    role:i%2?'assistant':'user',text:`## ${worker.id} saved ${i}\n\nA **verified** paragraph with \`code\`.\n\n`
+      +'A persistent research observation retains its source and limitations. '.repeat(12)+'\n\n- First\n- Second',time:null,state:null,
+  }))]));
+  const generations=new Map(workers.map(worker=>[worker.session!,0]));
+  const outputCalls=new Map<string,number>(),outputQueries:{worker:string|null;session:string|null}[]=[];
+  const outputKinds=['single-ok','single-fail','batch-ok','batch-fail'];
+  messages.get(workers[0].session!)!.splice(1,0,...outputKinds.map((call):Message=>({role:'tool',stage:'recorded',state:'succeeded',
+    time:null,name:call.startsWith('batch')?'run_commands':'run_command',call_id:call,text:'{}',...(call.startsWith('batch')?{count:1}:{})})));
+  let releaseOutput!:()=>void;const outputGate=new Promise<void>(resolve=>{releaseOutput=resolve;});
+  const output=async(route:Route)=>{
+    const query=new URL(route.request().url()).searchParams,call=query.get('call')!;
+    outputQueries.push({worker:query.get('worker'),session:query.get('session')});
+    const count=(outputCalls.get(call)??0)+1;outputCalls.set(call,count);await outputGate;
+    if(call.endsWith('fail')&&count===1){await route.fulfill({status:503,json:{error:'Delayed saved-output read failed.'}});return;}
+    await route.fulfill({json:query.get('list')==='true'?{children:[{index:0,state:'succeeded',exit_code:0}]}:
+      {exit_code:0,streams:[{stream:'stdout',text:'Delayed saved output.',complete:true,retained_bytes:21,observed_bytes:21}]}});
+  };
+  const reads:{session:string;start:number}[]=[],failures:string[]=[];
+  const errors=(error:Error)=>failures.push(error.message);page.on('pageerror',errors);
+  let failed:string|undefined,held:string|undefined,release:()=>void=()=>{},entered:()=>void=()=>{},gate=Promise.resolve();
+  const inFlight=new Map<string,number>();let maxInFlight=0;
+  const board=(route:Route)=>route.fulfill({json:fixture});
+  const sidebar=(route:Route)=>route.fulfill({json:{workers}});
+  const inspect=async(route:Route)=>{
+    const query=new URL(route.request().url()).searchParams,session=query.get('session')!,rows=messages.get(session)!;
+    const id='navigation-fixture:'+session+':'+generations.get(session),start=query.get('cursor')===id?Number(query.get('after')??0):0;
+    reads.push({session,start});inFlight.set(session,(inFlight.get(session)??0)+1);maxInFlight=Math.max(maxInFlight,inFlight.get(session)!);
+    const response={messages:rows.slice(start),conversation:{id,start,stable:rows.length,total:rows.length}};
+    try {
+      if(held===session){entered();await gate;}
+      if(failed===session)await route.fulfill({status:503,json:{error:'fixture conversation read unavailable'}});
+      else await route.fulfill({json:response});
+    } finally {inFlight.set(session,inFlight.get(session)!-1);}
+  };
+  const tree=(worker:WorkerView)=>page.locator(`.mission-tree-item[data-worker="${worker.id}"][data-session="${worker.session}"]`);
+  const transcript=page.locator('.mission-transcript');
+  async function fresh(worker:WorkerView) {
+    const last=messages.get(worker.session!)!.at(-1)!;
+    assert.ok('text' in last);
+    await transcript.locator('h2').last().filter({hasText:last.text.split('\n')[0].slice(3)}).waitFor();
+    await page.locator('.mission-transcript[aria-busy=false]').waitFor();
+  }
+  async function choose(worker:WorkerView){await tree(worker).click();await fresh(worker);}
+  function hold(session:string){held=session;gate=new Promise(resolve=>{release=resolve;});return new Promise<void>(resolve=>{entered=resolve;});}
+  await page.route('**/api/missions',board);await page.route('**/api/missions/sidebar',sidebar);await page.route('**/api/missions/inspect?*',inspect);
+  await page.route('**/api/missions/output?*',output);
+  try {
+    const [main,child]=workers;
+    await page.goto('/missions/conversation?'+new URLSearchParams({worker:main.id,session:main.session!}));await fresh(main);
+    const mainDraft=page.getByRole('textbox',{name:'Message to main Session',exact:true});await mainDraft.fill('Unsent main task');
+    await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='main';});
+    await transcript.evaluate(el=>{el.scrollTop=0;});
+    await choose(child);await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='child';});
+    await choose(main);
+    assert.equal(await transcript.locator('.chat-entry').first().getAttribute('data-retained'),'main','A → B → A retains rendered Markdown');
+    assert.equal(await mainDraft.inputValue(),'Unsent main task','the main text draft belongs to its Session');
+    assert.ok(await transcript.evaluate(el=>el.scrollTop<5),'returning retains the reader’s scroll position');
+    assert.equal(reads.filter(read=>read.session===main.session&&read.start===0).length,1,'returning reads only the unseen suffix');
+    // Lazy output and child-list reads finish while their original reader is detached.
+    await openDetails(transcript.locator('.chat-activity'),true);
+    const tools=transcript.locator('.tool-record');
+    for(let index=0;index<outputKinds.length;index++) {
+      const requested=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/missions/output'
+        &&new URL(request.url()).searchParams.get('call')===outputKinds[index]);
+      await openDetails(tools.nth(index),true);await requested;
+    }
+    await choose(child);
+    const completed=outputKinds.map(call=>page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions/output'
+      &&new URL(response.url()).searchParams.get('call')===call));
+    releaseOutput();await Promise.all(completed);
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await choose(main);
+    await waitText(tools.nth(0).locator('.stream-text'),'Delayed saved output.');
+    await tools.nth(1).getByRole('button',{name:'Retry',exact:true}).waitFor();
+    assert.equal(await tools.nth(2).locator('.retained-children .subcommand').count(),1,'detached successful child lists remain usable');
+    await tools.nth(3).getByRole('button',{name:'Retry',exact:true}).waitFor();
+    assert.deepEqual([...outputCalls.values()],[1,1,1,1],'detached results do not automatically retry');
+    await tools.nth(1).getByRole('button',{name:'Retry',exact:true}).click();
+    await waitText(tools.nth(1).locator('.stream-text'),'Delayed saved output.');
+    await tools.nth(3).getByRole('button',{name:'Retry',exact:true}).click();
+    await tools.nth(3).locator('.retained-children .subcommand').waitFor();
+    assert.ok(outputQueries.every(row=>row.worker===main.id&&row.session===main.session),'cached output stays bound to the original worker and Session');
+    await page.locator('.mission-detail').getByRole('tab',{name:'Results',exact:true}).click();
+    await choose(main);
+    assert.equal(await page.locator('.mission-detail').getByRole('tab',{name:'Conversation',exact:true}).getAttribute('aria-selected'),'true',
+      'reselecting the same Session returns from Results without waiting for a state poll');
+    await choose(child);await page.goBack();await fresh(main);
+    assert.equal(await mainDraft.inputValue(),'Unsent main task','browser Back restores the main draft');
+    await choose(child);
+    const waiting=hold(main.session!);
+    await tree(main).click();await waiting;
+    messages.get(main.session!)!.push({role:'assistant',text:'## Fresh appended answer\n\nCurrent content.',time:null,state:null});
+    assert.equal(await transcript.getAttribute('aria-busy'),'true');
+    assert.equal(await transcript.locator('.chat-entry').first().getAttribute('data-retained'),'main');
+    await page.getByRole('status').filter({hasText:'Refreshing conversation…'}).waitFor();
+    await Promise.all([page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions'),
+      page.evaluate(()=>{for(let i=0;i<3;i++)document.dispatchEvent(new Event('workspace-page-change'));})]);
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve())));
+    held=undefined;release();await fresh(main);
+    assert.equal(maxInFlight,1,'concurrent refreshes share one in-flight conversation read');
+    assert.equal(await transcript.getByText('Fresh appended answer',{exact:true}).count(),1,'an invalidation after capture triggers a fresh serial delta without another poll');
+    await transcript.evaluate(el=>{el.scrollTop=el.scrollHeight;});
+    const bounds=await transcript.getByText('Fresh appended answer',{exact:true}).boundingBox(),reader=await transcript.boundingBox();
+    assert.ok(bounds&&reader&&bounds.y+ bounds.height>=reader.y&&bounds.y<=reader.y+reader.height,'the last message is visible after scrolling to the end');
+
+    await choose(child);failed=main.session!;await tree(main).click();
+    await page.getByRole('alert').filter({hasText:'fixture conversation read unavailable'}).waitFor();
+    assert.equal(await transcript.locator('.chat-entry').first().getAttribute('data-retained'),'main','a failed refresh keeps the explicitly stale content');
+    failed=undefined;await page.getByRole('button',{name:'Retry',exact:true}).click();await fresh(main);
+    await choose(child);generations.set(main.session!,1);
+    messages.set(main.session!,[{role:'assistant',text:'## Replacement stream\n\nReplacement cursor.',time:null,state:null}]);
+    await choose(main);assert.equal(await transcript.locator('.chat-entry').count(),1,'a changed producer cursor replaces the old history');
+    assert.equal(await transcript.locator('[data-retained]').count(),0);
+
+    for(const worker of workers.slice(1))await choose(worker);
+    const before=reads.length;await choose(main);
+    assert.equal(reads.slice(before).find(read=>read.session===main.session)!.start,0,'the bounded working set evicts the oldest reader');
+    await choose(child);const deleting=hold(main.session!);await tree(main).click();await deleting;
+    main.sessionStates[main.session!]='deleted';
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await page.getByRole('alert').filter({hasText:'permanently deleted'}).waitFor();
+    const pending=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions/inspect');
+    held=undefined;release();await pending;
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert.equal(await transcript.locator('.chat-entry').count(),0,'a late response cannot restore deleted conversation content');
+    assert.deepEqual(failures,[]);
+    console.log('Command navigation: long-history DOM/delta reuse, drafts, scroll, Back, freshness, coalescing, error/retry, cursor replacement, bounded eviction and deletion passed.');
+  } finally {
+    release();releaseOutput();await page.unroute('**/api/missions/output?*',output);
+    await page.unroute('**/api/missions',board);await page.unroute('**/api/missions/sidebar',sidebar);await page.unroute('**/api/missions/inspect?*',inspect);
+    page.off('pageerror',errors);await page.goto('/');
+  }
+}

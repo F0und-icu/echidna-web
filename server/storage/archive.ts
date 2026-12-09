@@ -282,7 +282,8 @@ export class Archive {
     if(session!==null)this.assertReadable(session);
     const rows = this.db.prepare('SELECT audit_id, request_id, time, role, counts FROM usages WHERE session = ? ORDER BY rowid')
       .all(session) as unknown as (Omit<Usage,keyof TokenCounts> & {counts:string})[];
-    return rows.map(({counts,...row}) => ({...row,...JSON.parse(counts) as TokenCounts}));
+    return rows.map(row => ({audit_id:row.audit_id,request_id:row.request_id,time:row.time,role:row.role,
+      ...JSON.parse(row.counts) as TokenCounts}));
   }
 
   usageAuditIds(session: string): string[] {

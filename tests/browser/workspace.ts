@@ -60,21 +60,27 @@ export async function requestChecks(page: Page) {
   await inspector.locator('.request-item[data-id=' + JSON.stringify(primary.id) + ']').click();
   await waitText(detailView, 'You are a concise field notes editor.');
   for(const fold of await detailView.locator('details.observation-fold').all())await openDetails(fold,true);
-  const blocks = await detailView.locator('.prompt-message').evaluateAll(items => items.map(el => ({
-    role:el.querySelector(':scope > h4,:scope > summary')!.textContent!, text:el.querySelector<HTMLElement>('.observation-body')!.innerText
-  })));
+  const blocks: {role:string;text:string}[] = [];
+  // Offscreen prompt bodies defer layout. Inspect each block where a user
+  // reads it before asserting its rendered text, rather than only its DOM.
+  for (const block of await detailView.locator('.request-sent-view .prompt-message').all()) {
+    await block.scrollIntoViewIfNeeded();
+    blocks.push({role:await block.locator(':scope > h4,:scope > summary').innerText(),text:await block.locator('.observation-body').innerText()});
+  }
   assert.ok(blocks.some(b => b.role==='System · instructions' && b.text.includes('You are a concise field notes editor.')));
   assert.ok(blocks.some(b => b.text.includes('Read the field notes and summarize the draft and review date.')));
   assert.ok(blocks.some(b => b.role === 'User' && b.text.includes('Summarize the field notes.')));
   const userBody = detailView.locator('.markdown-body').filter({has:page.getByRole('heading', {name:'Review checklist', level:2})});
+  await userBody.scrollIntoViewIfNeeded();
   assert.equal(await userBody.locator('li strong').innerText(), 'date');
   assert.equal(await userBody.locator('li code').innerText(), 'owner');
   assert.equal(await userBody.locator('pre > code').textContent(), '{\n  "review": "Friday"\n}\n');
   assert.match(await userBody.innerText(), /First note\nSecond note/);
   const source=primary.body!;
   assert.ok(JSON.parse(source).input.some((item:{type:string})=>item.type==='function_call_output'));
-  assert.match(await detailView.innerText(), /function_call_output/,'tool results remain inspectable');
-  assert.match(await detailView.innerText(), /Keep summaries concise\./,'Core Memory remains inspectable');
+  const inspectedText=blocks.map(block=>block.text).join('\n');
+  assert.match(inspectedText, /function_call_output/,'tool results remain inspectable');
+  assert.match(inspectedText, /Keep summaries concise\./,'Core Memory remains inspectable');
   assert.equal(primary.capture?.phase,'prepared_for_send');
   assert.match(await detailView.locator('.request-capture').innerText(), /preparation alone does not confirm network delivery/);
   for(const omission of primary.capture!.omitted)assert.ok((await detailView.locator('.request-capture').innerText()).includes(omission));

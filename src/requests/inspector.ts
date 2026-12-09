@@ -22,14 +22,17 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     <button type="button" class="small-button request-copy" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M7 4H4v13h10v-3M7 2h6l3 3v9H7z"/><path class="copy-check" d="m3.5 10 4.25 4.25 8.75-9"/></svg><span aria-live="polite">Copy</span></button></div>
     <div class="request-data" tabindex="0"><div class="request-error" hidden></div><div class="request-sent-view" role="tabpanel" aria-label="Captured sent content"></div><div class="request-response-view" role="tabpanel" aria-label="Captured response" hidden></div></div></div>`;
   const reqList = at('.request-list', requests), reqData = at('.request-data', requests);
-  const sentView=at('.request-sent-view',requests),responseView=at('.request-response-view',requests);
+  let sentView=at('.request-sent-view',requests),responseView=at('.request-response-view',requests);
   const requestError=at('.request-error',requests);
   const emptyRequests = at('.panel-hint', reqList);
   const copyBtn = at<HTMLButtonElement>('.request-copy', requests), copyLabel = at('span', copyBtn);
   let selectedId: string | undefined, followLatest = true, requestKey = '', detailSerial = 0;
   let detail:RequestDetail|undefined,view:'sent'|'response'='sent',copyTimer:number|undefined;
-  const scroll={sent:0,response:0};
-  const rendered=new Map<string,{element:HTMLElement;body:HTMLElement;text:string}>();
+  let scroll={sent:0,response:0};
+  let rendered=new Map<string,{element:HTMLElement;body:HTMLElement;text:string}>();
+  type DetailView={detail:RequestDetail;sent:HTMLElement;response:HTMLElement;scroll:typeof scroll;rendered:typeof rendered};
+  const retained=new Map<string,DetailView>();
+  const keyFor=(request:RequestState['requests'][number]|undefined)=>JSON.stringify([state.session,request?.id,request?.detail_revision,request?.state]);
 
   function resetCopy() {
     window.clearTimeout(copyTimer);
@@ -115,20 +118,53 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
   function markRequest() {
     for (const btn of reqList.querySelectorAll('button')) btn.setAttribute('aria-pressed', String(btn.dataset.id === selectedId));
   }
+  function rememberSentSizes() {
+    if(sentView.hidden||!reqData.checkVisibility())return;
+    // Detached content-visibility nodes lose their remembered size. Preserve
+    // the current content-box sizes so a retained scroll offset cannot clamp.
+    const sizes=[...sentView.querySelectorAll<HTMLElement>(':scope > .prompt-message:not(:first-of-type)')].map(element=>{
+      const style=getComputedStyle(element);
+      return {element,height:element.getBoundingClientRect().height-parseFloat(style.paddingTop)-parseFloat(style.paddingBottom)
+        -parseFloat(style.borderTopWidth)-parseFloat(style.borderBottomWidth)};
+    });
+    for(const {element,height} of sizes)element.style.containIntrinsicBlockSize='auto '+height+'px';
+  }
+  function selectViews(cached?:DetailView) {
+    rememberSentSizes();
+    scroll[view]=reqData.scrollTop;
+    sentView=cached?.sent??sentView.cloneNode(false) as HTMLElement;
+    responseView=cached?.response??responseView.cloneNode(false) as HTMLElement;
+    scroll=cached?.scroll??{sent:0,response:0};
+    rendered=cached?.rendered??new Map();detail=cached?.detail;
+    requestError.hidden=true;requestError.replaceChildren();
+    sentView.hidden=view!=='sent';responseView.hidden=view!=='response';
+    reqData.replaceChildren(requestError,sentView,responseView);
+    reqData.scrollTop=scroll[view];updateCopy();
+  }
   async function selectRequest(id: string | undefined) {
     const changed=selectedId!==id;
     selectedId = id;markRequest();
     const req = state.requests.find(r => r.id === id);
-    const key = JSON.stringify([state.session, id, req?.detail_revision, req?.state]);
+    const key = keyFor(req);
     if (requestKey === key) return;
     requestKey = key;
     const serial = ++detailSerial;
-    if(changed||!detail)clearDetail(req?'Reading captured request…':'Select a request to inspect its captured content.');
+    const cached=retained.get(key);
+    if(cached){
+      retained.delete(key);retained.set(key,cached);selectViews(cached);return;
+    }
+    if(retained.size===4)retained.delete(retained.keys().next().value!);
+    if(changed||!detail){selectViews();clearDetail(req?'Reading captured request…':'Select a request to inspect its captured content.');}
     if (!req) return;
     try {
       const next = await (source ? source.read(req.id) : api<RequestDetail>('/api/request?id=' + encodeURIComponent(req.id)));
       if (serial !== detailSerial) return;
       renderDetail(next);
+      // A response may be newer than the list that initiated it. Only retain
+      // the exact listed revision; the next list observation revalidates it.
+      if(keyFor(next)===key){
+        retained.set(key,{detail:next,sent:sentView,response:responseView,scroll,rendered});
+      }
     } catch (err) {
       if(serial!==detailSerial)return;
       clearDetail('');sentView.replaceChildren();responseView.replaceChildren();
@@ -140,7 +176,10 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
   function renderRequests(next: RequestState, switched:boolean, changed:boolean) {
     state = next;
     if (!changed) return;
-    if (switched) {followLatest=true;selectedId=undefined;requestKey='';clearDetail('Reading captured requests…');}
+    // A source/Session switch discards its views, including worker-local IDs.
+    if (switched) {retained.clear();followLatest=true;selectedId=undefined;requestKey='';clearDetail('Reading captured requests…');}
+    const current=new Set(state.requests.map(keyFor));
+    for(const key of retained.keys())if(!current.has(key))retained.delete(key);
     const existing = new Map(Array.from(reqList.querySelectorAll('button'), btn => [btn.dataset.id, btn]));
     emptyRequests.hidden = !!state.requests.length;
     let nextRow = emptyRequests;
@@ -165,7 +204,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     followLatest = false;void selectRequest(btn.dataset.id);
   };
   for(const tab of requests.querySelectorAll<HTMLButtonElement>('[data-view]'))tab.onclick=()=>{
-    scroll[view]=reqData.scrollTop;view=tab.dataset.view as typeof view;
+    rememberSentSizes();scroll[view]=reqData.scrollTop;view=tab.dataset.view as typeof view;
     sentView.hidden=view!=='sent';responseView.hidden=view!=='response';reqData.scrollTop=scroll[view];
     for(const button of requests.querySelectorAll('[data-view]'))button.setAttribute('aria-selected',String(button===tab));
     updateCopy();
@@ -178,5 +217,5 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     } catch (err) {showError(err);}
   };
   clearDetail('Select a request to inspect its captured content.');
-  return Object.assign(renderRequests,{hide(){detailSerial++;requestKey='';resetCopy();}});
+  return Object.assign(renderRequests,{hide(){rememberSentSizes();scroll[view]=reqData.scrollTop;detailSerial++;requestKey='';resetCopy();}});
 }

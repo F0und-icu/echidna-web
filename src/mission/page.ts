@@ -1,5 +1,5 @@
 import type {Mission, MissionSidebar, MissionSnapshot, SidebarWorker, WorkerView, WorkItem} from '../../shared/mission.js';
-import type {ConversationUpdate,OutputReply,ChildListReply} from '../../shared/conversation.js';
+import type {ConversationUpdate,Message,OutputReply,ChildListReply} from '../../shared/conversation.js';
 import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
@@ -54,8 +54,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   let view:MissionView='map',selectedWorker:string|null=null,selectedSession:string|undefined;
   let locationKey='',readerKey='',lastWorkspaceView:MissionView|undefined,headerKey='';
   let fetching:Promise<void>|null=null,refreshAgain=false,detailKey='',inspection=0,mapSelection:MapSelection|null=null;
-  let renderTranscript:ReturnType<typeof createConversationRenderer>|undefined;
-  let transcriptSource=new ConversationSource();
+  const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;
+    render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
   const sidebar=at('#mission-sessions'),drafts=new Map<string,string>();let treeExpanded=true;
   const configurationEditors=new Map<string,ReturnType<typeof createSessionConfiguration>>();
@@ -95,11 +95,15 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const query=new URLSearchParams();if(worker)query.set('worker',worker);if(session)query.set('session',session);if(selectedMission)query.set('mission',selectedMission);
     const link=navigation.querySelector<HTMLAnchorElement>(`[data-mission-view="${next}"]`)!;
     link.href=(next==='map'?'/missions':'/missions/'+next)+(query.size?'?'+query:'');
-    link.click();syncLocation();if(state){render();renderSidebar();}
+    const previous=location.pathname+location.search;
+    link.click();
+    if(previous===location.pathname+location.search&&state){render();renderSidebar();}
   }
   function syncLocation(){
     if(root.hidden)return;
-    const key=location.pathname+location.search;if(locationKey===key)return;locationKey=key;
+    const key=location.pathname+location.search;if(locationKey===key)return;
+    for(const audio of detail.querySelectorAll('audio'))audio.pause();
+    locationKey=key;
     const path=location.pathname.split('/')[2]??'map';view=views.find(([id])=>id===path)?.[0]??'map';
     const query=new URLSearchParams(location.search);selectedWorker=query.get('worker');selectedSession=query.get('session')??undefined;
     selectedMission=query.get('mission')??selectedMission;readerKey='';
@@ -110,7 +114,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     missionChooser.close();
     sessionPicker.close();
     navigation.hidden=root.hidden;
-    if(root.hidden){requests.hide();readerPage.hidden=true;return;}
+    if(root.hidden){for(const audio of detail.querySelectorAll('audio'))audio.pause();requests.hide();readerPage.hidden=true;return;}
     syncLocation();if(state){render();renderSidebar();}
   });
   const picker=setupModelPicker(root,value=>{const composer=detail.querySelector<HTMLElement>('.mission-chat-composer');if(composer)composer.inert=value;},refresh,onError,{
@@ -167,7 +171,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   window.addEventListener('beforeunload',event=>{if([...configurationEditors.values()].some(editor=>editor.dirty||editor.signingIn)){event.preventDefault();event.returnValue='';}});
   function openSession(worker:string,session?:string){
     picker.close();
-    sessionTab='conversation';selectedReport=null;detailKey='';navigate('conversation',worker,session??null);
+    sessionTab='conversation';selectedReport=null;navigate('conversation',worker,session??null);
   }
   function renderSidebar(){
     const revision=JSON.stringify([root.hidden,view,selectedWorker,selectedSession,treeExpanded,sidebarWorkers.map(w=>[w.id,w.name,w.session,w.sessions,w.sessionStates,w.connected,w.ready])]);
@@ -669,8 +673,25 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   async function renderSessionDetail(worker:WorkerView) {
     detail.hidden=false;detail.dataset.kind='session';
     const session=selectedSession??worker.session,draftKey='session:'+worker.id+':'+session,key=draftKey+':'+(session===worker.session?'current':'history');
+    let reader=transcripts.get(draftKey);
+    if(!reader){
+      detailKey='';
+      const element=node('div','mission-transcript conversation-log'),source=new ConversationSource();
+      const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call});
+      reader={worker:worker.id,session,element,source,top:0,again:false,render:createConversationRenderer(element,{onError,
+        mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
+        onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
+        onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
+      })};
+      element.append(node('p','mission-output-hint',session?'Loading conversation…':'This Session has not started yet.'));
+    }
+    // Keep a bounded working set of main/child readers, not every opened long history.
+    transcripts.delete(draftKey);transcripts.set(draftKey,reader);
+    if(transcripts.size>4)transcripts.delete(transcripts.keys().next().value!);
     if(detailKey!==key){
       picker.close();
+      for(const audio of detail.querySelectorAll('audio'))audio.pause();
+      for(const cached of transcripts.values())if(detail.contains(cached.element))cached.top=cached.element.scrollTop;
       detailKey=key;detail.replaceChildren();
       const head=node('header','mission-session-head'),heading=node('h3','sr-only',worker.name),status=node('span','mission-badge mission-session-status');
       const history=node('div','mission-history-picker');
@@ -686,7 +707,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       if(worker.commander)shortcut('Main Session controls','menu',()=>mainControls(state!.workers.find(w=>w.id===worker.id)!)).classList.add('mission-worker-controls');
       else shortcut('Main conversation','home',()=>openSession(state!.workers.find(w=>w.commander)!.id));
       const tabs=node('nav','mission-session-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Session content');
-      const conversation=node('section','mission-session-conversation'),transcript=node('div','mission-transcript conversation-log'),results=node('section','mission-session-results');
+      const conversation=node('section','mission-session-conversation'),transcript=reader.element,results=node('section','mission-session-results');
       conversation.setAttribute('role','tabpanel');conversation.id='mission-conversation-panel';results.setAttribute('role','tabpanel');results.id='mission-results-panel';
       for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(worker,session);});tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
       const readError=node('div','mission-session-read-error');readError.hidden=true;readError.setAttribute('role','alert');
@@ -713,39 +734,42 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         conversation.append(composer);
       }else conversation.append(node('p','mission-output-hint',worker.commander?'Viewing a saved Session. Select the current Session to continue the main conversation.':'Viewing a child Session. Send new instructions through the main conversation.'));
       const bar=node('div','mission-session-bar');bar.append(tabs,quick);detail.append(head,bar,conversation,results);
-      const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call});
-      renderTranscript=createConversationRenderer(transcript,{onError,
-        mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
-        onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
-        onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
-      });
-      transcriptSource=new ConversationSource();
-      transcript.append(node('p','mission-output-hint',session?'Loading conversation…':'This Session has not started yet.'));
+      transcript.scrollTop=reader.top;
     }
     syncSessionView(worker,session);
     if(!session)return;
     const status=worker.sessionStates[session];
     if(status==='deleted'||status==='deleting') {
+      inspection++;
       const notice=detail.querySelector<HTMLElement>('.mission-session-read-error')!;notice.hidden=false;
+      notice.setAttribute('role','alert');
       notice.textContent=status==='deleted'?'This Session’s conversation was permanently deleted. Independent task reports remain in Results.'
         :'Session deletion is incomplete. Open Manage Sessions → Archived to finish cleanup.';
-      detail.querySelector('.mission-transcript')!.replaceChildren();return;
+      reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
     }
     const request=++inspection;
-    let result:ConversationUpdate;
-    const source=transcriptSource,query=source.query();query.set('worker',worker.id);query.set('session',session);
-    try{result=await api<ConversationUpdate>('/api/missions/inspect?'+query);}
+    reader.element.setAttribute('aria-busy','true');
+    const notice=detail.querySelector<HTMLElement>('.mission-session-read-error')!;
+    notice.setAttribute('role','status');
+    notice.hidden=false;notice.textContent=reader.source.messages.length?'Refreshing conversation…':'Loading conversation…';
+    let messages:Message[];
+    if(reader.reading)reader.again=true;
+    else {
+      reader.again=false;
+      const source=reader.source,query=source.query();query.set('worker',worker.id);query.set('session',session);
+      reader.reading=api<ConversationUpdate>('/api/missions/inspect?'+query).then(result=>source.apply(result))
+        .finally(()=>{reader.reading=undefined;});
+    }
+    try{messages=await reader.reading;}
     catch(error){
       if(detailKey!==key||request!==inspection)return;
-      const notice=detail.querySelector<HTMLElement>('.mission-session-read-error')!;notice.hidden=false;
+      reader.element.setAttribute('aria-busy','false');notice.hidden=false;notice.setAttribute('role','alert');
       notice.replaceChildren(node('p','mission-form-error','Could not load conversation: '+(error instanceof Error?error.message:String(error))),
         button('Retry',()=>renderSessionDetail(state!.workers.find(w=>w.id===worker.id)!)));
       detail.querySelector('.mission-transcript>.mission-output-hint')?.remove();return;
     }
     if(detailKey!==key||request!==inspection)return;
-    const messages=source.apply(result);
-    detail.querySelector<HTMLElement>('.mission-session-read-error')!.hidden=true;
-    renderTranscript!(messages,{session,connected:worker.connected&&session===worker.session,ready:worker.ready,switched:false});
+    reader.render(messages,{session,connected:worker.connected&&session===worker.session,ready:worker.ready,switched:false});
     const inputs=messages.filter(row=>row.role==='user');
     detail.querySelectorAll<HTMLElement>('.mission-transcript .chat-entry.user').forEach((row,index)=>{
       const input=inputs[index],assignment=input.text.startsWith('Echidna work assignment\n')?'Task assignment':input.text.startsWith('Echidna mission assignment\n')?'Mission brief':input.text.startsWith('[Echidna graph wake;')?'Graph work available':input.text.startsWith('[Echidna host event')?'Coordination event':null;
@@ -755,6 +779,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const handoff=node('details','mission-handoff');handoff.append(node('summary','',assignment+' · original handoff'),node('pre','',input.text));
       row.querySelector('.message-body')!.replaceChildren(handoff);
     });
+    // A refresh received during the read needs one serial suffix read, not a lost update.
+    if(reader.again)return renderSessionDetail(state!.workers.find(row=>row.id===worker.id)!);
+    notice.hidden=true;reader.element.setAttribute('aria-busy','false');
   }
   function syncSessionView(worker:WorkerView,session:string|null){
     const current=session===worker.session,status=detail.querySelector<HTMLElement>('.mission-session-status')!;
@@ -846,7 +873,14 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     fetching=(async()=>{try{while(refreshAgain&&!document.hidden){
       refreshAgain=false;
       if(root.hidden)sidebarWorkers=(await api<MissionSidebar>('/api/missions/sidebar')).workers;
-      else {state=await api<MissionSnapshot>('/api/missions');sidebarWorkers=state.workers;}
+      else {state=await api<MissionSnapshot>('/api/missions');sidebarWorkers=state.workers;
+        for(const [key,reader] of transcripts){const worker=state.workers.find(worker=>worker.id===reader.worker),status=reader.session&&worker?.sessionStates[reader.session];
+          if(!worker||status==='deleted'||status==='deleting'){
+            if(detail.contains(reader.element))inspection++;
+            transcripts.delete(key);
+          }
+        }
+      }
       syncLocation();renderSidebar();if(!root.hidden&&state)render();
     }}
       catch(error){loading.textContent='Could not load command workspace.';onError(error);}finally{fetching=null;}})();return fetching;

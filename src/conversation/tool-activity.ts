@@ -97,7 +97,7 @@ function retainedChildren(node: HTMLDetailsElement, callId: string, onListChildr
     error.remove();
     try {
       const {children} = await onListChildren(callId);
-      if (!node.isConnected || requested !== phase) return;
+      if (requested !== phase) return;
       for (const child of children) {
         if (known.has(child.index) || supplemental.has(child.index)) continue;
         const view = frameView({...child, time:null, text:'', role:'tool', count:total, stage:'retained', name:'run_commands', call_id:callId}, onReadOutput);
@@ -105,7 +105,7 @@ function retainedChildren(node: HTMLDetailsElement, callId: string, onListChildr
         list.append(view);
       }
     } catch (err) {
-      if (!node.isConnected || requested !== phase || known.size === total) return;
+      if (requested !== phase || known.size === total) return;
       error.replaceChildren('Could not load retained subcommands. ' + (err instanceof Error ? err.message : String(err)) + ' ', retry);
       list.append(error);
     }
