@@ -1,7 +1,7 @@
 import type {Usage, WorkspaceState} from '../../shared/workbench.js';
 import {at, node, readable} from '../dom.js';
 
-export type StatementState = Pick<WorkspaceState, 'session' | 'project' | 'requests' | 'usage'>;
+export type StatementState = Pick<WorkspaceState, 'session' | 'project' | 'requests' | 'usage' | 'mediaUsage'>;
 export type ReceiptTask = {id: string | null; title: string; auditIds: ReadonlySet<string>};
 const format = new Intl.NumberFormat('en-US');
 const day = new Intl.DateTimeFormat('en-GB', {day:'2-digit', month:'short', year:'numeric'});
@@ -82,6 +82,7 @@ export function setupStatement(root: HTMLElement,scope='') {
         </tr></thead><tbody></tbody></table>
         <p class="statement-empty" hidden></p>
       </section>
+      <section class="statement-media" aria-label="Media operation usage" hidden></section>
       <footer class="receipt-footer">
         <dl class="receipt-reconciliation">
           <div><dt>Input tokens</dt><dd id="receipt-input">—</dd></div>
@@ -145,6 +146,20 @@ export function setupStatement(root: HTMLElement,scope='') {
 
   function render() {
     if (!state) return;
+    const media=find('.statement-media');
+    const operations=task?[]:state.mediaUsage??[];media.hidden=!operations.length;
+    const revision=JSON.stringify(operations);
+    if(media.dataset.revision!==revision){media.dataset.revision=revision;media.replaceChildren(node('h3','','Media operations'));
+      for(const row of operations){
+        const detail=node('details','statement-media-operation'),capture=row.capture;
+        detail.append(node('summary','',readable(capture.operation)+' · '+capture.phase));
+        if(capture.request_id)detail.append(node('p','', 'Provider request · '+capture.request_id));
+        const usage=capture.response?.usage;
+        detail.append(node('pre','',usage===undefined?'Provider usage was not reported.':JSON.stringify(usage,null,2)));
+        if(capture.error)detail.append(node('p','',capture.error));
+        media.append(detail);
+      }
+    }
     rows = task ? state.usage.filter(row => task!.auditIds.has(row.audit_id)) : limit ? state.usage.slice(-limit) : state.usage;
     range.hidden = !!task;
     range.disabled = !state.session || !state.usage.length;

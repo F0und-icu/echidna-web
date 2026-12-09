@@ -14,12 +14,13 @@ import {commandChild} from '../storage/command-output.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {conversationRead} from './conversation-query.js';
+import {mediaQuery,serveMedia} from './media.js';
 
 const headers = {
   'Cache-Control':'no-store',
   'X-Content-Type-Options':'nosniff',
   'Referrer-Policy':'no-referrer',
-  'Content-Security-Policy':"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy':"default-src 'self'; img-src 'self' blob: https: http:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
 };
 
 function localBrowser(app: FastifyInstance) {
@@ -36,7 +37,7 @@ function localBrowser(app: FastifyInstance) {
     if (request.method !== 'POST' && request.method !== 'PUT') return;
     const type = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
     if (type === 'application/json') return;
-    if (type !== 'multipart/form-data' || request.method !== 'POST' || request.routeOptions.url !== '/api/message') {
+    if (type !== 'multipart/form-data' || request.method !== 'POST' || request.routeOptions.url!=='/api/message'&&request.routeOptions.url!=='/api/missions/message') {
       return reply.code(415).send({error:'Expected application/json.'});
     }
     if (origin !== 'http://' + host) return reply.code(403).send({error:'Image uploads require a same-origin request.'});
@@ -77,6 +78,16 @@ export function application(workbench: Workbench) {
   const shutdown = new AbortController();
   missionRoutes(app,workbench,shutdown.signal);
   configurationRoutes(app,'/api',()=>workbench,shutdown.signal);
+  app.get<Query>('/api/media',async(request,reply)=>{
+    const session=mediaQuery(first(request.query.session));
+    if(!workbench.archive.recents().some(row=>row.id===session))throw new BadRequest('Unknown Session.');
+    workbench.archive.assertReadable(session);
+    const source=mediaQuery(first(request.query.source));
+    const file=await workbench.mediaFiles.read(workbench.runtime.binary,workbench.runtime.project,workbench.runtime.config,session,source);
+    const blob=first(request.query.blob);if(blob!==undefined&&blob!==file.hash)throw new BadRequest('Media hash changed.');
+    return serveMedia(request,reply,file,blob===file.hash);
+  });
+  app.addHook('onClose',()=>workbench.mediaFiles.close());
   app.post('/api/session/lifecycle',request=>workbench.manageSession(sessionLifecycleInput(payload(request.body))));
   app.get<Query>('/api/composer', async request => workbench.composer(first(request.query.session)));
   app.put('/api/composer', async request => {

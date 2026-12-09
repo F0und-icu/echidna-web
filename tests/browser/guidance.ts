@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import type {Page} from 'playwright-core';
 import type {SettingsDoc} from '../../shared/settings.js';
+import type {AgentReload} from '../../shared/workbench.js';
 import {screenshot, state} from './support.ts';
 
 const manifest = `schema_version = 1
@@ -73,8 +74,11 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
   };
   const dir = await mkdtemp(join(tmpdir(), 'echidna-guidance-browser-'));
   const page = await workspace.context().newPage();
-  let externalRequests = 0;
-  await page.route('https://assets.invalid/**', route => { externalRequests++; return route.abort(); });
+  const externalRequests:string[] = [];
+  await page.route('https://assets.invalid/**', route => {
+    externalRequests.push(route.request().url());
+    return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64')});
+  });
   const text = page.locator('#guidance-text'), preview = page.locator('.guidance-preview');
   const status = page.locator('.guidance-status');
   const editButton = page.getByRole('button', {name:'Edit', exact:true});
@@ -87,6 +91,17 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
   };
   const button = page.locator('.guidance-save');
   const check = () => execFileSync(binary, ['--config', config, 'agent', 'check', dir], {cwd:dir, stdio:'pipe'});
+  let stateRevision = 1_000_000;
+  const reloadState:AgentReload = {session,manifest:null,status:'applied',message:'Fixture native reload confirmed.'};
+  const notify = async (ready:boolean,reload:AgentReload|null) => {
+    await page.route('**/api/state?**',async route=>{
+      const response=await route.fetch(),body=await response.json();
+      await route.fulfill({response,json:{...body,revision:++stateRevision,ready,agentReload:reload}});
+    },{times:1});
+    const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/state');
+    await page.evaluate(()=>window.dispatchEvent(new Event('online')));
+    await(await response).finished();
+  };
   try {
     await writeFile(join(dir, 'agent.toml'), manifest);
     await Promise.all(Object.entries(notes).map(([name, value]) => writeFile(join(dir, name), value)));
@@ -102,6 +117,18 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     assert.equal(await preview.getByRole('link').count(), 1);
     assert.ok(await text.isHidden());
     await screenshot(page, folder, 'guidance-desktop.png');
+    await writeFile(join(dir,'persona.md'),'# Updated by Chat\n\nUse the current source.\n');
+    await notify(true,reloadState);
+    await preview.getByRole('heading',{name:'Updated by Chat',exact:true}).waitFor();
+    await page.locator('.guidance-reload-state').filter({hasText:'Last reload: Applied'}).waitFor();
+    await screenshot(page,folder,'guidance-reload-desktop.png');
+    await notify(false,reloadState);
+    await writeFile(join(dir,'persona.md'),'# Updated during task\n\nRefresh at the idle boundary.\n');
+    await notify(true,reloadState);
+    await preview.getByRole('heading',{name:'Updated during task',exact:true}).waitFor();
+    await writeFile(join(dir,'persona.md'),notes['persona.md']);
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await preview.getByRole('heading',{name:'Oral history archive',exact:true}).waitFor();
     const work = menu.getByRole('button', {name:'Work', exact:true});
     await page.route('**/api/guidance/*', route => route.abort('connectionrefused'), {times:1});
     await work.press('Enter');
@@ -118,9 +145,13 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     await work.click();
     await page.getByRole('button', {name:'Refresh source', exact:true}).click();
     await preview.getByText(/Prepare excerpts/).waitFor();
-    assert.equal(await preview.locator('a,img,script,iframe').count(), 0);
-    assert.match(await preview.innerText(), /Archive cover/);
-    assert.equal(externalRequests, 0);
+    const cover=preview.getByRole('img',{name:'Archive cover',exact:true});
+    assert.equal(await cover.count(),1);await cover.scrollIntoViewIfNeeded();
+    await cover.evaluate((image:HTMLImageElement)=>image.decode());
+    assert.equal(await preview.locator('a').count(),1);
+    assert.equal(await preview.locator('a').getAttribute('href'),'https://assets.invalid/cover.png');
+    assert.equal(await preview.locator('script,iframe,img[src="https://assets.invalid/raw.png"]').count(),0,'raw HTML and unsafe links remain literal');
+    assert.deepEqual([...new Set(externalRequests)],['https://assets.invalid/cover.png']);
     await choose('Methods');
     await editButton.click();
     assert.equal(await text.inputValue(), notes['citations.md']);
@@ -184,8 +215,17 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     const stale = 'Add the catalog number.\n', external = 'Use the revised transcript.\n';
     await editButton.click();
     await text.fill(stale);
+    await text.evaluate(el=>(el as HTMLTextAreaElement).setSelectionRange(2,8));
     assert.equal(await status.evaluate(el => el.classList.contains('editor-saved')), false);
     await writeFile(join(dir, 'citations.md'), external);
+    const previousMenu=await operating.elementHandle();assert.ok(previousMenu);
+    const refreshed=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/guidance');
+    await notify(true,{...reloadState,message:'Fixture second reload confirmed.'});
+    await(await refreshed).finished();
+    await page.waitForFunction(previous=>!previous.isConnected,previousMenu);
+    await previousMenu.dispose();
+    assert.equal(await text.inputValue(),stale,'background refresh cannot replace an unsaved draft');
+    assert.deepEqual(await text.evaluate(el=>[(el as HTMLTextAreaElement).selectionStart,(el as HTMLTextAreaElement).selectionEnd]),[2,8]);
     const [conflict] = await Promise.all([
       page.waitForResponse(r => r.url().includes('/api/guidance/') && r.request().method() === 'PUT'),
       button.click(),
@@ -208,6 +248,9 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     assert.equal(await entries.getByRole('button', {name:'Verification'}).getAttribute('aria-pressed'), 'true');
     await choose('Persona');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await notify(true,{...reloadState,message:'Fixture mobile reload confirmed.'});
+    await page.locator('.guidance-reload-state[title="Fixture mobile reload confirmed."]').waitFor();
+    await preview.getByRole('heading',{name:'Oral history archive',exact:true}).waitFor();
     await screenshot(page, folder, 'guidance-mobile.png');
 
     await writeFile(join(dir, 'agent.toml'), manifest.replace(/"[^"\n]+\.md"/g, '"notes.txt"'));
@@ -238,7 +281,7 @@ export async function guidanceChecks(workspace: Page, binary: string, folder?: s
     await status.filter({hasText:'Read only · included with the next non-command message.'}).waitFor();
     assert.match(await page.locator('.guidance-availability').innerText(),/Fixture source catalog unavailable/);
     assert.ok(await editButton.isHidden() && await text.isHidden() && await button.isHidden());
-    assert.equal(externalRequests, 0);
+    assert.deepEqual([...new Set(externalRequests)],['https://assets.invalid/cover.png']);
   } finally {
     if ((await state(workspace)).session !== session) await activate(session);
     await bind(file.value as string);

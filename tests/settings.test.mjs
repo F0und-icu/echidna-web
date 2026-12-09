@@ -81,6 +81,115 @@ test('auto selects the configured secondary and image providers need not declare
 });
 const change = (path, value) => ({path, value});
 
+test('hosted image quality saves only explicit enum values and does not invent a default',async t=>{
+  const {file}=fixture(t,'[agent_profiles.fixture.media]\nhosted_image_model="picture"\n[capability_mappings.fixture]\nhosted_image_generation=true\n');
+  const path=['agent_profiles','fixture','media','hosted_image_quality'];
+  let document=readSettings(file);const initial=field(document,path);
+  assert.equal(initial.configured,false);assert.equal(initial.defaultValue,undefined);
+  assert.deepEqual(initial.options,['low','medium','high','auto']);
+  for(const quality of initial.options){
+    document=await saveSettings(file,document.revision,[change(path,quality)]);
+    assert.equal(field(document,path).value,quality);assert.equal(parse(file.read().text).agent_profiles.fixture.media.hosted_image_quality,quality);
+  }
+  for(const invalid of ['ultra','',1,true]){
+    const before=file.read();await assert.rejects(saveSettings(file,before.revision,[change(path,invalid)]),/Invalid value for Hosted image quality/);
+    assert.deepEqual(file.read(),before,'invalid quality does not alter the configuration');
+  }
+});
+
+test('hosted model selection retains configured quality and disabling removes only hosted fields',async t=>{
+  const {file}=fixture(t,'[agent_profiles.fixture.media]\nhosted_image_model="picture-one"\nhosted_image_quality="low"\nimage_provider="fixture"\n[capability_mappings.fixture]\nhosted_image_generation=true\nimage_generation=true\n');
+  const edit=async model=>{
+    const current=await composerSettings(file,'session',file.read().revision);
+    return composerSettings(file,'session',current.revision,{role:'hosted_image',model,revision:current.revision,resourcesRevision:current.resourcesRevision});
+  };
+  await edit('picture-two');
+  assert.deepEqual({...parse(file.read().text).agent_profiles.fixture.media},{hosted_image_model:'picture-two',hosted_image_quality:'low',image_provider:'fixture'});
+  await edit(null);
+  assert.deepEqual({...parse(file.read().text).agent_profiles.fixture.media},{image_provider:'fixture'},'Native requires a model whenever hosted quality is present');
+  await edit('picture-three');
+  assert.deepEqual({...parse(file.read().text).agent_profiles.fixture.media},{hosted_image_model:'picture-three',image_provider:'fixture'},'re-enabling does not invent quality');
+});
+
+test('explicit Hosted adoption copies only the shared declaration and preserves each Session model and mapping',async t=>{
+  const local='[providers.fixture]\nmodel="session-text"\napi_key="local-fixture"\n'+
+    '[providers.other]\nmodel="other-text"\ncapability_mapping="fixture"\n'+
+    '[capability_mappings.fixture]\ncontext_window=272000\nreasoning_effort="high"\n';
+  const {file}=fixture(t,local),{file:otherSession}=fixture(t,local),{file:resources}=fixture(t,
+    '[providers.fixture]\nmodel="shared-text"\napi_key="shared-fixture"\n'+
+    '[capability_mappings.fixture]\ncontext_window=1050000\nreasoning_effort="low"\nhosted_image_generation=true\n');
+  const original=file.read(),originalConfig=parse(original.text),shared=resources.read(),otherBefore=otherSession.read();
+  const current=await composerSettings(file,'one',original.revision,undefined,undefined,resources);
+  assert.equal(current.media.hosted_image.availability,'shared');
+  const edit={role:'hosted_image',model:'picture',revision:current.revision,resourcesRevision:current.resourcesRevision};
+  await assert.rejects(composerSettings(file,'one',current.revision,edit,undefined,resources),/does not declare/);
+  await assert.rejects(composerSettings(file,'one',current.revision,{...edit,useSharedCapabilities:true,resourcesRevision:'stale'},undefined,resources),/Shared resources changed/);
+  assert.deepEqual(file.read(),original);
+  const result=await composerSettings(file,'one',current.revision,{...edit,useSharedCapabilities:true},undefined,resources);
+  const saved=file.read(),config=parse(saved.text),provider=config.providers.fixture,mapping=config.capability_mappings[provider.capability_mapping];
+  assert.equal(result.media.hosted_image.availability,'ready');assert.equal(result.media.hosted_image.model,'picture');
+  assert.equal(provider.model,'session-text');assert.equal(provider.api_key,'local-fixture');
+  assert.deepEqual({...mapping},{...originalConfig.capability_mappings.fixture,version:2,hosted_image_generation:true});
+  assert.deepEqual(config.capability_mappings.fixture,originalConfig.capability_mappings.fixture);
+  assert.deepEqual(config.providers.other,originalConfig.providers.other);
+  assert.deepEqual(resources.read(),shared);assert.deepEqual(otherSession.read(),otherBefore);
+  const repeated=await composerSettings(file,'one',result.revision,{...edit,revision:result.revision,useSharedCapabilities:true},undefined,resources);
+  assert.equal(repeated.revision,result.revision);assert.deepEqual(file.read(),saved);
+});
+
+test('Hosted shared adoption rejects absent declarations and subscription connections without saving',async t=>{
+  for(const provider of ['api_key="fixture"','codex_subscription={account="fixture"}']){
+    const {file}=fixture(t,'[providers.fixture]\n'+provider+'\n'),{file:resources}=fixture(t,
+      '[providers.fixture]\napi_key="shared"\n[capability_mappings.fixture]\nhosted_image_generation='+!provider.startsWith('api_key')+'\n');
+    const before=file.read(),current=await composerSettings(file,'one',before.revision,undefined,undefined,resources);
+    assert.ok(['undeclared','api_required'].includes(current.media.hosted_image.availability));
+    await assert.rejects(composerSettings(file,'one',current.revision,{role:'hosted_image',model:'picture',useSharedCapabilities:true,
+      revision:current.revision,resourcesRevision:current.resourcesRevision},undefined,resources),/does not declare/);
+    assert.deepEqual(file.read(),before);
+  }
+});
+
+test('dedicated media disable and restore preserve parsed TOML tables and identical choices do not save again',async t=>{
+  const roles=['image','speech','transcription'];
+  const {file}=fixture(t,'# retain media fixture comment\n[capability_mappings.fixture]\n[capability_mappings.media]\nimage_generation=true\nspeech_generation=true\naudio_transcription=true\n[agent_profiles.fixture.media]\n'+
+    roles.map(role=>`${role}_provider="fixture"\n${role}_model="fixture-${role}"\n${role}_capability_mapping="media"\n`).join(''));
+  const baseline=parse(file.read().text);
+  const edit=async selection=>{
+    const current=await composerSettings(file,'session',file.read().revision);
+    return composerSettings(file,'session',current.revision,{revision:current.revision,resourcesRevision:current.resourcesRevision,...selection});
+  };
+  for(const role of roles){
+    await edit({role,provider:null});
+    const disabled=parse(file.read().text).agent_profiles.fixture.media;
+    assert.equal(disabled[role+'_provider'],undefined);
+    for(const other of roles.filter(value=>value!==role))assert.equal(disabled[other+'_model'],'fixture-'+other);
+    const selection={role,provider:'fixture',model:'fixture-'+role,capability_mapping:'media'};
+    await edit(selection);
+    const restored=file.read(),parsed=parse(restored.text);
+    assert.deepEqual(parsed.agent_profiles.fixture.media,baseline.agent_profiles.fixture.media);
+    assert.deepEqual(parsed.providers,baseline.providers);assert.deepEqual(parsed.capability_mappings,baseline.capability_mappings);
+    assert.match(restored.text,/# retain media fixture comment/);
+    const repeated=await edit(selection);assert.equal(repeated.revision,restored.revision);
+    assert.deepEqual(file.read(),restored,'an identical media selection does not advance generation or rewrite TOML');
+  }
+});
+
+test('dedicated media imports a new shared API connection without changing its TOML table types or source',async t=>{
+  const {file}=fixture(t,'# keep Session settings\n'),{file:resources}=fixture(t,
+    '[providers.remote]\nmodel="remote-text"\ncapability_mapping="remote"\napi_key="offline-fixture-key"\n'+
+    '[capability_mappings.remote]\nimage_generation=true\n[capability_mappings.pictures]\nimage_generation=true\n');
+  const before=file.read(),shared=resources.read(),original=parse(before.text),library=parse(shared.text);
+  const current=await composerSettings(file,'session',before.revision,undefined,undefined,resources);
+  await composerSettings(file,'session',current.revision,{role:'image',provider:'remote',model:'fixture-picture',capability_mapping:'pictures',
+    revision:current.revision,resourcesRevision:current.resourcesRevision},undefined,resources);
+  const saved=parse(file.read().text);
+  assert.deepEqual(saved.providers.remote,library.providers.remote);
+  assert.deepEqual(saved.capability_mappings.remote,library.capability_mappings.remote);
+  assert.deepEqual(saved.capability_mappings.pictures,library.capability_mappings.pictures);
+  assert.deepEqual(saved.providers.fixture,original.providers.fixture);assert.equal(saved.agent_profiles.fixture.primary,'fixture');
+  assert.deepEqual(resources.read(),shared,'the shared connection library is not rewritten by a Session media selection');
+});
+
 test('projects absent overrides, nested subscriptions and every context budget; never serializes inline keys, args or env values', async t => {
   const text = [
     '# fixture', 'schema_version = 1', 'active_agent_profile = "one"',

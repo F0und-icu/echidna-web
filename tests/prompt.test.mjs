@@ -91,3 +91,16 @@ test('HTTP error bodies and rejected response prefixes remain readable and copie
   assert.deepEqual(responseMessages(partial).map(row=>row.role),['HTTP 200','Assistant','Protocol rejection','Provider rejection','Response content omitted']);
   assert.ok(responseText(partial).includes('Observed prefix.'));
 });
+
+test('hosted Sent parameters use the existing fields block and observed images never claim durable output',()=>{
+  const tool={type:'image_generation',model:'actual-image-model',quality:'low'};
+  const messages=promptMessages(JSON.stringify({instructions:'Draw once.',input:[],hosted_image_tool:tool}));
+  assert.equal(messages.filter(row=>row.key==='fields').length,1);
+  assert.deepEqual(JSON.parse(messages.find(row=>row.key==='fields').text),{hosted_image_tool:tool});
+  assert.equal(messages.filter(row=>row.text.includes('actual-image-model')).length,1,'Hosted parameters are not duplicated');
+  const observation={kind:'hosted_image',item_id:'remote-image',media_type:'image/png',size_bytes:817,state:'observed'};
+  const response=responseMessages([{kind:'response_status',status:200},observation,{kind:'response_error',category:'protocol_rejected',text:'Whole sample rejected.'}]);
+  assert.match(response[1].role,/observed, persistence unconfirmed/);assert.equal(response[1].folded,false);
+  assert.deepEqual(JSON.parse(response[1].text),{item_id:'remote-image',media_type:'image/png',size_bytes:817,state:'observed'});
+  assert.equal(response[2].text,'Whole sample rejected.');assert.ok(!response.some(row=>row.role.startsWith('Tool call')));
+});

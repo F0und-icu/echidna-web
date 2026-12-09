@@ -23,11 +23,15 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
       text:{provider:settings.provider, ...selection(settings.current)},
       vision:{mode:settings.vision.mode, route:settings.vision.route, provider:settings.vision.provider,
         selection:settings.vision.current === null ? null : selection(settings.vision.current)},
+      ...(settings.media?{media:{image_route:settings.media.image_route,image_capabilities:settings.media.image_capabilities,hosted_image_model:settings.media.hosted_image.model,
+        ...Object.fromEntries((['image','speech','transcription'] as const).map(role=>{const selected=settings.media![role];return [role,{provider:selected.provider,model:selected.model,capability_mapping:selected.capability_mapping}];}))}}:{}),
     },
-    available:{text:candidates(settings.providers), vision:candidates(settings.vision.providers)},
+    available:{text:candidates(settings.providers), vision:candidates(settings.vision.providers),
+      ...(settings.media?{media:{hosted_image:{provider:settings.provider,availability:settings.media.hosted_image.availability},
+        providers:candidates(settings.media.providers),mappings:settings.media.mappings.map(({id,image,speech,transcription})=>({id,image,speech,transcription}))}}:{})},
   };
   const authority = role === 'commander'
-    ? 'The user selects your own text/vision models and reasoning effort. Never change them through commands or files. '
+    ? 'The user selects your own text/vision/media models and reasoning effort. Never change them through commands or files. '
       + 'You select child Sessions within the user\'s constraints. Read command-context.json in your execution Project; '
       + 'append "help" to its exact argv and invoke run_command to read the current control method, even when your saved Agent methods are older. '
       + 'Do not overwrite persona or method files to refresh this interface. Design or inspect the child\'s persona and methods, then call worker.settings; '
@@ -37,13 +41,19 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
     ? 'The commander selects this child Session\'s models and reasoning effort within the user\'s constraints. '
       + 'Use the applied selection; do not change it through control commands, native commands or files. '
       + 'Report a concrete capability mismatch to the commander for a decision.'
-    : 'The user selects this Session\'s text/vision models and reasoning effort with the conversation model pickers. '
+    : 'The user selects this Session\'s text/vision/media models and reasoning effort with the conversation model pickers. '
       + 'You may recommend an available choice and explain the tradeoff; do not change your own configuration through commands or files. '
-      + 'For a recommended change, direct the user to the text or vision model picker and its effort choice. This context grants no mission coordination role.';
+      + 'For a recommended change, direct the user to the corresponding text, vision, image, speech or transcription picker. This context grants no mission coordination role.';
   return text + MODEL_CONTEXT_MARKER
     + 'Available connections and preset models are shared; each Session keeps its own model and effort. '
     + 'Current selections and available presets below are distinct. These values do not establish model quality, price or unsupported capabilities. '
     + 'For catalog providers use advertised choices; when effort support is unknown, retain the configured effort. '
+    + (settings.media?'Image operations follow current.media.image_route and image_capabilities: dedicated uses only its configured generation or editing tools; '
+      + 'text_model uses the current text model\'s built-in image generation tool automatically. '
+      + 'If generation is false, tell the user that the current model or configured image provider does not support image generation. '
+      + 'An edit-only third-party provider stays selected for editing; do not fall back to the text model to generate. '
+      + 'Do not replace requested model-generated images with Python, SVG or other programmatic drawing unless the user asks for that method. '
+      + 'Report actual generation errors instead of silently switching methods. ':'')
     + 'Do not read login stores or expose credentials, connection URLs or complete configuration documents.\n'
     + authority + '\n' + (agentInstructions ? '\nAgent operating guide:\n' + agentInstructions + '\n' : '') + JSON.stringify(context);
 }

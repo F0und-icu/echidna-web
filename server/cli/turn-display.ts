@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {ActivityMessage, ChatMessage, ConversationCursor, Message, SummaryMessage, ToolFrame} from '../../shared/conversation.js';
 import {BadRequest} from '../errors.js';
+import type {MediaReference} from '../../shared/media.js';
 
 const now = () => new Date().toISOString();
 
@@ -36,6 +37,21 @@ export class TurnDisplay {
 
   user(text: string, imageName?: string) {
     this.messages.push({role:'user', text, time:now(), state:null, image_name:imageName});
+  }
+
+  media(role:'user'|'assistant'|'tool',reference:MediaReference,call:string|null) {
+    let message=role==='tool'?this.messages.findLast((row):row is ToolFrame=>row.role==='tool'&&row.call_id===call):
+      this.messages.findLast((row):row is ChatMessage=>row.role===role);
+    if(role==='assistant'&&(!message||this.messages.lastIndexOf(message)<this.messages.findLastIndex(row=>row.role==='user'))) {
+      message={role:'assistant',text:'',time:now(),state:null};this.messages.push(message);
+    }
+    if(!message)throw new Error('Native media has no matching conversation item.');
+    if(!message.media?.some(item=>item.artifact_id===reference.artifact_id))message.media=[...(message.media??[]),reference];
+  }
+
+  result(frame:ToolFrame) {
+    const existing=this.messages.findLast((row):row is ToolFrame=>row.role==='tool'&&row.call_id===frame.call_id&&row.stage==='recorded');
+    if(existing)Object.assign(existing,frame);else this.messages.push(frame);
   }
 
   reasoning(key: object, text: string, role: SummaryMessage['role']) {

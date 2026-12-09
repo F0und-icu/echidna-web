@@ -1,5 +1,5 @@
 import type { ChatMessage, Message, ToolFrame } from '../../shared/conversation.js';
-import { numberField, object, stringField } from './protocol.js';
+import { mediaReference,numberField, object, stringField } from './protocol.js';
 
 export function historyFromExport(data: Record<string, unknown>): Message[] {
   if (!Array.isArray(data.transcript)) throw new Error('The CLI export has no transcript.');
@@ -23,6 +23,13 @@ export function historyFromExport(data: Record<string, unknown>): Message[] {
           entry.image_artifact = artifact;
         }
         messages.push(entry);
+        break;
+      }
+      case 'audio_artifact': {
+        const role=item.role;if(role!=='user'&&role!=='assistant')throw new Error('Invalid CLI transcript role.');
+        const artifact=stringField(item,'artifact_id'),previous=messages.at(-1);
+        if(previous?.role===role&&!previous.audio_artifact)previous.audio_artifact=artifact;
+        else messages.push({role,text:'',time:null,state:null,audio_artifact:artifact});
         break;
       }
       case 'tool_call': {
@@ -54,7 +61,9 @@ export function historyFromExport(data: Record<string, unknown>): Message[] {
           const {commands: _children, ...batch} = object(output);
           output = batch;
         }
-        messages.push({...base, stage:'recorded', state:stringField(result, 'status'), text:JSON.stringify(output, null, 2)});
+        const media=output&&typeof output==='object'&&'media' in output&&Array.isArray(output.media)?output.media.map(mediaReference):undefined;
+        messages.push({...base, stage:'recorded', state:stringField(result, 'status'), text:JSON.stringify(output, null, 2),
+          ...(output&&typeof output==='object'&&!Array.isArray(output)?{result:object(output)}:{}),...(media?{media}:{})});
         break;
       }
       case 'unsupported':

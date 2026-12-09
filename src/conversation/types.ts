@@ -1,13 +1,16 @@
 import type { ActivityMessage, ChildListReply, ChatMessage, OutputReply, SummaryMessage, ToolFrame } from '../../shared/conversation.js';
+import type {MediaSource} from './media.js';
+import type {MediaReference} from '../../shared/media.js';
 
 export type ReadOutput = (call: string, index: number | null) => Promise<OutputReply>;
 export type ListChildren = (call: string) => Promise<ChildListReply>;
 export type OnError = (error: Error) => void;
-export interface Options { onError: OnError; onReadOutput?: ReadOutput; onListChildren?: ListChildren }
+export interface Options { onError: OnError; onReadOutput?: ReadOutput; onListChildren?: ListChildren; mediaSource?:MediaSource }
 export interface SessionView { session: string | null; connected: boolean; ready: boolean }
 export interface ToolRecord { role: 'tool'; name: string; frames: ToolFrame[] }
 export type ActivityItem = ToolRecord | ActivityMessage | SummaryMessage;
 export interface Timeline { role: 'timeline'; items: ActivityItem[]; live?: boolean }
-export type Row = ChatMessage | Timeline;
+export interface MediaRow {role:'media_result';call_id:string;name:string;media:MediaReference[];text:string}
+export type Row = ChatMessage | Timeline | MediaRow;
 export type ToolElement = HTMLDetailsElement & {syncChildren?: (frames: ToolFrame[]) => void};
 export type FrameElement = HTMLElement & {loadOutput?: () => Promise<void>};

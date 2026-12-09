@@ -144,3 +144,34 @@ html[data-show-reasoning=false] .reasoning-summary { display: none; }
 .chat-model-context { margin-top: .7rem; font-size: .82rem; }
 .chat-model-context summary { cursor: pointer; color: var(--muted); }
 .chat-model-context pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; }
+.chat-media { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: .65rem; }
+.chat-media[hidden] { display: none; }
+.chat-media-card { margin: 0; min-width: 0; max-width: min(100%, 38rem); border: 1px solid var(--line, #d8ddd4); border-radius: .7rem; overflow: hidden; background: #f8f9f5; }
+.chat-media-image { display: block; }
+.chat-media-card img, .markdown-image { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; border-radius: .4rem; }
+.markdown-image-link { display: inline-block; max-width: 100%; }
+.chat-media-card audio { display: block; width: min(34rem, 100%); min-width: min(18rem, 100%); margin: .5rem 0; }
+.chat-media-card figcaption { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .5rem .7rem; font-size: .8rem; overflow-wrap: anywhere; }
+.chat-media-card figcaption small { color: var(--muted); }
+.media-download { margin-left: auto; }
+.media-unavailable img { min-height: 4rem; }
+.composer-media-option { flex: 0 0 auto; min-width: 2rem; padding-inline: .45rem; }
+.composer-media-option[data-active=true] { background: #e2eadb; }
+.composer-media-option[data-role=image] { max-width: 100%; }
+.composer-media-option[data-role=image] .composer-option-detail { overflow: hidden; text-overflow: ellipsis; }
+@container session-reader (max-width: 760px) {
+  .composer-media-option[data-role=image] .composer-option-detail { display: none; }
+}
+.media-symbol { font-size: 1.35rem; line-height: 1; }
+.media-selection { display: grid; gap: .65rem; margin-top: .8rem; padding: .7rem; border: 1px solid var(--line, #d8ddd4); border-radius: .6rem; }
+.media-selection label { display: grid; gap: .35rem; font-size: .8rem; }
+.media-selection input { width: 100%; min-width: 0; box-sizing: border-box; padding: .55rem; }
+.media-selection h4,.media-selection p { margin: 0; }
+.media-model-candidates { max-height: 10rem; overflow-y: auto; overscroll-behavior: contain; }
+.media-model-candidates .picker-choice { overflow-wrap: anywhere; }
+.media-route,.media-model-selection { font-size: .85rem; overflow-wrap: anywhere; }
+.media-third-party,.media-advanced { margin-top: .65rem; }
+.media-third-party>summary,.media-advanced>summary { cursor: pointer; font-size: .85rem; }
+.media-advanced[open] { display: grid; gap: .65rem; }
+.image-draft audio { max-width: min(20rem, 65vw); height: 2.6rem; }
+@media (max-width: 680px) { .chat-media-card { width: 100%; } .chat-media-card img,.markdown-image { max-height: 24rem; } .composer-media-option { min-width: 1.7rem; } }

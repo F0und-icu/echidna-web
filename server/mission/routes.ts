@@ -11,6 +11,8 @@ import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {catalogRefresh} from '../cli/model-catalog.js';
 import {conversationRead} from '../http/conversation-query.js';
+import {mediaQuery,serveMedia} from '../http/media.js';
+import {withImage} from '../http/image-upload.js';
 
 export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:AbortSignal) {
   let control:MissionControl|undefined;
@@ -49,6 +51,10 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
     : service(request).guidance(text(request.query.worker,'a worker ID'),optionalText(request.query.document,'a document ID')));
   app.get('/api/missions/help',async()=>({version:1,guide:await readFile(new URL('../../../assets/mission/capability.md',import.meta.url),'utf8')}));
   app.post('/api/missions/command',request=>service(request).command(request.body));
+  app.post<{Querystring:Record<string,unknown>}>('/api/missions/message',async request=>{
+    await withImage(request,data=>service(request).sendAttachment(text(request.query.worker,'a worker ID'),data.session,data.text,data.image).then(()=>{}));
+    return {ok:true};
+  });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/output',async(request,reply)=>{
     const query=request.query;
     if(query.list!==undefined&&query.list!=='true')throw new BadRequest('Use list=true to read retained subcommands.');
@@ -58,8 +64,14 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/artifact',async(request,reply)=>{
     const index=Number(request.query.index);
     if(!Number.isSafeInteger(index)||index<0)throw new BadRequest('Choose an artifact index.');
+    if(request.query.inline==='true')return serveMedia(request,reply,await service(request).artifactMedia(text(request.query.report,'a report ID'),index),true);
     const artifact=await service(request).artifact(text(request.query.report,'a report ID'),index);
     return reply.type('application/octet-stream').header('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(basename(artifact.path))).send(artifact.bytes);
+  });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/media',async(request,reply)=>{
+    const query=request.query,file=await service(request).media(text(query.worker,'a worker ID'),text(query.session,'a Session ID'),mediaQuery(query.source));
+    if(query.blob!==undefined&&query.blob!==file.hash)throw new BadRequest('Media hash changed.');
+    return serveMedia(request,reply,file,query.blob===file.hash);
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/inspect',request=>{
     return service(request).inspect(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'),conversationRead(request.query));

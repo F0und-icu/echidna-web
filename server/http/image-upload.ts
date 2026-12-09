@@ -1,34 +1,38 @@
 import {createWriteStream} from 'node:fs';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm, stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {basename, join} from 'node:path';
+import {basename, extname, join} from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import type {FastifyRequest} from 'fastify';
 import {BadRequest} from '../errors.js';
 
 export const uploadLimit = 32 * 1024 * 1024;
-const formError = 'Expected one session, one text message and one image.';
-type Upload = {session:string; text:string; image:{path:string; name:string}};
+const formError = 'Expected one session, one text message and one image or audio file.';
+export type Attachment = {path:string;name:string;kind:'image'|'audio'};
+type Upload = {session:string; text:string; image:Attachment};
 
 export async function withImage(request: FastifyRequest, send: (data: Upload) => Promise<void>) {
   const temp = await mkdtemp(join(tmpdir(), 'echidna-upload-'));
-  const path = join(temp, 'image');
-  let name: string | undefined, text: string | undefined, session: string | undefined;
+  let image: Attachment | undefined, text: string | undefined, session: string | undefined;
   let textBytes = 0;
   try {
     for await (const part of request.parts()) {
       if (part.type === 'file') {
-        if (name !== undefined || part.fieldname !== 'image') {
+        if (image !== undefined || part.fieldname !== 'image'&&part.fieldname!=='audio') {
           part.file.resume();
           throw new BadRequest(formError);
         }
-        name = basename(part.filename.replaceAll('\\', '/'));
+        const kind=part.fieldname as Attachment['kind'];
+        const name = basename(part.filename.replaceAll('\\', '/'));
         if (!name || name === '.' || name === '..' || /[\p{C}\p{Zl}\p{Zp}]/u.test(name)) {
           part.file.resume();
-          throw new BadRequest('Select an image file with a readable name.');
+          throw new BadRequest('Select an image or audio file with a readable name.');
         }
+        const path = join(temp, 'attachment'+extname(name));
         await pipeline(part.file, createWriteStream(path, {flags:'wx', mode:0o600}));
-        if (part.file.truncated) throw new BadRequest('Images must be 32 MiB or smaller.');
+        const limit=kind==='audio'?25*1024*1024:uploadLimit;
+        if (part.file.truncated || (await stat(path)).size>limit) throw new BadRequest(kind==='audio'?'Audio files must be 25 MiB or smaller.':'Images must be 32 MiB or smaller.');
+        image={path,name,kind};
       } else {
         if (typeof part.value !== 'string') throw new BadRequest(formError);
         textBytes += Buffer.byteLength(part.value);
@@ -38,7 +42,7 @@ export async function withImage(request: FastifyRequest, send: (data: Upload) =>
         else throw new BadRequest(formError);
       }
     }
-    if (session === undefined || text === undefined || name === undefined) throw new BadRequest(formError);
-    await send({session, text, image:{path, name}});
+    if (session === undefined || text === undefined || image === undefined) throw new BadRequest(formError);
+    await send({session, text, image});
   } finally { await rm(temp, {recursive:true, force:true}); }
 }

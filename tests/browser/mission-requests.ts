@@ -51,19 +51,23 @@ export async function missionRequestChecks(page:Page,screenshots?:string) {
   await viewer.locator('.mission-requests-identity').filter({hasText:'Main Session'}).waitFor();
   assert.equal(new URL(page.url()).pathname,'/missions/requests','the Session tree keeps the selected requests page');
   await page.getByRole('link',{name:'Overview',exact:true}).click();
-  await requestRaceChecks(page);
+  await requestRaceChecks(page,screenshots);
 }
 
-export async function requestRaceChecks(page:Page) {
+export async function requestRaceChecks(page:Page,screenshots?:string) {
   const fixture=await page.context().newPage();
   const sample=(session:string,id:string):MissionRequests=>({worker:session,session,requests:[{
     id,role:'primary',state:'started',time:'2026-11-26T01:00:00Z',detail_revision:0,
   }]});
-  const documents=new Map([['first',sample('first','request-first')],['second',sample('second','request-second')],['sample',sample('sample','request-sample')],['legacy',sample('legacy','request-legacy')],['denied',sample('denied','request-denied')],['rejected',sample('rejected','request-rejected')]]);
+  const documents=new Map([['first',sample('first','request-first')],['second',sample('second','request-second')],['sample',sample('sample','request-sample')],['legacy',sample('legacy','request-legacy')],['denied',sample('denied','request-denied')],['rejected',sample('rejected','request-rejected')],['hosted',sample('hosted','request-hosted')]]);
   documents.get('legacy')!.requests[0].state='completed';
   documents.get('denied')!.requests[0].state='interrupted';
   documents.get('rejected')!.requests[0].state='rejected';
-  const sentBody=(session:string)=>JSON.stringify({model:'fixture',instructions:session+' captured prompt',input:[{type:'future_input',payload:'Opaque recorded content'}]});
+  documents.get('hosted')!.requests[0].state='rejected';
+  const hostedTool={type:'image_generation',model:'actual-image-model',quality:'low'};
+  const sentBody=(session:string)=>JSON.stringify({model:'fixture',instructions:session+' captured prompt',
+    input:session==='hosted'?[{type:'image_generation_call',id:'prior-image',status:'completed',omitted:'image_payload'}]:[{type:'future_input',payload:'Opaque recorded content'}],
+    ...(session==='hosted'?{hosted_image_tool:hostedTool}:{})});
   const responses=new Map<string,ModelResponse[]>([
     ['first',[{kind:'text_delta',text:'First Session response'}]],
     ['second',[
@@ -77,6 +81,8 @@ export async function requestRaceChecks(page:Page) {
       {kind:'response_error',category:'http_error',text:'{"error":{"message":"Unauthorized","code":"token_expired"}}'}]],
     ['rejected',[{kind:'response_status',status:200},{kind:'text_delta',text:'Observed partial answer.'},
       {kind:'response_error',category:'protocol_rejected',text:'Rejected completed item.'}]],
+    ['hosted',[{kind:'response_status',status:200},{kind:'hosted_image',item_id:'actual-image',media_type:'image/png',size_bytes:817,state:'observed'},
+      {kind:'response_error',category:'protocol_rejected',text:'Whole sample rejected after observing the image.'}]],
   ]);
   let releaseDetail:()=>void=()=>{},detailEntered:()=>void=()=>{};
   const detailStarted=new Promise<void>(resolve=>{detailEntered=resolve;}),detailBlocked=new Promise<void>(resolve=>{releaseDetail=resolve;});
@@ -95,7 +101,7 @@ export async function requestRaceChecks(page:Page) {
       if(failDetail){await route.fulfill({status:503,json:{error:'Fixture detail unavailable.'}});return;}
       const row=documents.get(session)!.requests[0];
       const body=session==='sample'?null:sentBody(session);
-      const capture=body&&session!=='legacy'?{phase:'prepared_for_send',model:'fixture',delivery:'incremental',omitted:['tools','reasoning settings'],truncated:false,run_id:'run-'+session,request_id:1}:null;
+      const capture=body&&session!=='legacy'?{phase:'prepared_for_send',model:'fixture',delivery:'incremental',omitted:session==='hosted'?['image_payload']:['tools','reasoning settings'],truncated:false,run_id:'run-'+session,request_id:1}:null;
       await route.fulfill({json:{...row,body,capture,responses:responses.get(session),method:null,path:null,headers:{authorization:'never-display-header'}}});
     });
     await fixture.goto('/requests-view-fixture');
@@ -194,5 +200,26 @@ export async function requestRaceChecks(page:Page) {
     await fixture.setViewportSize({width:390,height:844});
     assert.ok(await fixture.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'shared viewer fits a mobile viewport');
     assert.ok(await fixture.locator('.request-detail').evaluate(el=>el.scrollWidth<=el.clientWidth));
+    for(const [label,width,height] of [['desktop',1512,982],['mobile',390,844]] as const){
+      await fixture.setViewportSize({width,height});
+      await fixture.evaluate(()=>(window as any).requestFixture.show({id:'hosted',name:'Hosted fixture',commander:false},'hosted'));
+      await fixture.getByRole('tab',{name:'Sent',exact:true}).click();
+      await fixture.locator('.request-capture').filter({hasText:'Omitted: image_payload.'}).waitFor();
+      const fields=fixture.locator('.request-sent-view details').filter({has:fixture.getByText('Request fields',{exact:true})});
+      await fields.evaluate(element=>{(element as HTMLDetailsElement).open=true;});
+      assert.deepEqual(JSON.parse((await fields.locator('code').textContent())!).hosted_image_tool,hostedTool);
+      assert.equal(await fixture.locator('.request-sent-view code').filter({hasText:'actual-image-model'}).count(),1,'the existing fields block displays actual Hosted parameters once');
+      await fixture.getByRole('button',{name:'Copy',exact:true}).click();await fixture.getByRole('button',{name:'Copied',exact:true}).waitFor();
+      assert.equal(await fixture.evaluate(()=>navigator.clipboard.readText()),sentBody('hosted'));
+      await screenshot(fixture,screenshots,'hosted-requests-sent-'+label+'.png');
+      await fixture.getByRole('tab',{name:'Response',exact:true}).click();
+      await fixture.getByText('Hosted image · observed, persistence unconfirmed',{exact:true}).waitFor();
+      assert.match(await fixture.locator('.request-response-status').innerText(),/Recorded sample state: rejected/);
+      assert.match(await fixture.locator('.request-response-view').innerText(),/actual-image[\s\S]*image\/png[\s\S]*817[\s\S]*observed/);
+      assert.equal(await fixture.locator('.chat-media-card').count(),0,'a response observation creates no durable media card');
+      assert.equal(await fixture.locator('.request-response-view').getByText(/Tool call/).count(),0);
+      await screenshot(fixture,screenshots,'hosted-requests-response-'+label+'.png');
+      assert.ok(await fixture.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Hosted observation fits the viewport');
+    }
   }finally{releaseDetail();releaseList();await fixture.close();}
 }

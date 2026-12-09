@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,realpath,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,realpath,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -30,10 +30,29 @@ async function fixture(t) {
   const seed=messages=>control.store.update('fixture.inbox','Append input observations in durable arrival order',{},data=>data.inbox.push(...messages));
   const idle=(...ids)=>{for(const id of ids)control.connections.get(id).runtime.ready=true;};
   const command=input=>control.command({operation_id:randomUUID(),...input});
-  return {control,deliveries,seed,idle,command};
+  return {control,deliveries,seed,idle,command,directory};
 }
 
 const message=(id,worker,kind,text,state='queued')=>({id,worker,kind,text,state,created:'2026-11-30T00:00:00Z'});
+
+test('queued audio retains its filename extension and bytes until the commander input boundary',async t=>{
+  const f=await fixture(t),source=join(f.directory,'upload.WAV'),bytes=Buffer.from('RIFF\0\0\0\0WAVEfmt fixture');
+  await writeFile(source,bytes);
+  await f.control.sendAttachment('commander','commander-session','Transcribe this fixture.',{path:source,name:'录音.WAV',kind:'audio'});
+  const queued=f.control.store.read().inbox.at(-1);
+  assert.equal(queued.state,'queued');assert.equal(queued.attachment.kind,'audio');assert.match(queued.attachment.path,/\.WAV$/);
+  assert.notEqual(queued.attachment.path,source);await rm(source);
+  assert.deepEqual(await readFile(queued.attachment.path),bytes,'the queue owns bytes independently of the HTTP temporary file');
+  const connection=f.control.connections.get('commander');
+  connection.workbench.send=async(session,text,attachment,beforeInput)=>{
+    assert.equal(session,'commander-session');assert.equal(text,'Transcribe this fixture.');
+    assert.match(attachment.path,/\.WAV$/);assert.deepEqual(await readFile(attachment.path),bytes);
+    await beforeInput();connection.runtime.ready=false;
+  };
+  f.idle('commander');await f.control.pump();
+  assert.equal(f.control.store.read().inbox.at(-1).state,'sent');
+  await assert.rejects(readFile(queued.attachment.path),{code:'ENOENT'});
+});
 
 test('each target receives controls, then operator input, then other messages in stable FIFO order',async t=>{
   const f=await fixture(t);

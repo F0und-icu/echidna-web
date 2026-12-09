@@ -34,7 +34,11 @@ export function renderSessionResults(target:HTMLElement,state:MissionSnapshot,wo
       const relative=artifact.path.split('/').slice(directory.length).join('/');
       if(relative!==name)file.append(node('p','mission-result-filepath',relative));
       const extension=name.split('.').at(-1)!.toLowerCase();
-      if(['md','markdown','txt','log','json','csv','yaml','yml','toml','xml','html','css','js','mjs','cjs','ts','py','rs','sh'].includes(extension)&&artifact.bytes<=262144){
+      if(['png','jpg','jpeg','webp','gif','svg'].includes(extension)) {
+        const image=node('img','markdown-image');image.src=url+'&inline=true';image.alt=name;image.loading='lazy';file.append(image);
+      }else if(['mp3','wav','ogg','flac','m4a','aac','opus'].includes(extension)) {
+        const audio=node('audio');audio.controls=true;audio.preload='metadata';audio.src=url+'&inline=true';file.append(audio);
+      }else if(['md','markdown','txt','log','json','csv','yaml','yml','toml','xml','html','css','js','mjs','cjs','ts','py','rs','sh'].includes(extension)&&artifact.bytes<=262144){
         const preview=node('details','mission-artifact-preview'),body=node('div','mission-artifact-content markdown-body');preview.append(node('summary','','Preview result'),body);
         let loaded=false;
         async function load(){

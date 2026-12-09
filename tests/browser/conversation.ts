@@ -45,9 +45,9 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
     assert.ok(await output.locator('.chat-prose p strong').evaluate(strong => getComputedStyle(strong).fontSize === getComputedStyle(strong.parentElement!).fontSize), 'inline emphasis keeps the body text size');
     assert.equal(await output.locator('li').count(), 2);
     assert.equal(await output.locator('table tbody td').last().textContent(), '667');
-    assert.equal(await output.locator('a').count(), 1, 'unsafe URL schemes stay literal');
-    assert.equal(await output.locator('img,script').count(), 0, 'raw HTML and images never load resources');
-    assert.match((await output.textContent())!, /Description only/);
+    assert.equal(await output.locator('a[href="https://example.com"]').count(), 1, 'unsafe URL schemes stay literal');
+    assert.equal(await output.locator('script,img[src="https://example.invalid/injected"]').count(), 0, 'raw HTML remains literal');
+    assert.equal(await output.locator('img[alt="Description only"]').count(),1,'ordinary HTTPS Markdown images are rendered');
     const reasoning = fixture.locator('.reasoning-summary');
     assert.equal(await reasoning.count(), 2);
     assert.equal(await reasoning.first().locator('h2').textContent(), 'Plan');

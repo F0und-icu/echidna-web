@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {mkdir,realpath,writeFile} from 'node:fs/promises';
+import {copyFile,chmod,mkdir,realpath,writeFile,rm} from 'node:fs/promises';
 import {constants,fsyncSync,realpathSync} from 'node:fs';
-import {join,dirname,basename,isAbsolute,sep} from 'node:path';
+import {join,dirname,basename,extname,isAbsolute,sep} from 'node:path';
 import {stringify} from 'smol-toml';
 import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
@@ -29,6 +29,7 @@ import {MissionStore} from './store.js';
 import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
 import {controlCli,provision,writeContext} from './provision.js';
 import {evidence,metrics,submittedReport,verifyReport} from './reports.js';
+import type {Attachment} from '../http/image-upload.js';
 
 type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
   claimWake?:{message:string;session:string;baselineAudits:string[]}};
@@ -132,7 +133,7 @@ export class MissionControl {
   }
   async billing(id:string,session:string) {
     const {project,statement}=this.readArchive(id,session,(archive,worker)=>({project:worker.project,
-      statement:{session,project:basename(worker.project),requests:archive.requests(session),usage:archive.usages(session)}}));
+      statement:{session,project:basename(worker.project),requests:archive.requests(session),usage:archive.usages(session),mediaUsage:archive.mediaUsage(session)}}));
     const key=JSON.stringify([id,session]);
     let ledger=this.ledgers.get(key);
     if(!ledger){ledger=new TaskLedger(project,session);this.ledgers.set(key,ledger);}
@@ -231,6 +232,34 @@ export class MissionControl {
     const retained=await evidence(artifact.snapshot);
     if(retained.hash!==artifact.hash)throw new Conflict('The retained report artifact does not match its submitted hash.');
     return {path:artifact.path,bytes:retained.bytes};
+  }
+  async artifactMedia(reportId:string,index:number) {
+    const report=member(this.store.read().reports,reportId,'report'),artifact=report.artifacts[index];
+    if(!artifact)throw new BadRequest('Unknown report artifact.');
+    const file=await this.workbench.mediaFiles.read(this.workbench.runtime.binary,dirname(artifact.snapshot),this.workbench.runtime.config,'report:'+reportId,basename(artifact.snapshot));
+    if(file.hash!==artifact.hash||file.bytes!==artifact.bytes)throw new Conflict('The retained report artifact does not match its submitted hash.');
+    return {...file,name:basename(artifact.path)};
+  }
+  async media(id:string,session:string,source:string) {
+    const worker=this.worker(id);
+    if(!worker.sessions.includes(session))throw new BadRequest('This Session does not belong to the selected worker.');
+    this.withArchive(worker,archive=>archive.assertReadable(session));
+    return this.workbench.mediaFiles.read(this.workbench.runtime.binary,worker.project,worker.config,session,source);
+  }
+  sendAttachment(id:string,session:string,message:string,attachment:Attachment) {
+    return this.queue(async()=>{
+      const worker=this.worker(id);
+      if(!worker.commander)throw new Conflict('Send child Session instructions through the main conversation.');
+      if(worker.session!==session)throw new Conflict('The main Session changed. Refresh before sending the attachment.');
+      if(worker.defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
+      if(!message.trim()||message.trimStart().startsWith('/'))throw new BadRequest('Send attachments with a task message.');
+      if(!this.connections.get(id)?.runtime.active)await this.open(worker);
+      const directory=join(this.root,'uploads');await mkdir(directory,{recursive:true,mode:0o700});
+      const path=join(directory,randomUUID()+extname(attachment.name));await copyFile(attachment.path,path,constants.COPYFILE_EXCL);await chmod(path,0o600);
+      try {
+        const result=this.addMessage(id,message,'operator',undefined,{...attachment,path});this.schedule();return result;
+      } catch(error){await rm(path);throw error;}
+    });
   }
   output(id:string,session:string,call:string,child:number|null,list:boolean) {
     const worker=this.worker(id);
@@ -432,6 +461,10 @@ export class MissionControl {
         const dedicated=typeof profile.vision==='string'?providerSelection(config,configTable(configTable(config.providers)[profile.vision])):null;
         sameSelection=edit.mode===current.vision.mode&&edit.provider===current.vision.provider&&
           (edit.provider===null||((edit.model===undefined||edit.model===dedicated!.model)&&(edit.effort===undefined||edit.effort===dedicated!.effort)));
+      } else if(edit.role==='hosted_image')sameSelection=edit.model===current.media?.hosted_image.model;
+      else if(edit.role==='image'||edit.role==='speech'||edit.role==='transcription') {
+        const selected=current.media?.[edit.role];sameSelection=!!selected&&edit.provider===selected.provider&&
+          (edit.model===undefined||edit.model===selected.model)&&(edit.capability_mapping===undefined||edit.capability_mapping===selected.capability_mapping);
       } else sameSelection=edit.provider===current.provider&&edit.model===current.current.model&&edit.effort===current.current.effort;
       if(!sameSelection)throw new Conflict('A stopped or cancelled Turn can only repair worker defaults for the exact saved selection. No Session settings were changed.');
       await connection.workbench.synchronizeWorkerDefaults(current.session,current.revision,()=>syncDefaults(current.revision));
@@ -452,10 +485,10 @@ export class MissionControl {
     this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
     return this.settings(worker.id);
   }
-  private addMessage(worker:string,message:string,kind:'operator'|'host'|'agent',graph?:InboxMessage['graph']) {
+  private addMessage(worker:string,message:string,kind:'operator'|'host'|'agent',graph?:InboxMessage['graph'],attachment?:Attachment) {
     const id=randomUUID();
     this.update('message.queued',kind==='host'?'Queued coordinator event':'Queued a message',{worker},data=>{
-      data.inbox.push({id,worker,text:message,kind,state:'queued',created:now(),...(graph?{graph}:{})});
+      data.inbox.push({id,worker,text:message,kind,state:'queued',created:now(),...(graph?{graph}:{}),...(attachment?{attachment}:{})});
     });
     return {id,state:'queued'};
   }
@@ -611,7 +644,7 @@ export class MissionControl {
         member(next.inbox,message.id,'message').state='unknown';
       });
       try {
-        await connection.workbench.send(connection.runtime.session,message.text,undefined,async()=>{
+        await connection.workbench.send(connection.runtime.session,message.text,message.attachment,async()=>{
           if(message.graph)connection.claimWake={message:message.id,session:connection.runtime.session!,
             baselineAudits:connection.runtime.state().usage.map(row=>row.audit_id)};
           const attempt=this.store.read().attempts.findLast(a=>a.worker===message.worker&&a.state==='awaiting_report');
@@ -625,6 +658,7 @@ export class MissionControl {
         this.update('message.sent','Input written to CLI; adoption is recorded by the native Session',{worker:message.worker},next=>{
           member(next.inbox,message.id,'message').state='sent';
         });
+        if(message.attachment)await rm(message.attachment.path);
       } catch(error) {
         this.update('message.unknown',errorMessage(error),{worker:message.worker},()=>{});
         if(message.graph){delete connection.claimWake;this.endWake(message,'Graph wake delivery needs inspection: '+errorMessage(error));}

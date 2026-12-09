@@ -1,12 +1,13 @@
 import {node as el} from '../dom.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 import type { OnError } from './types.js';
+import type {MediaSource} from './media.js';
 
 const proseSources = new WeakMap<Element, string>();
 
-function prose(text: string) {
+function prose(text: string, mediaSource?:MediaSource) {
   const span = el('div', 'chat-prose markdown-body');
-  renderMarkdown(span, text);
+  renderMarkdown(span, text, mediaSource);
   return span;
 }
 
@@ -30,7 +31,7 @@ function codeBlock(language: string, source: string, onError: OnError) {
   return box;
 }
 
-export function richText(target: Element, source: string, onError: OnError) {
+export function richText(target: Element, source: string, onError: OnError, mediaSource?:MediaSource) {
   let index = 0;
   function renderPart(isCode: boolean, language: string, text: string) {
     const previous = target.children[index++];
@@ -44,7 +45,7 @@ export function richText(target: Element, source: string, onError: OnError) {
       return;
     }
     if (previous && !isCode && proseSources.get(previous) === text) return;
-    const part = isCode ? codeBlock(language, text, onError) : prose(text);
+    const part = isCode ? codeBlock(language, text, onError) : prose(text,mediaSource);
     if (!isCode) proseSources.set(part, text);
     if (previous) previous.replaceWith(part);
     else target.append(part);

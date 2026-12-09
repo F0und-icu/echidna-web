@@ -269,3 +269,6 @@
 @media (pointer: coarse) {
   .daily-ranges button, .daily-retry { min-height: 40px; }
 }
+.statement-media { padding: 1rem 0; border-top: 1px dashed currentColor; }
+.statement-media-operation { margin: .6rem 0; font-size: .8rem; }
+.statement-media-operation pre { white-space: pre-wrap; overflow-wrap: anywhere; }

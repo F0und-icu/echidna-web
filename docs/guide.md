@@ -126,6 +126,23 @@ MCP updates reconnect the changed configuration and discover its tools before ap
 
 **New Session** creates an independent Chat definition and agent memory, then opens its conversation. The first task asks the model to design and save a relevant `persona.md`, validate it, and queue a same-Session reload while completing your task. The initial persona is a neutral bootstrap; the authored persona takes effect after that task finishes and the reload is confirmed. **Agent content → Persona** shows the saved file. A saved file alone does not confirm application. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
 
+Persona authoring covers six practical dimensions: role/scope, decision priorities,
+autonomy, observable quality, collaboration and evidence-based adaptation. Rules
+should explain what to do in a relevant situation, rather than describe the Agent
+with flattering adjectives. One task does not establish a lasting user preference
+or lock the Chat into a specialty. Persona holds judgment; Work holds the delivery
+contract; Methods holds procedures; Memory holds sourced facts and confirmed
+preferences. `agent check` checks the definition, not the quality of its advice.
+
+The [expert working principles](../assets/guidance/expert-methods.md) collect six
+attributed primary sources from software, research, design and writing. The
+operating guide supplies the installed file's absolute path for on-demand reading;
+the entire collection is not injected into each request. Chat and the commander
+can use relevant principles for supported revisions; children report proposals
+to their commander. Existing personas are not overwritten by this update. A rule's
+usefulness still needs evaluation during actual work, without an extra automatic
+model turn or a forced rewrite after every task.
+
 New Chats inherit shared provider configuration and the configured model, reasoning effort and runtime defaults. Their own definitions expose general-purpose tools and disable Research and RSI. Configured MCP connections are preserved, but MCP tools are not automatically added to the generated definition. Long historical Sessions still require native recovery validation; **Restoring session** reports the operation without starting a model task.
 
 If a child’s default configuration cannot be synchronized, its error remains visible after a service restart. Correct the reported file error, then have the commander repeat `worker.configure` with the saved selection before opening or dispatching that child.
@@ -424,9 +441,26 @@ Write your task, then use **Text model** and **Vision model** below the message 
 
 Model updates keep the current CLI process and conversation open. At an idle boundary, the CLI validates and applies the new model configuration without exporting or replaying the Session history. The next model request uses a fresh ProviderSession; old provider continuation IDs are not transferred. A rejected update leaves the running model intact and the saved configuration visibly pending.
 
-Model catalogs are reused for five minutes while the shared configuration is unchanged. Connections load independently, so a slow catalog does not block available choices. **Refresh models** fetches a fresh catalog; saving a selection still validates it against the provider's current catalog through the CLI.
+Model catalogs are reused for five minutes while the shared configuration is unchanged. Connections load independently, so a slow catalog does not block available choices. **Refresh models** fetches a fresh catalog. Text and vision selections are validated against the provider's current catalog through the CLI; media model IDs use the explicitly selected capability mapping.
 
 A dedicated vision model requires declared text, image and streaming support. JSON mode is optional: when it is not declared, the vision request uses the same explicit JSON instructions and strict result validation without sending an unsupported format parameter. **Automatic** uses only the chosen text and vision connections; select a dedicated provider explicitly before expecting it to receive images.
+
+### 图片与音频
+
+媒体功能需要配套支持媒体协议的 Harness；旧版二进制不提供生成和转写能力。
+文字、视觉与媒体模型使用同一 Provider 配置库，每个 Session 保存独立选择；媒体设置不会改动文字模型。主控由用户选择，子 Session 由主控通过 `worker.settings` / `worker.configure` 管理。能力来自当前配置的明确声明，不能从模型名称或视觉输入能力推断。
+
+**生图默认跟随当前文字模型。** 当前文字模型声明了生图能力时，直接使用其内置图片工具，不需要额外选图片模型、映射或点击启用。输入框旁的 **Images** 显示 **Text model**、第三方模型名、**Edit only** 或 **Unavailable**。没有生图能力且未配置第三方时，会明确提示当前模型不能生图。
+
+需要专用图片服务时，展开 **Third-party image model**，选择模型并点击 **Use third-party model**。连接和兼容能力映射复用已有配置；已配置第三方时优先使用它，失败不会自动改走文字模型。仅支持编辑的第三方选择会显示 **Edit only** 并明确提示不能生成新图，即使文字模型支持生图也不会自动切换。点击 **Use text model** 移除第三方选择并恢复自动规则；旧 Session 如果保存了图片模型覆盖值，也会显示说明及同一重置入口，点击后恢复服务默认图片模型。
+
+语音和转写也可直接选择已验证预设模型。普通候选只显示服务目录中实际存在的媒体预设；**Advanced** 保留连接、能力映射、自定义 ID 和完整目录搜索。完整目录里的文字模型不会被当成普通图片候选。目录复用五分钟缓存，**Refresh models** 可刷新；异步加载、刷新或保存失败会保留草稿与焦点。配置仍沿保存、排队、原生确认流程生效，未确认的修改不能视为已经应用。
+
+Chat 和 Command Map 主控输入框都支持选择、粘贴、拖入一张 PNG/JPEG；启用转写后也可附加音频。每次最多一个文件，图片上限 32 MiB、音频上限 25 MiB，发送前可预览和移除。主控忙碌时，附件与文字一起等待下一个输入边界。成功持久化的图片、语音和转写文字直接显示在对话中，无需展开 Activity；音频播放不会因普通轮询重置。重开会话继续读取原生保留的媒体；图片可打开原图，媒体均有下载入口。浏览器不支持的音频格式可下载原件。
+
+Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径，以及 `artifact:ID` 引用。项目文件按实际内容缓存；原生 Artifact 按会话归属和内容 hash 验证。外部图片由浏览器直接读取，失效或不可达的地址仍可能无法显示。
+
+**Requests** 将专用媒体操作的实际请求、响应、失败和未知结果单独展示。**Billing → Media operations** 保留服务端实际返回的 usage；没有返回就显示未报告，不把缺失用量填成零，也不把文件大小换算成费用。远端完成与本地媒体持久化是两个状态；只有后者会成为可重开的对话产物。
 
 <a id="interaction"></a>
 
@@ -465,3 +499,11 @@ npm run typecheck
 npm test
 npm run test:browser -- --binary "$ECHIDNA_BIN"
 ```
+
+仅运行媒体展示、下载错误状态、桌面/手机布局与音频持续播放专项：
+
+```sh
+npm run test:browser -- --suite media --binary "$ECHIDNA_BIN"
+```
+
+这些用例使用明确标注的离线媒体和回环服务，不代表真实 Provider 的媒体能力或用量验收。

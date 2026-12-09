@@ -6,7 +6,7 @@ import type {Archive} from '../storage/archive.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
-import {modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
+import {mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configTable,parseConfig} from '../config.js';
 import {runtimeSettings} from '../settings/composer.js';
@@ -18,6 +18,8 @@ import type {ProjectFiles} from '../storage/project-files.js';
 import type {AgentSource} from '../../shared/guidance.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
 import {createChatDefinition} from '../storage/guidance.js';
+import type {Attachment} from '../http/image-upload.js';
+import type {MediaOperation,MediaOperationCapture} from '../../shared/model-observation.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -127,7 +129,8 @@ export class Runtime {
     const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
-      sessions, messages:this.display.messages, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session)};
+      media:applied?.media,
+      sessions, messages:this.display.messages, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session),mediaUsage:this.archive.mediaUsage(this.session)};
   }
 
   overview() {
@@ -562,6 +565,32 @@ export class Runtime {
         this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), this.running!.selections.get(role)?.model);
         break;
       }
+      case 'media': {
+        if(row.session_id!==this.session||!['user','assistant','tool'].includes(String(row.role))||
+          row.call_id!==null&&typeof row.call_id!=='string')throw new Error('Invalid native media event.');
+        this.display.media(row.role as 'user'|'assistant'|'tool',mediaReference(row.media),row.call_id as string|null);break;
+      }
+      case 'media_operation': {
+        const operation=stringField(row,'operation'),phase=stringField(row,'phase'),details=object(row.details);
+        if(row.session_id!==this.session||!['generate_image','edit_image','generate_speech','transcribe_audio'].includes(operation)||
+          !['started','completed','failed','unknown'].includes(phase))throw new Error('Invalid native media operation.');
+        if(phase==='started'){stringField(details,'endpoint');stringField(details,'model');object(details.request);}
+        else if(phase==='completed'){object(details.response);if(details.request_id!==null&&typeof details.request_id!=='string')throw new Error('Invalid media request ID.');}
+        else {
+          stringField(details,'error');
+          if(details.response!==undefined)object(details.response);
+          if(details.request_id!==undefined&&details.request_id!==null&&typeof details.request_id!=='string')throw new Error('Invalid media request ID.');
+        }
+        this.archive.mediaOperation(this.session!,stringField(row,'call_id'),operation as MediaOperation,phase as MediaOperationCapture['phase'],details,now());break;
+      }
+      case 'tool_result': {
+        if(row.session_id!==this.session)throw new Error('Tool result belongs to a different Session.');
+        const result=object(row.result),output=object(result.output);
+        this.display.result({role:'tool',name:stringField(result,'tool_name'),call_id:stringField(result,'call_id'),stage:'recorded',
+          state:stringField(result,'status'),time:now(),text:JSON.stringify(output,null,2),result:output,
+          ...(Array.isArray(output.media)?{media:output.media.map(mediaReference)}:{})});
+        this.archive.restoreMedia(this.session!,[{kind:'tool_result',result}]);break;
+      }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
       case 'turn': {
         const state=stringField(row,'state');
@@ -634,7 +663,7 @@ export class Runtime {
     }
   }
 
-  send(input: string, image?: {path: string; name: string}) {
+  send(input: string, image?: {path: string; name: string;kind?:Attachment['kind']}) {
     return this.exclusive(async () => {
       if (typeof input !== 'string' || !input.trim()) throw new BadRequest('Enter a message.');
       const text = input.replaceAll('\r\n', '\n');
@@ -658,16 +687,16 @@ export class Runtime {
           this.image = deferred<string | null>();
           let reply: string | null;
           try {
-            await this.write('/image ' + image.path + '\n');
+            await this.write('/'+(image.kind??'image')+' ' + image.path + '\n');
             reply = await this.image.promise;
           } finally { this.image = undefined; }
-          if (reply && (reply.startsWith('Image rejected:') || refusals.has(reply))) {
+          if (reply && (reply.startsWith('Image rejected:') || reply.startsWith('Audio rejected:') || refusals.has(reply))) {
             mayHaveImage = false;
             this.inputReady = true;
             this.changed();
             throw new Conflict(reply);
           }
-          if (!(reply?.startsWith('Queued image `') && reply.endsWith(' and the next Turn.'))) {
+          if (!(reply?.startsWith('Queued '+(image.kind??'image')+' `') && reply.endsWith(' and the next Turn.'))) {
             throw new Conflict('Echidna did not confirm the image. Reopen the session before retrying.');
           }
         }

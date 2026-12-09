@@ -23,6 +23,8 @@ import {ModelReloadRejected,Runtime} from './cli/runtime.js';
 import type {HistoryCache} from './cli/history-cache.js';
 import type {SessionLifecycleInput} from './storage/session-lifecycle.js';
 import type {ProjectFiles} from './storage/project-files.js';
+import {MediaFiles} from './storage/media.js';
+import {mediaSettings} from './settings/media.js';
 
 const signingIn = new WeakSet<ConfigurationFile>();
 
@@ -31,6 +33,7 @@ export class Workbench {
   readonly runtime: Runtime;
   private guidance?: GuidanceFiles;
   private readonly outputs: CommandOutput;
+  readonly mediaFiles=new MediaFiles();
   private ledger?: TaskLedger;
   private memory: Memory;
   readonly sharedResources: ConfigurationFile;
@@ -475,7 +478,7 @@ export class Workbench {
     });
   }
 
-  send(id: unknown, text: string, image?: {path:string; name:string}, beforeInput?:()=>Promise<void>) {
+  send(id: unknown, text: string, image?: {path:string; name:string;kind?:'image'|'audio'}, beforeInput?:()=>Promise<void>) {
     return this.exclusive(async () => {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
@@ -504,7 +507,7 @@ export class Workbench {
         const {primaryImage,selection}=configuredVision(applied,profile);
         const visionProvider=typeof profile.vision==='string'?profile.vision:null;
         const dedicated=visionProvider===null?null:providerSelection(applied,configTable(providers[visionProvider]));
-        const hostSettings={...settings,revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
+        const hostSettings={...settings,media:mediaSettings(applied,profile),revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
           vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
             current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}};
         if(this.runtime.supportsHostContext)await this.runtime.updateHostContext(withModelContext('',hostSettings,this.modelRole,this.agentInstructions()));

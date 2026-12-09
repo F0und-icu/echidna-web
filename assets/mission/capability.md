@@ -244,6 +244,35 @@ and confirm. Reuse an operation_id only for the identical command result.
 
 ## Choosing child models and reasoning effort
 
+Media generation and transcription use the same shared provider connections,
+with independent model and capability selections per Session. The operator owns
+the commander's media selections; the commander owns child selections.
+`worker.settings.media.image_route` is the effective image route: `dedicated`
+uses the configured image Provider first; `text_model` uses the selected text
+model's declared built-in image tool automatically; `unavailable` means neither
+route is available. `image_capabilities.generation` and `.editing` say which
+operations are actually enabled: an edit-only dedicated Provider remains the
+selected route but cannot generate, and must not fall back to Hosted. Do not
+configure a separate Hosted model or mistake
+a text model ID for the image tool's backend model. If unavailable, report this
+to the user instead of substituting Python/SVG drawing unless that was requested.
+`worker.settings.media` lists current `image`, `speech`, `transcription`
+and the explicitly declared capability mappings. Dedicated roles
+can share the text connection without changing the text model. To select one,
+send `worker.configure` with `selection` containing `role` (`image`, `speech` or
+`transcription`), `provider`, an explicit media `model`, and the exact
+`revision` / `resourcesRevision`. A compatible provider mapping or the sole
+compatible shared mapping is selected automatically; provide `capability_mapping`
+when several choices remain. Set image `provider:null` to return to the text
+model's automatic route and clear old Hosted overrides. For speech/transcription,
+`provider:null` disables that role. Read settings back and wait for the applied state.
+Media providers marked `catalog:true` support `worker.models`; choose a returned
+ID with the appropriate explicitly configured media mapping. An ID-only catalog
+does not establish generation, editing or audio capabilities.
+Never infer a media capability from a model name or claim a queued selection
+has already applied. Native tools return durable media references; report the
+actual output paths and limitations through the existing result workflow.
+
 Available provider connections and preset models are shared across the workspace;
 each Session keeps its own selected model and reasoning effort. Shared presets do
 not change an existing Session's selection. Read the current control `help` using

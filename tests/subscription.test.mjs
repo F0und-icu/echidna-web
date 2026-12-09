@@ -4,7 +4,6 @@ import {existsSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {Readable} from 'node:stream';
-import {setTimeout as wait} from 'node:timers/promises';
 import test from 'node:test';
 import {parse} from 'smol-toml';
 import {startDemo} from '../dist/server/demo/project.js';
@@ -44,6 +43,12 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   await writeFile(demo.config,startup);
   archive = new Archive(join(demo.root,'display','test.sqlite3'));
   bench = new Workbench(cli,demo.project,demo.config,archive,true);
+  const nativeLogin=bench.login.bind(bench);let canceledLogin;
+  bench.login=(...args)=>{
+    const result=nativeLogin(...args);
+    if(args[1].provider==='canceled')canceledLogin=result;
+    return result;
+  };
   app = application(bench);
   const base = await app.listen({host:'127.0.0.1',port:0});
   await bench.runtime.discover();
@@ -155,8 +160,10 @@ console.log(JSON.stringify({account:status.account,state:'connected',access_toke
   const pending = await request({provider:'canceled',create:true},cancel.signal);
   assert.equal(pending.status,200);
   const {config:stage} = JSON.parse(await readFile(notice,'utf8'));
+  assert.ok(canceledLogin,'the canceled HTTP request started the real Workbench login');
   cancel.abort();
-  for (let i = 0; i < 100 && existsSync(stage); i++) await wait(20);
+  // The outer login finally releases its guard after the inner staging-directory cleanup.
+  await assert.rejects(canceledLogin,/Subscription request interrupted/);
   assert.equal(existsSync(stage),false,'disconnect removes the private candidate and releases the login process');
   assert.equal((await disk()).providers.canceled,undefined);
   // Both native flows bind their callback before the link is returned. Decline locally, without exchanging a token.

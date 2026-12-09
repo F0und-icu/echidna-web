@@ -39,6 +39,7 @@ export class HistoryCache {
 
   remember(session:string,version:string|undefined,transcript:unknown[]) {
     const messages=historyFromExport({transcript});
+    this.withArchive?.(archive=>archive.restoreMedia(session,transcript),true);
     if(version===undefined||this.sourceVersion(session)!==version)return messages;
     this.withArchive?.(archive=>archive.cacheTranscript(session,version,transcript),true);
     this.keep(session,{version,messages:Promise.resolve(messages)});
@@ -63,6 +64,7 @@ export class HistoryCache {
     if(!entry||entry.version!==version) {
       const stored=this.withArchive?.(archive=>archive.transcript(session,version));
       if(stored!==undefined) {
+        this.withArchive?.(archive=>archive.restoreMedia(session,stored),true);
         const messages=historyFromExport({transcript:stored});
         this.keep(session,{version,messages:Promise.resolve(messages)});
         return {version,messages};
@@ -70,6 +72,7 @@ export class HistoryCache {
       const messages=jsonCommand(this.binary,this.project,config,['session','export','--format','json',session]).then(data=>{
         if(data.session_id!==session)throw new BadRequest('Session export returned a different session.');
         const messages=historyFromExport(data);
+        this.withArchive?.(archive=>archive.restoreMedia(session,data.transcript as unknown[]),true);
         // A concurrently appended source is usable as this observed snapshot, but not reusable.
         if(this.sourceVersion(session)!==version) {
           if(this.entries.get(session)===entry)this.entries.delete(session);

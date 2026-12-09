@@ -160,11 +160,13 @@ export async function memoryChecks(page: Page) {
   await mode.click();
   await editor.fill(unsaved);
   await page.locator('#new-session').click();
+  await ready(page);
   await waitForRetainedDraft('new');
   assert.equal((await state(page)).memory_identity[1], 'agent', 'new Chat owns Agent memory');
   assert.equal((await doc()).writable, false, 'Project memory is read only in the new Chat');
   assert.equal(await editor.isEditable(), false, 'the Project draft is retained without enabling writes from another scope');
   await page.locator('.recent-session[data-id=' + JSON.stringify(session) + ']').click();
+  await ready(page);
   await waitForRetainedDraft('original');
   assert.equal((await doc()).writable, true, 'returning to the original Project-memory Session restores editing');
   assert.equal(await editor.isEditable(), true);

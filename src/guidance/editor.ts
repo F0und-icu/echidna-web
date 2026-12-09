@@ -1,4 +1,5 @@
 import type {GuidanceCatalog, GuidanceDocument, GuidanceEntry, GuidanceGroup, OperatingGuide} from '../../shared/guidance.js';
+import type {AgentReload} from '../../shared/workbench.js';
 import {api} from '../api.js';
 import {at, icon, node, revealPaperContent} from '../dom.js';
 import {renderMarkdown} from './markdown.js';
@@ -18,6 +19,7 @@ export function setupGuidance(root: HTMLElement) {
           <div class="guidance-entries" role="group" aria-label="Files in this category" hidden></div>
         </fieldset>
         <p class="guidance-availability"></p>
+        <p class="guidance-reload-state" role="status" hidden></p>
         <details class="guidance-rsi" hidden><summary></summary><p></p></details>
       </aside>
       <article class="guidance-document" id="guidance-document" aria-labelledby="guidance-title">
@@ -39,6 +41,7 @@ export function setupGuidance(root: HTMLElement) {
   const reload = find<HTMLButtonElement>('.guidance-reload');
   const edit = find<HTMLButtonElement>('.guidance-edit'), preview = find('.guidance-preview');
   const availability = find('.guidance-availability'), rsi = find<HTMLDetailsElement>('.guidance-rsi');
+  const reloadState = find('.guidance-reload-state');
   const drafts = new Map<string, {base: GuidanceDocument; value: string}>();
   const selected = new Map<string, string>();
   let session: string | null = null, editing = false, operating = false, operatingLoaded = false;
@@ -218,7 +221,7 @@ export function setupGuidance(root: HTMLElement) {
         ? 'Research source enabled · source defaults: '+next.research.domain+' / '+next.research.phase+'. '
         : 'Research is not enabled in this source definition; no domain or phase files are declared. ')+(next.builtin
         ? 'These instructions ship with Echidna. Select an external agent definition in Configuration to edit its files.'
-        : 'Editing changes the shared source. The running Session keeps its loaded instructions until /agent reload.');
+        : 'This page shows source files on disk. Compatible edits reach the running Session after a successful /agent reload.');
       rsi.hidden = false;
       rsi.querySelector('summary')!.textContent = 'Source RSI ' + (next.rsi.enabled ? 'enabled' : 'disabled');
       rsi.querySelector('p')!.textContent = 'Persona: ' + (next.rsi.persona ? 'enabled' : 'disabled')
@@ -254,10 +257,22 @@ export function setupGuidance(root: HTMLElement) {
     catalog = undefined;
     find('#guidance-name').textContent = 'Agent definition';
     availability.textContent = '';
+    reloadState.hidden = true;
     rsi.hidden = true;
     rsi.open = false;
     clearDocument('');
     if (!root.hidden) void show();
+  }
+
+  function setReload(value: AgentReload | null) {
+    if (!value || value.session !== session) { reloadState.hidden = true; return; }
+    reloadState.hidden = false;
+    const labels = {queued:'Queued until the turn finishes', applying:'Applying', applied:'Applied',
+      rejected:'Rejected', cancelled:'Cancelled', failed:'Failed'};
+    reloadState.textContent = 'Last reload: ' + labels[value.status]
+      + (value.status === 'applied' ? ' · Later source edits need another reload.'
+        : ['rejected', 'cancelled', 'failed'].includes(value.status) ? ' · ' + value.message : '');
+    reloadState.title = value.message;
   }
 
   edit.onclick = () => {
@@ -330,5 +345,5 @@ export function setupGuidance(root: HTMLElement) {
   window.addEventListener('beforeunload', e => {
     if (drafts.size) { e.preventDefault(); e.returnValue = ''; }
   });
-  return {show, setSession};
+  return {show, setSession, setReload};
 }

@@ -13,6 +13,8 @@ import {effortLabel} from '../configuration/fields.js';
 import {createConversationRenderer} from '../conversation/timeline.js';
 import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
+import {setupAttachment} from '../conversation/attachment.js';
+import {mediaButtons,mediaLabelsUpdate} from '../conversation/media-options.js';
 import {createMissionMap,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
 import {renderMarkdown} from '../guidance/markdown.js';
@@ -695,9 +697,17 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         const options=node('div','composer-options mission-model-controls'),row=node('div','mission-compose-input');
         for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span','composer-option-label'),node('span','composer-option-detail'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
         options.append(reasoningDisplayToggle(onError));
+        mediaButtons(options,(button,role)=>{void picker.open(button,worker.id,role).catch(onError);});
         row.append(input,send);composer.append(row,options,note,error);
+        const attachment=setupAttachment(composer,{key:()=>session,disabled:()=>send.disabled,
+          audio:()=>!!state!.workers.find(row=>row.id===worker.id)?.settings?.media?.transcription.provider,changed:()=>{},error:onError});
         composer.onsubmit=async event=>{event.preventDefault();if(!input.value.trim())return;send.disabled=true;error.textContent='';const text=input.value;
-          try{await command({action:'worker.send',worker:worker.id,text});if(input.value===text){input.value='';drafts.delete(draftKey);}}
+          try{
+            const file=attachment.file(session!);
+            if(file){const form=new FormData();form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
+              await api('/api/missions/message?'+new URLSearchParams({worker:worker.id}),'POST',form);attachment.clear(session!);await refresh();}
+            else await command({action:'worker.send',worker:worker.id,text});
+            if(input.value===text){input.value='';drafts.delete(draftKey);}}
           catch(cause){error.textContent=cause instanceof Error?cause.message:String(cause);}finally{send.disabled=false;}
         };
         conversation.append(composer);
@@ -705,6 +715,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const bar=node('div','mission-session-bar');bar.append(tabs,quick);detail.append(head,bar,conversation,results);
       const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call});
       renderTranscript=createConversationRenderer(transcript,{onError,
+        mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
         onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
         onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
       });
@@ -764,6 +775,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(options)options.hidden=!worker.settings;
     if(options&&worker.settings){const settings=worker.settings;
       renderModelLabels(options,settings.applied?.current??settings.current,settings.applied?.vision??settings.vision,settings.update,settings.applied!==null);
+      mediaLabelsUpdate(options,settings.media);
     }
   }
   function renderExperience() {

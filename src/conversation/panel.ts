@@ -6,6 +6,9 @@ import {api} from '../api.js';
 import {at, icon} from '../dom.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
+import {setupAttachment} from './attachment.js';
+import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
+import type {ModelRole} from './model-options.js';
 
 export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
   let state: WorkspaceState | undefined, online = false, acting = false;
@@ -26,17 +29,17 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   const selectionProgress = at('.selection-progress', conversation);
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const inputDrafts = new Map<string, string>();
-  const images = new Map<string, {file:File; url:string}>(), fileInput = at<HTMLInputElement>('#image-file', conversation);
-  const attach = at<HTMLButtonElement>('.attach-image', composer), draft = at('.image-draft', composer);
-  const removeImage = at<HTMLButtonElement>('button', draft);
+  const attachment=setupAttachment(composer,{key:()=>state?.session??null,disabled:()=>input.disabled,
+    audio:()=>!!state?.media?.transcription.provider,changed:controls,error:showError});
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
   options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
   let picker: ReturnType<typeof import('./model-picker.js').setupModelPicker> | undefined;
-  for (const button of [model, vision]) button.onclick = async event => {
-    event.preventDefault();
+  mediaButtons(options,(button,role)=>{void openPicker(button,role);});
+  for (const button of [model, vision]) button.onclick = event => {event.preventDefault();void openPicker(button,button===model?'text':'vision');};
+  async function openPicker(button:HTMLButtonElement,role:ModelRole) {
     const session = state?.session;
     if (!session) return;
     try {
@@ -48,11 +51,12 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
           save:(session,edit)=>api('/api/composer','PUT',{session,...edit}),
         });
       }
-      if (state?.session === session && !button.disabled) await picker.open(button, session, button === model ? 'text' : 'vision');
+      if (state?.session === session && !button.disabled) await picker.open(button, session, role);
     } catch (error) { showError(error); }
-  };
+  }
   const renderConversation = createConversationRenderer(transcript, {
     onError: showError,
+    mediaSource:(source,blob)=>'/api/media?'+new URLSearchParams({session:state!.session!,source,...(blob?{blob}:{})}),
     onListChildren: call => api<ChildListReply>('/api/command-output?' + new URLSearchParams({session: state!.session!, call})),
     onReadOutput: (call, child) => {
       const query = new URLSearchParams({session: state!.session!, call});
@@ -61,56 +65,6 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     },
   });
 
-  function renderImage() {
-    const image = state?.session ? images.get(state.session) : undefined;
-    draft.hidden = !image;
-    const thumbnail = at<HTMLImageElement>('img', draft);
-    if (image) thumbnail.src = image.url;
-    else thumbnail.removeAttribute('src');
-    at('span', draft).textContent = image?.file.name || '';
-  }
-  function clearImage(id: string) {
-    const image = images.get(id);
-    if (image) URL.revokeObjectURL(image.url);
-    images.delete(id);
-  }
-  function chooseImage(files: FileList | null | undefined) {
-    if (input.disabled || !files?.length) return;
-    const file = files[0];
-    if (files.length !== 1 || !['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 32 * 1024 * 1024) {
-      showError(new Error('Choose one PNG or JPEG image up to 32 MiB.'));
-      return;
-    }
-    clearImage(state!.session!);
-    images.set(state!.session!, {file, url: URL.createObjectURL(file)});
-    renderImage();
-    controls();
-    input.focus();
-  }
-  attach.onclick = () => fileInput.click();
-  fileInput.onchange = () => { chooseImage(fileInput.files); fileInput.value = ''; };
-  removeImage.onclick = () => { clearImage(state!.session!); renderImage(); controls(); input.focus(); };
-  composer.onpaste = event => {
-    if (event.clipboardData?.files.length) {
-      event.preventDefault();
-      chooseImage(event.clipboardData.files);
-    }
-  };
-  composer.ondragover = event => {
-    if (event.dataTransfer?.types.includes('Files')) {
-      event.preventDefault();
-      composer.classList.toggle('drag-image', !input.disabled);
-    }
-  };
-  composer.ondragleave = event => {
-    if (!(event.relatedTarget instanceof Node && composer.contains(event.relatedTarget))) composer.classList.remove('drag-image');
-  };
-  composer.ondrop = event => {
-    composer.classList.remove('drag-image');
-    if (!event.dataTransfer?.files.length) return;
-    event.preventDefault();
-    chooseImage(event.dataTransfer.files);
-  };
 
   input.oninput = () => {
     inputDrafts.set(state!.session!, input.value);
@@ -128,7 +82,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     event.preventDefault();
     if (send.disabled) return;
     const id = state!.session!, text = input.value;
-    const image = images.get(id);
+    const image = attachment.file(id);
     let body: FormData | {text:string; session:string} = {text, session: id};
     if (image) {
       if (text.trimStart().startsWith('/')) {
@@ -138,17 +92,17 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       body = new FormData();
       body.set('session', id);
       body.set('text', text);
-      body.set('image', image.file);
+      body.set(image.type.startsWith('audio/')?'audio':'image', image);
     }
     busy(true);
     try {
       await api('/api/message', 'POST', body);
       inputDrafts.delete(id);
-      clearImage(id);
+      attachment.clear(id);
       if (state?.session === id) {
         input.value = '';
         input.style.height = '';
-        renderImage();
+        attachment.render();
       }
       await refresh();
     } catch (err) {
@@ -162,11 +116,12 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
 
   function controls() {
     input.disabled = !online || !state?.session || !state.connected || acting;
-    attach.disabled = removeImage.disabled = input.disabled;
+    attachment.render();
     send.disabled = input.disabled || !state?.ready || !input.value.trim();
     model.disabled = vision.disabled = input.disabled;
+    for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=input.disabled;
     input.placeholder = !state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
-      ? 'Session disconnected' : images.has(state.session) ? 'Ask about this image…' : 'Message Echidna…';
+      ? 'Session disconnected' : attachment.file(state.session) ? 'Ask about this attachment…' : 'Message Echidna…';
     if (!online) selectionProgress.hidden = true;
   }
   return {
@@ -176,11 +131,12 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       options.hidden = !next.composer;
       if (next.composer) {
         renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
+        mediaLabelsUpdate(options,next.media);
       }
       if (switched) {
         input.value = next.session ? inputDrafts.get(next.session) || '' : '';
         input.style.height = '';
-        renderImage();
+        attachment.render();
       }
       updateSelectionProgress(selectionProgress, next, live);
       renderConversation(next.messages, {switched, ready:next.ready, connected:next.connected, session:next.session});

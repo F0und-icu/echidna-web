@@ -71,7 +71,7 @@ test('long completed history is not serialized again during a streaming response
 test('HTTP state exposes exact suffixes while legacy readers still receive complete messages',{timeout:10000},async t=>{
   const display=new TurnDisplay([{role:'user',text:'Retained history',state:null,time:null}]);
   let revision=0;
-  const bench={runtime:{conversation:value=>display.read(value),beginShutdown(){}},events:{close(){}},
+  const bench={runtime:{conversation:value=>display.read(value),beginShutdown(){}},events:{close(){}},mediaFiles:{close(){}},
     state:()=>({session:'fixture',revision,messages:display.messages,requests:[{id:'request'}],usage:[{audit_id:'audit'}]})};
   const app=application(bench),origin=await app.listen({host:'127.0.0.1',port:0});t.after(()=>app.close());
   const source=new ConversationSource(),read=async path=>{

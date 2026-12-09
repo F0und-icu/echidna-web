@@ -7,6 +7,7 @@ import type {ConfigurationFile} from '../storage/configuration.js';
 import {savePatchedConfig} from './index.js';
 import {tableAt, visionModes} from './schema.js';
 import {hasModelCatalog,selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
+import {applyMediaSelection,isMediaRole,mediaRoles,mediaSettings} from './media.js';
 
 export function providerSelection(config: TomlTable, provider: TomlTable): ComposerSelection | null {
   if (typeof provider.model !== 'string' || !provider.model.trim()) return null;
@@ -37,9 +38,19 @@ export function isVisionMode(value: unknown): value is VisionMode {
 }
 
 export function composerEdit(input:Record<string,unknown>):ComposerEdit {
-  const {revision,resourcesRevision,role,mode,provider,model,effort}=input;
+  const {revision,resourcesRevision,role,mode,provider,model,effort,capability_mapping,useSharedCapabilities}=input;
   if(typeof revision!=='string')throw new BadRequest('Expected the settings revision.');
   if(typeof resourcesRevision!=='string')throw new BadRequest('Expected the shared resources revision.');
+  if(role==='hosted_image') {
+    if(model!==null&&typeof model!=='string')throw new BadRequest('Expected a hosted image model or null.');
+    if(useSharedCapabilities!==undefined&&typeof useSharedCapabilities!=='boolean')throw new BadRequest('Expected a shared capability selection.');
+    if(model===null&&useSharedCapabilities)throw new BadRequest('Shared capabilities can only be selected while enabling hosted images.');
+    return {role,model,revision,resourcesRevision,...(useSharedCapabilities===undefined?{}:{useSharedCapabilities})};
+  }
+  if(isMediaRole(role)) {
+    if(provider!==null&&typeof provider!=='string'||model!==undefined&&typeof model!=='string'||capability_mapping!==undefined&&typeof capability_mapping!=='string')throw new BadRequest('Expected a media provider, model and capability mapping.');
+    return {role,provider,model,capability_mapping,revision,resourcesRevision};
+  }
   if(role==='vision') {
     if(!isVisionMode(mode)||(provider!==null&&typeof provider!=='string')||
       (model!==undefined&&typeof model!=='string')||(effort!=null&&typeof effort!=='string')) {
@@ -101,7 +112,8 @@ export async function refreshSelectedConnections(file:ConfigurationFile,resource
   const profile=configTable(configTable(config.agent_profiles)[String(config.active_agent_profile)]),providers=configTable(config.providers),mappings=configTable(config.capability_mappings);
   const available=configTable(library.providers);
   let changed=false;
-  for(const id of new Set([String(profile.primary),...(typeof profile.vision==='string'?[profile.vision]:[])])) {
+  const media=profile.media===undefined?{}:configTable(profile.media);
+  for(const id of new Set([String(profile.primary),...(typeof profile.vision==='string'?[profile.vision]:[]),...mediaRoles.flatMap(role=>typeof media[role+'_provider']==='string'?[String(media[role+'_provider'])]:[])])) {
     // Removing a shared preset retains the existing Session-only connection.
     if(!Object.hasOwn(available,id))continue;
     const previous=configTable(providers[id]),mapping=configTable(mappings[String(previous.capability_mapping)]);
@@ -155,6 +167,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     const dedicated=visionProvider===null?null:retained(visionProvider,secondary);
     return {session, revision, resourcesRevision, pendingReopen:pending, queued:false, applied:null,
       update:{revision,status:'saved',message:'Saved selection; no running configuration is confirmed.'},provider:String(profile.primary), current:selected, providers,
+      media:mediaSettings(config,profile,resourceConfig),
       vision:{...selection, current:selection.route==='primary_direct'?selected:selection.route==='secondary_tool'?dedicated:null,
         primaryImage, provider:visionProvider, providers:secondary}};
   }
@@ -200,7 +213,15 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     return true;
   }
   let profileChanged: boolean, modelChanged = false;
-  if (edit.role === 'vision') {
+  if(edit.role==='hosted_image'||edit.role==='image'||edit.role==='speech'||edit.role==='transcription') {
+    if(edit.role==='hosted_image'&&edit.model!==null&&edit.useSharedCapabilities&&!result.media!.hosted_image.available) {
+      if(result.media!.hosted_image.availability!=='shared')throw new BadRequest('The shared API connection does not declare hosted image generation for this Session.');
+      const primary=configTable(all[String(profile.primary)]);
+      forkProviderMapping(String(profile.primary),primary,mappings).hosted_image_generation=true;
+      modelChanged=true;
+    }
+    profileChanged=applyMediaSelection(config,profile,resourceConfig,edit);
+  } else if (edit.role === 'vision') {
     const selected = result.vision.providers.find(p => p.id === edit.provider);
     if (edit.provider !== null && (!selected || (selected.retained && edit.provider!==result.vision.provider))) throw new BadRequest('Choose a distinct provider compatible with the vision role.');
     if (edit.mode === 'primary_direct' && !result.vision.primaryImage) throw new BadRequest('The text model does not declare image input.');

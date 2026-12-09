@@ -37,7 +37,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     copyBtn.classList.remove('copied');
     copyLabel.textContent='Copy';
   }
-  function copyText() {return detail?(view==='sent'?detail.body??'':responseText(detail.responses)):'';}
+  function copyText() {return detail?(view==='sent'?detail.body??'':detail.operation?JSON.stringify({phase:detail.operation.phase,response:detail.operation.response,error:detail.operation.error},null,2):responseText(detail.responses)):'';}
   function updateCopy() {copyBtn.disabled=!copyText();resetCopy();}
 
   // Markdown nodes change while deltas arrive. Retain text offsets in the same
@@ -92,20 +92,25 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     let metadata=sentView.querySelector<HTMLElement>('.request-capture');
     if(!metadata){metadata=node('div','request-capture');sentView.prepend(metadata);}
     const capture=next.capture;
-    const note=capture
+    const operation=next.operation;
+    const note=operation?'Native media operation · '+operation.operation+' · Tool call '+operation.call_id+'. Actual operation observations; remote execution is not inferred from a request alone.':capture
       ? 'Prepared for send (prepared_for_send) · '+capture.model+' · '+capture.delivery+' input. Readable native capture; preparation alone does not confirm network delivery.\nOmitted: '+(capture.omitted.length?capture.omitted.join(', '):'none')+'.'
       : next.body===null?(source?.missingBody??'The CLI recorded this sample without captured sent content. Conversation text is not used to reconstruct it.')
       : 'Historical captured request body. Native capture metadata and response observations are unavailable.';
     if(metadata.textContent!==note)metadata.textContent=note;
-    renderBlocks(sentView,promptMessages(next.body),'sent:');
+    renderBlocks(sentView,operation?[{key:'operation-request',role:'Operation request',text:next.body??'No request observation was retained.',format:next.body?'json':'text',folded:false}]:promptMessages(next.body),'sent:');
     let status=responseView.querySelector<HTMLElement>('.request-response-status');
     if(!status){status=node('p','panel-hint request-response-status');responseView.prepend(status);}
     const responseState='Recorded sample state: '+next.state+'. '+(next.state==='unknown'
       ?'Sample outcome unavailable: the turn or CLI ended without a terminal sample event. ':'');
-    const responseNote=next.responses.length?responseState+'Observed response events only; tool calls do not establish execution or committed history.':
+    const responseNote=operation?'Operation state: '+operation.phase+'. '+(operation.phase==='unknown'?'Remote effect is unknown; no automatic retry.':'Only returned response fields are shown.'):
+      next.responses.length?responseState+'Observed response events only; tool calls do not establish execution or committed history.':
       responseState+(next.state==='started'?'Waiting for response observations; none recorded yet.':'No response was observed for this sample.');
     if(status.textContent!==responseNote)status.textContent=responseNote;
-    renderBlocks(responseView,responseMessages(next.responses),'response:');updateCopy();
+    const operationBlocks:PromptMessage[]=operation?[
+      ...(operation.error?[{key:'operation-error',role:'Operation error',text:operation.error,format:'text' as const,folded:false}]:[]),
+      {key:'operation-response',role:'Operation response',text:operation.response===null?'No response was observed.':JSON.stringify(operation.response,null,2),format:operation.response?'json':'text',folded:false}]:[];
+    renderBlocks(responseView,operation?operationBlocks:responseMessages(next.responses),'response:');updateCopy();
   }
   function markRequest() {
     for (const btn of reqList.querySelectorAll('button')) btn.setAttribute('aria-pressed', String(btn.dataset.id === selectedId));

@@ -1,9 +1,10 @@
-import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, ConfigurationUpdate, VisionSelection} from '../../shared/composer.js';
+import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings, ConfigurationUpdate, VisionSelection,MediaRole} from '../../shared/composer.js';
+import {mediaOptions} from './media-options.js';
 import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
 import {effortLabel, effortScale} from '../configuration/fields.js';
 import {icon, node} from '../dom.js';
 
-export type ModelRole = 'text' | 'vision';
+export type ModelRole = 'text' | 'vision' | MediaRole;
 export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
 
 /** Both conversation entrances describe the same model selection and display state. */
@@ -32,7 +33,9 @@ export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vis
 
 export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read:(provider:string)=>Promise<CatalogModel[]>,
     changed?:(state:CatalogRead)=>void):Promise<CatalogRead> {
-  const providers=role==='text'?doc.providers:[...doc.vision.providers,...doc.providers.filter(p=>p.id===doc.provider)];
+  const primary=doc.providers.filter(p=>p.id===doc.provider);
+  const providers=role==='text'?doc.providers:role==='vision'?[...doc.vision.providers,...primary]:
+    doc.media?.providers??[];
   const ids=[...new Set(providers.filter(p=>p.catalog&&!p.retained).map(p=>p.id))];
   const state:CatalogRead={catalogs:Object.create(null),errors:Object.create(null),pending:new Set(ids)};
   changed?.(state);
@@ -157,6 +160,7 @@ function sections(root: HTMLElement, label: string, main: () => Node[], effort?:
 }
 
 export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void,catalogs:CatalogRead,onConfigure?:()=>void) {
+  if(role!=='text'&&role!=='vision'){mediaOptions(root,doc,role,save,catalogs);return;}
   const focus=root.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.modelChoice:undefined;
   const form=root.querySelector<HTMLFormElement>('.picker-custom'),input=form?.querySelector('input');
   const draft=form&&!form.hidden&&input?{provider:form.dataset.provider,value:input.value,start:input.selectionStart,end:input.selectionEnd,focused:input===document.activeElement}:null;

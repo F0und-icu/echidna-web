@@ -2,12 +2,31 @@ import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {agentContext} from '../dist/server/settings/agent-context.js';
 
 const binding={id:'research',session:'session-one',source:{kind:'builtin',template:'research'},research:true,memory:'project'};
 const render=(value=binding,role='chat')=>agentContext(value,'/bin/echidna','/project','/configuration.toml',role);
 const data=text=>JSON.parse(text.slice(text.lastIndexOf('\n')+1));
+
+test('persona authoring guidance exposes a packaged on-demand reference without injecting expert identities',()=>{
+  const reference=fileURLToPath(new URL('../assets/guidance/expert-methods.md',import.meta.url));
+  const source=readFileSync(reference,'utf8');
+  assert.equal((source.match(/^## /gm)??[]).length,7,'six sourced domains plus combination guidance');
+  assert.equal((source.match(/^Source: \[/gm)??[]).length,6);
+  for(const role of ['chat','commander','worker']) {
+    const text=render(binding,role);
+    assert.equal(data(text).persona_reference,reference,'the compiled server resolves the packaged asset, not the execution project');
+    assert.match(text,/Cover six dimensions/);
+    assert.match(text,/one request does not establish a permanent specialty, interest or user preference/);
+    assert.match(text,/agent check validates the definition contract, not the usefulness of its prose/);
+    assert.match(text,/not an instruction to rewrite every turn/);
+    assert.match(text,/Workers include this proposal and evidence in their report for commander review/);
+    assert.ok(!text.includes(source),'reference prose stays out of ordinary host prompts');
+    assert.doesNotMatch(text,/You are (?:John Ousterhout|Richard Feynman|Richard Hamming|Dieter Rams|Don Norman|Paul Graham)/);
+  }
+});
 
 test('builtin operating guide explains export and same-Session reload without inventing source files',()=>{
   const text=render(),result=data(text);

@@ -69,7 +69,7 @@ test('existing commanders read current control help and use both revisions witho
   for(const instruction of ['append "help" to its exact argv','invoke run_command','even when your saved Agent methods are older',
     'Do not overwrite persona or method files to refresh this interface','both returned revision and resourcesRevision',
     'use worker.models only for a catalog provider','read settings back before task.dispatch'])assert.ok(context.includes(instruction),instruction);
-  assert.match(context,/The user selects your own text\/vision models and reasoning effort/);
+  assert.match(context,/The user selects your own text\/vision\/media models and reasoning effort/);
   assert.match(context,/queued selection applies at the next input boundary/);
 });
 
@@ -79,6 +79,28 @@ test('children retain commander ownership without receiving ordinary Chat or com
   assert.match(context,/do not change it through control commands, native commands or files/);
   assert.match(context,/Report a concrete capability mismatch to the commander/);
   assert.doesNotMatch(context,/conversation model pickers|You select child Sessions|worker\.configure|command-context/);
+});
+
+test('media task context exposes Hosted readiness and catalog choices without granting child self-configuration',()=>{
+  const source=settings(),off={provider:null,model:null,capability_mapping:null};
+  source.media={image_route:'unavailable',image_capabilities:{generation:false,editing:false},hosted_image:{model:null,available:false,availability:'shared'},image:off,speech:off,transcription:off,
+    providers:[{id:'media-api',model:'preset',effort:null,catalog:true}],mappings:[{id:'picture',image:true,speech:false,transcription:false}]};
+  const context=withModelContext('Generate a picture.',source,'worker'),media=data(context).available.media;
+  assert.deepEqual(media.hosted_image,{provider:source.provider,availability:'shared'});
+  assert.deepEqual(media.providers,[{id:'media-api',model:'preset',effort:null,catalog:true}]);
+  assert.match(context,/The commander selects this child Session/);
+  assert.equal(data(context).current.media.hosted_image_model,null);
+  assert.equal(data(context).current.media.image_route,'unavailable');
+  assert.match(context,/current model or configured image provider does not support image generation/);
+  assert.match(context,/Do not replace requested model-generated images with Python/);
+  source.media.image_route='text_model';
+  assert.equal(data(withModelContext('Draw a picture.',source,'chat')).current.media.image_route,'text_model');
+  source.media.image_route='dedicated';
+  source.media.image_capabilities.editing=true;
+  const editOnly=withModelContext('Draw a picture.',source,'commander');
+  assert.equal(data(editOnly).current.media.image_route,'dedicated');
+  assert.deepEqual(data(editOnly).current.media.image_capabilities,{generation:false,editing:true});
+  assert.match(editOnly,/edit-only third-party provider stays selected for editing; do not fall back/);
 });
 
 test('vision context preserves disabled routing and the actual primary-direct selection', () => {

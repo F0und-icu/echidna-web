@@ -1,3 +1,5 @@
+import type {MediaReference} from './media.js';
+
 interface MessageBase {
   text: string;
   time: string | null;
@@ -8,6 +10,8 @@ export interface ChatMessage extends MessageBase {
   role: 'assistant' | 'user' | 'system';
   image_name?: string;
   image_artifact?: string;
+  audio_artifact?: string;
+  media?: MediaReference[];
 }
 
 export interface ActivityMessage extends MessageBase {
@@ -32,6 +36,7 @@ export interface ToolFrame extends MessageBase {
   count?: number;
   exit_code?: number | null;
   result?: Record<string, unknown>;
+  media?: MediaReference[];
 }
 
 export type Message = ChatMessage | ActivityMessage | SummaryMessage | ToolFrame;

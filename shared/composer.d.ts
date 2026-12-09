@@ -1,5 +1,18 @@
 export interface ComposerSelection {model: string; effort: string | null}
 export interface ComposerProvider extends ComposerSelection {id: string; catalog?:true; retained?:true}
+export type MediaRole = 'image'|'speech'|'transcription';
+export interface MediaSelection {provider:string|null;model:string|null;capability_mapping:string|null}
+export interface MediaSettings {
+  image_route:'text_model'|'dedicated'|'unavailable';
+  image_capabilities:{generation:boolean;editing:boolean};
+  hosted_image:{model:string|null;available:boolean;availability:'ready'|'shared'|'undeclared'|'api_required'};
+  image:MediaSelection;
+  speech:MediaSelection;
+  transcription:MediaSelection;
+  providers:(ComposerProvider & {default_mappings:Record<MediaRole,string|null>})[];
+  mappings:{id:string;image:boolean;speech:boolean;transcription:boolean}[];
+  presets:Record<MediaRole,string[]>;
+}
 export type VisionMode = 'auto' | 'primary_direct' | 'secondary_tool' | 'disabled';
 export interface VisionSelection {
   mode: VisionMode;
@@ -36,7 +49,10 @@ export interface ComposerSettings {
   current: ComposerSelection;
   providers: ComposerProvider[];
   vision: VisionSelection & {provider: string | null; current: ComposerSelection | null; primaryImage: boolean; providers: ComposerProvider[]};
+  media?:MediaSettings;
 }
 export type ComposerEdit =
   | (ComposerSelection & {role?: 'text'; provider: string; revision: string; resourcesRevision: string})
-  | {role: 'vision'; mode: VisionMode; provider: string | null; model?: string; effort?: string | null; revision: string; resourcesRevision: string};
+  | {role: 'vision'; mode: VisionMode; provider: string | null; model?: string; effort?: string | null; revision: string; resourcesRevision: string}
+  | {[Role in MediaRole]:{role:Role;provider:string|null;model?:string;capability_mapping?:string;revision:string;resourcesRevision:string}}[MediaRole]
+  | {role:'hosted_image';model:string|null;useSharedCapabilities?:boolean;revision:string;resourcesRevision:string};

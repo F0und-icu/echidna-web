@@ -2,6 +2,7 @@ import type {ComposerEdit, ComposerSettings} from '../../shared/composer.js';
 import {icon,node} from '../dom.js';
 import {modelOptions,readModelCatalogs,type ModelRole,type CatalogRead} from './model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
+import {mediaLabels} from './media-options.js';
 
 export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => void, refresh: () => Promise<void>, showError: (error:unknown) => void,
     source: {id:string; read:(target:string)=>Promise<ComposerSettings>; models:(target:string,provider:string,refresh:boolean)=>Promise<CatalogModel[]>; save:(target:string,edit:ComposerEdit)=>Promise<unknown>; configure?:(target:string)=>void}) {
@@ -26,8 +27,9 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     const rect = (anchor.closest('.composer-options') ?? anchor).getBoundingClientRect();
     panel.style.maxHeight = Math.max(0, Math.max(rect.top, innerHeight - rect.bottom) - 16) + 'px';
     panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8)) + 'px';
-    const above = rect.top - panel.offsetHeight - 8;
-    panel.style.top = (above >= 8 ? above : Math.max(8, Math.min(rect.bottom + 8, innerHeight - panel.offsetHeight - 8))) + 'px';
+    const height = panel.getBoundingClientRect().height;
+    const above = rect.top - height - 8;
+    panel.style.top = (above >= 8 ? above : Math.max(8, Math.min(rect.bottom + 8, innerHeight - height - 8))) + 'px';
   }
   new ResizeObserver(position).observe(panel);
   window.addEventListener('resize', position);
@@ -63,14 +65,16 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
         modelOptions(fields,doc,role,save,close,catalogs,source.configure&&(()=>source.configure!(target)));
         fields.inert=doc.pendingReopen||doc.update.status==='applying';
         status.textContent=doc.update.status!=='applied'&&doc.update.status!=='saved'?doc.update.message:next.pending.size
-          ? 'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.'
+          ? role==='text'||role==='vision'?'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.':'Reading optional media models…'
           : Object.keys(next.errors).length?'Some catalogs could not be loaded. Refresh models to retry; other connections remain available.'
-          : doc.update.status==='saved'?doc.update.message:'Changes apply when the current task completes. Reasoning levels follow each model’s catalog.';
+          : doc.update.status==='saved'?doc.update.message:'Changes apply when the current task completes. '+(role==='text'||role==='vision'
+            ?'Reasoning levels follow each model’s catalog.':'');
         panel.scrollTop=top;position();
         if(!fields.inert&&document.activeElement===panel)fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
       }
       async function save(edit: ComposerEdit) {
         const control = document.activeElement;
+        const mediaFocus=control instanceof HTMLElement?control.dataset.mediaFocus:undefined;
         let failure:string|undefined;
         saving=true;reload.disabled=true;
         fields.inert = true;
@@ -88,7 +92,8 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           if (request === load) {
             saving=false;reload.disabled=false;render(catalogs);
             if(failure)status.textContent=failure;
-            if (control instanceof HTMLElement) control.focus({preventScroll:true});
+            if(mediaFocus)fields.querySelector<HTMLElement>('[data-media-focus="'+CSS.escape(mediaFocus)+'"]')?.focus({preventScroll:true});
+            else if (control instanceof HTMLElement) control.focus({preventScroll:true});
           } else if (button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
         }
       }
@@ -103,7 +108,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
       if (anchor === button) return;
     }
     anchor = button;
-    title.textContent = role === 'text' ? 'Text model' : 'Vision model';
+    title.textContent = role === 'text' ? 'Text model' : role==='vision'?'Vision model':mediaLabels[role];
     fields.replaceChildren();
     button.setAttribute('aria-expanded', 'true');
     panel.showPopover();

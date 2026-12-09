@@ -91,6 +91,13 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
     spec('primary', 'Primary provider', 'select', false, {options:providerIds}),
     spec('vision', 'Vision provider', 'select', true, {options:providerIds}),
     spec('vision_mode', 'Vision mode', 'select', false, {options:[...visionModes]}),
+    spec('media.hosted_image_model','Hosted image model','text',true),
+    spec('media.hosted_image_quality','Hosted image quality','select',true,{options:['low','medium','high','auto']}),
+    ...(['image','speech','transcription'] as const).flatMap(role=>[
+      spec('media.'+role+'_provider',role+' provider','select',true,{options:providerIds}),
+      spec('media.'+role+'_model',role+' model','text',true),
+      spec('media.'+role+'_capability_mapping',role+' capabilities','select',true,{options:capabilityIds}),
+    ]),
     spec('generation', 'Generation', 'number'),
   ]);
   profiles.fields.unshift(projectField(config, [], spec('active_agent_profile', 'Active profile', 'select', false, {options:profileIds})));
@@ -104,6 +111,9 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
     spec('streaming', 'Streaming', 'boolean',false,{defaultValue:true}), spec('tool_call', 'Tool calls', 'boolean',false,{defaultValue:true}),
     spec('structured_output', 'Structured output', 'boolean',false,{defaultValue:false}), spec('incremental_input', 'Incremental input', 'boolean',false,{defaultValue:false}),
     spec('usage_reporting', 'Usage reporting', 'boolean',false,{defaultValue:true}),
+    spec('hosted_image_generation','Hosted image generation','boolean',true),
+    spec('image_generation','Image generation','boolean',true),spec('image_edit','Image editing','boolean',true),
+    spec('speech_generation','Speech generation','boolean',true),spec('audio_transcription','Audio transcription','boolean',true),
   ]);
   const runtime = group('runtime', 'Runtime', ['runtime'], [
     spec('model_request_limit_per_turn', 'Model requests per turn', 'number', true, {defaultValue:0, description:'Defaults to 0 (unlimited requests).'}),

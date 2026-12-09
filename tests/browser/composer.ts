@@ -181,6 +181,9 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await visionPicker.getByRole('button', {name:'Use text model',pressed:true}).waitFor();
     const bounds = await visionPicker.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844);
+    await screenshot(page,folder,'composer-mobile-switch.png');
+    const controls=await composer.locator('.composer-options').boundingBox();
+    assert.ok(controls&&(bounds.y+bounds.height<=controls.y||bounds.y>=controls.y+controls.height),JSON.stringify({bounds,controls}));
     await modelButton.tap();
     await defaultModel.waitFor();
     assert.deepEqual((await state(page)).composer,original.composer,'another Session keeps its current model and effort after shared selection changes');

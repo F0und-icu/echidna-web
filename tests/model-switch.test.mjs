@@ -33,6 +33,68 @@ execFileSync(${JSON.stringify(binary)},args,{stdio:'inherit'});
   return {demo,workbench,ready,calls,until};
 }
 
+test('dedicated media toggles persist once and receive actual Native acknowledgements without restarting or sampling',options,async t=>{
+  const roles=['image','speech','transcription'];
+  const {workbench,calls}=await fixture(t,demoEvents,async demo=>{
+    const config=parse(await readFile(demo.config,'utf8'));
+    config.capability_mappings.media={...config.capability_mappings.fixture,text_input:false,image_input:false,streaming:false,
+      tool_call:false,structured_output:false,image_generation:true,speech_generation:true,audio_transcription:true};
+    config.agent_profiles.default.media=Object.fromEntries(roles.flatMap(role=>[
+      [role+'_provider','primary'],[role+'_model','fixture-'+role],[role+'_capability_mapping','media']]));
+    await writeFile(demo.config,stringify(config));
+  });
+  const runtime=workbench.runtime,session=runtime.session,acknowledgements=[],record=runtime.record.bind(runtime);
+  runtime.record=(row,...args)=>{if(row.type==='model_reload')acknowledgements.push(row);return record(row,...args);};
+  const expected={hosted_image_model:null,hosted_image_quality:null,...Object.fromEntries(roles.flatMap(role=>[
+    [role+'_provider','primary'],[role+'_model','fixture-'+role],[role+'_capability_mapping','media']]))};
+  for(const role of roles){
+    for(const enabled of [false,true]){
+      const current=await workbench.composer(session),before=acknowledgements.length;
+      const edit={role,provider:enabled?'primary':null,...(enabled?{model:'fixture-'+role,capability_mapping:'media'}:{}),
+        revision:current.revision,resourcesRevision:current.resourcesRevision};
+      const saved=await workbench.composer(session,edit);
+      assert.equal(saved.update.status,'applied');assert.equal(saved.pendingReopen,false);
+      assert.equal(acknowledgements.length,before+1);
+      for(const field of ['provider','model','capability_mapping'])expected[role+'_'+field]=enabled?
+        field==='provider'?'primary':field==='model'?'fixture-'+role:'media':null;
+      assert.equal(acknowledgements.at(-1).status,'applied');assert.deepEqual(acknowledgements.at(-1).media,expected);
+      assert.equal(runtime.session,session);assert.equal(runtime.ready,true);assert.equal(runtime.state().requests.length,0);
+    }
+    const current=await workbench.composer(session),before=runtime.configuration.read(),count=acknowledgements.length;
+    const repeated=await workbench.composer(session,{role,...current.media[role],revision:current.revision,resourcesRevision:current.resourcesRevision});
+    assert.equal(repeated.revision,current.revision);assert.deepEqual(runtime.configuration.read(),before);
+    assert.equal(acknowledgements.length,count,'an identical selection sends no Native reload');
+  }
+  assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
+});
+
+test('Hosted shared capability adoption receives Native acknowledgement without changing text selection or sampling',options,async t=>{
+  const {demo,workbench,calls}=await fixture(t),runtime=workbench.runtime,session=runtime.session;
+  const original=runtime.configuration.read(),before=runtime.state(),shared=parse(await readFile(demo.config,'utf8'));
+  shared.capability_mappings.fixture.hosted_image_generation=true;
+  shared.capability_mappings.fixture.context_window=1050000;
+  shared.providers.primary.model='different-shared-text';
+  const sharedText=stringify(shared);await writeFile(demo.config,sharedText);
+  const acknowledgements=[],record=runtime.record.bind(runtime);
+  runtime.record=(row,...args)=>{if(row.type==='model_reload')acknowledgements.push(row);return record(row,...args);};
+  const current=await workbench.composer(session);
+  assert.equal(current.media.hosted_image.availability,'shared');
+  const selected=await workbench.composer(session,{role:'hosted_image',model:'fixture-picture',useSharedCapabilities:true,
+    revision:current.revision,resourcesRevision:current.resourcesRevision});
+  assert.equal(selected.update.status,'applied');assert.equal(selected.media.hosted_image.availability,'ready');
+  assert.equal(acknowledgements.length,1);assert.equal(acknowledgements[0].media.hosted_image_model,'fixture-picture');
+  assert.deepEqual(runtime.state().composer,before.composer);assert.deepEqual(runtime.state().messages,before.messages);
+  assert.equal(runtime.state().requests.length,0);assert.equal(runtime.session,session);
+  const config=parse(runtime.configuration.read().text),previous=parse(original.text),mapping=config.capability_mappings[config.providers.primary.capability_mapping];
+  assert.deepEqual({...mapping},{...previous.capability_mappings.fixture,version:2,hosted_image_generation:true});
+  assert.equal(await readFile(demo.config,'utf8'),sharedText);
+  const repeated=await workbench.composer(session,{role:'hosted_image',model:'fixture-picture',useSharedCapabilities:true,
+    revision:selected.revision,resourcesRevision:selected.resourcesRevision});
+  assert.equal(repeated.revision,selected.revision);assert.equal(acknowledgements.length,1);
+  assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
+  assert.equal((await calls()).filter(args=>args[2]==='auth'&&args[3]==='select-model').length,0);
+});
+
 test('model and effort switches keep the process, conversation and Session while the next request uses the new selection',options,async t=>{
   const {demo,workbench,ready,calls}=await fixture(t),runtime=workbench.runtime,session=runtime.session;
   await workbench.send(session,'Summarize the field notes.');await ready();

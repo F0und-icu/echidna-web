@@ -53,7 +53,7 @@ test('Chat bootstrap is isolated by owned identity and exact source state, never
 test('new Chat cleans pre-launch failures but retains its source once native startup may bind it',async t=>{
   const root=await realpath(await mkdtemp(join(tmpdir(),'echidna-chat-unbound-'))),config=join(root,'settings.toml');
   t.after(()=>rm(root,{recursive:true,force:true}));
-  await writeFile(config,'active_agent_profile="one"\n[agent_profiles.one]\nprimary="p"\n[providers.p]\nmodel="fixture"\n');
+  await writeFile(config,'active_agent_profile="one"\n[agent_profiles.one]\nprimary="p"\n[providers.p]\nmodel="fixture"\ncapability_mapping="fixture"\n[capability_mappings.fixture]\nversion=1\ntext_input=true\n');
   const archive=new Archive(join(root,'display.sqlite'));
   t.after(()=>archive.close());
   const {manifest}=createChatDefinition(archive.directory),existing=await readdir(join(archive.directory,'chat-definitions'));
@@ -149,6 +149,12 @@ test('first-task fixture authors and checks persona, queues native reload, then 
   assert.deepEqual(bench.state().messages.filter(row=>row.role==='user').map(row=>row.text),[task,'/agent reload']);
   const userInputs=wire=>wire.input.filter(item=>item.role==='user').flatMap(item=>item.content??[]).map(part=>part.text);
   for(const wire of wires.filter(wire=>wire.tools?.length)) {
+    assert.match(wire.instructions,/use the six dimensions above to author a substantive, task-grounded persona/);
+    assert.match(wire.instructions,/Saved, checked, applied and behaviorally useful are distinct claims/);
+    assert.match(wire.instructions,/Change only persona.md for initialization/);
+    const reference=data((await bench.operatingGuide(chat.session)).text).persona_reference;
+    assert.ok(wire.instructions.includes(reference),'actual primary requests expose the packaged reference path');
+    assert.ok(!wire.instructions.includes(await readFile(reference,'utf8')),'expert collection is loaded only on demand');
     assert.equal(userInputs(wire).filter(text=>text===task).length,1);
     assert.ok(userInputs(wire).every(text=>!text.includes('Agent operating guide:')&&text!=='/agent reload'));
   }

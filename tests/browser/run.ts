@@ -29,8 +29,10 @@ import {missionPickerChecks} from './mission-picker.ts';
 import {sessionNavigationChecks} from './session-navigation.ts';
 import {missionSessionLifecycleChecks,sessionDeletionFeedbackChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
 import {statePerformanceChecks} from './state-performance.ts';
+import {mediaChecks} from './media.ts';
+import {mediaSelectionChecks} from './media-selection.ts';
 
-const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'}}});
+const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'},suite:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
   ['chromium','google-chrome','chromium-browser'].map(name => join(dir,name)));
 installed.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
@@ -68,6 +70,22 @@ try {
   await page.locator('.chat-entry.assistant').first().waitFor();
   await page.locator('.prompt-message').first().waitFor();
   await waitText(page.locator('.memory-status'), 'Saved locally');
+  if(values.suite==='media') {
+    await mediaChecks(page,values.screenshots);await viewport(page,cdp,'mobile');await mediaChecks(page,values.screenshots);
+    console.log('Passed desktop and mobile media rendering and playback checks.');return;
+  }
+  if(values.suite==='media-selection') {
+    await mediaSelectionChecks(page,values.screenshots);
+    console.log('Passed desktop and mobile media selection checks for Chat and Command main.');return;
+  }
+  if(values.suite==='model-selection') {
+    await composerChecks(page,values.screenshots);await catalogChecks(page,values.screenshots);
+    console.log('Passed affected composer and catalog checks.');return;
+  }
+  if(values.suite==='guidance') {
+    await guidanceChecks(page,values.binary ? resolve(values.binary) : process.env.ECHIDNA_BIN ?? 'echidna',values.screenshots);
+    console.log('Passed Agent source refresh, reload status, editing and desktop/mobile guidance checks.');return;
+  }
   if(mode==='lifecycle') {
     await sessionLifecycleChecks(page,values.screenshots);
     await sessionDeletionFeedbackChecks(page,values.screenshots);
@@ -79,6 +97,8 @@ try {
   await selectionChecks(page);
   await requestChecks(page);
   await conversationChecks(page, values.screenshots);
+  await mediaChecks(page,values.screenshots);
+  await mediaSelectionChecks(page,values.screenshots);
   await outputStateChecks(page);
   await memoryChecks(page);
   await memoryNotesChecks(page,values.screenshots);
@@ -109,6 +129,7 @@ try {
   await desktopLayout(page);
   await viewport(page, cdp, 'mobile');
   await mobileLayout(page, cdp);
+  await mediaChecks(page,values.screenshots);
   await mobileBilling(page);
   await screenshot(page, values.screenshots, 'mobile.png');
   await legacyLayout(page, cdp);
@@ -122,5 +143,5 @@ try {
 }
 }
 
-await run('lifecycle');
+if(!['media','media-selection','model-selection'].includes(values.suite??''))await run('lifecycle');
 await run('workspace');

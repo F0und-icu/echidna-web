@@ -4,11 +4,14 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
+import multipart from '@fastify/multipart';
+import Fastify from 'fastify';
 import {Archive} from '../dist/server/storage/archive.js';
 import {Runtime} from '../dist/server/cli/runtime.js';
 import {historyFromExport} from '../dist/server/cli/session-history.js';
+import {uploadLimit,withImage} from '../dist/server/http/image-upload.js';
 
-const config = 'active_agent_profile="one"\n[agent_profiles.one]\nprimary="p"\n[providers.p]\nchatgpt_subscription={}\n';
+const config = 'active_agent_profile="one"\n[agent_profiles.one]\nprimary="p"\n[providers.p]\nmodel="fixture-model"\ncapability_mapping="fixture"\nchatgpt_subscription={}\n[capability_mappings.fixture]\nversion=1\ntext_input=true\n';
 const preamble = [
   'const emit = (type, data) => console.log(JSON.stringify({v:1, type, ...data}));',
   'const read = require("node:readline").createInterface({input:process.stdin});',
@@ -33,7 +36,7 @@ function fake(t, onLine, program, source=config) {
     archive.close();
     rmSync(dir, {recursive:true, force:true});
   });
-  return {runtime, archive, received:() => readFileSync(join(dir, 'received'), 'utf8').trim().split('\n'),
+  return {runtime, archive, directory:dir, received:() => readFileSync(join(dir, 'received'), 'utf8').trim().split('\n'),
     wait: async (predicate = () => runtime.ready) => {
       const signal = AbortSignal.timeout(10000);
       while (!predicate()) await once(notice, 'change', {signal});
@@ -138,6 +141,23 @@ test('unknown, cross-role and terminal native observations fail instead of attac
   assert.deepEqual(row.responses,[]);assert.equal(row.detail_revision,0);
 });
 
+test('hosted image observations survive rejected samples without creating Tool calls or durable media',async t=>{
+  const {runtime,archive}=fake(t,'');await runtime.switch(null);
+  const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
+  await record({type:'sample',role:'primary',request_id:71,state:'started'});
+  const hosted_image_tool={type:'image_generation',model:'actual-image-model',quality:'low'};
+  await record({type:'model_request',role:'primary',request_id:71,phase:'prepared_for_send',model:'fixture-model',delivery:'full',truncated:false,
+    omitted:['image_payload'],content:{instructions:'Draw once.',input:[{type:'image_generation_call',id:'prior-image',status:'completed',omitted:'image_payload'}],
+      text:null,previous_response_id:null,hosted_image_tool}});
+  const observation={kind:'hosted_image',item_id:'actual-image',media_type:'image/png',size_bytes:817,state:'observed'};
+  await record({type:'model_response',role:'primary',request_id:71,...observation});
+  await record({type:'sample',role:'primary',request_id:71,state:'rejected'});
+  const state=runtime.state(),detail=archive.request('fixture',state.requests[0].id);
+  assert.deepEqual(JSON.parse(detail.body).hosted_image_tool,hosted_image_tool);assert.deepEqual(detail.responses,[observation]);
+  assert.equal(detail.state,'rejected');assert.ok(state.messages.every(row=>row.role!=='tool'&&!row.media?.length));
+  assert.deepEqual(archive.mediaUsage('fixture'),[],'hosted observations are not dedicated media operations');
+});
+
 test('provider plaintext reasoning streams without duplicating completed items or crossing samples',async t=>{
   const {runtime,archive}=fake(t,'');await runtime.switch(null);
   const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
@@ -216,6 +236,32 @@ test('rejected image keeps the session available without recording a message', a
   assert.ok(runtime.ready);
   assert.deepEqual(received(), ['/agent', '/image /tmp/upload']);
   assert.equal(runtime.state().messages.filter(m => m.role === 'user').length, 0);
+});
+
+test('multipart audio reaches the native command with its filename extension and original bytes',async t=>{
+  const bytes=Buffer.from('RIFF\0\0\0\0WAVEfmt synthetic offline audio');
+  const {runtime,directory,received,wait}=fake(t,[
+    'if(line.startsWith("/audio ")){',
+    'const path=line.slice(7),bytes=require("node:fs").readFileSync(path);',
+    'require("node:fs").writeFileSync("audio-observation",JSON.stringify({path,bytes:bytes.toString("base64")}));',
+    'emit("message",{text:"Queued audio `fixture-audio` for Session `fixture` and the next Turn."});}',
+  ].join('\n'));
+  await runtime.switch(null);
+  const app=Fastify();t.after(()=>app.close());
+  app.register(multipart,{throwFileSizeLimit:false,limits:{fileSize:uploadLimit,fieldSize:uploadLimit}});
+  app.post('/api/message',async request=>{await withImage(request,data=>runtime.send(data.text,data.image));return {ok:true};});
+  for(const name of ['录音.WAV','recording']){
+    const form=new FormData();form.append('session','fixture');form.append('text','Transcribe this fixture.');
+    form.append('audio',new Blob([bytes],{type:'audio/mpeg'}),name);
+    const request=new Request('http://localhost/api/message',{method:'POST',body:form});
+    const response=await app.inject({method:'POST',url:'/api/message',headers:Object.fromEntries(request.headers),payload:Buffer.from(await request.arrayBuffer())});
+    assert.equal(response.statusCode,200,response.body);await wait();
+    const observed=JSON.parse(readFileSync(join(directory,'audio-observation'),'utf8'));
+    assert.equal(observed.path.split('/').at(-1),name==='recording'?'attachment':'attachment.WAV','MIME never invents or replaces the supplied extension');
+    assert.equal(observed.bytes,bytes.toString('base64'));
+    assert.ok(received().includes('/audio '+observed.path));
+    assert.throws(()=>readFileSync(observed.path),{code:'ENOENT'},'temporary source is removed after the native acknowledgement');
+  }
 });
 
 test('startup errors retain unterminated stderr and the CLI exit status', async t => {

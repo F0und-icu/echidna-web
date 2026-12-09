@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import type {RequestDetail, RequestSummary, SessionStatus, SessionSummary, TokenCounts, Usage} from '../../shared/workbench.js';
 import {Gone} from '../errors.js';
 import type {DailyUsage, DailyUsageDay} from '../../shared/usage.js';
-import type {ModelRequest,ModelResponse,RequestCapture} from '../../shared/model-observation.js';
+import type {ModelRequest,ModelResponse,RequestCapture,MediaOperationCapture,MediaOperation} from '../../shared/model-observation.js';
 
 // Native Session files remain authoritative; transcript rows are disposable projections.
 const schema = `
@@ -24,7 +24,7 @@ const schema = `
     session TEXT NOT NULL REFERENCES sessions(id), id TEXT NOT NULL,
     role TEXT NOT NULL, state TEXT NOT NULL, time TEXT NOT NULL,
     detail_revision INTEGER NOT NULL DEFAULT 0,
-    method TEXT, path TEXT, headers TEXT NOT NULL DEFAULT '{}', body TEXT, model TEXT, capture TEXT,
+    method TEXT, path TEXT, headers TEXT NOT NULL DEFAULT '{}', body TEXT, model TEXT, capture TEXT, operation TEXT,
     PRIMARY KEY (session, id)
   );
   CREATE TABLE IF NOT EXISTS usages (
@@ -59,6 +59,7 @@ export class Archive {
   private observations = false;
   private lifecycleTable = false;
   private transcriptTable = false;
+  private operations=false;
 
   constructor(path: string, readOnly = false) {
     const directory = this.directory = dirname(path);
@@ -75,6 +76,7 @@ export class Archive {
       this.observations=!!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'capture'").get();
       this.lifecycleTable=!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_lifecycle'").get();
       this.transcriptTable=!!this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_transcripts'").get();
+      this.operations=!!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'operation'").get();
       return;
     }
     try {
@@ -87,12 +89,14 @@ export class Archive {
         this.db.exec('ALTER TABLE usages ADD COLUMN model TEXT;');
       }
       if(!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'capture'").get())this.db.exec('ALTER TABLE requests ADD COLUMN capture TEXT;');
+      if(!this.db.prepare("SELECT 1 FROM pragma_table_info('requests') WHERE name = 'operation'").get())this.db.exec('ALTER TABLE requests ADD COLUMN operation TEXT;');
       this.db.exec(`DROP INDEX IF EXISTS post_time;
         CREATE INDEX IF NOT EXISTS observed_request_time ON requests(unixepoch(time)) WHERE method = 'POST' OR capture IS NOT NULL;
         CREATE INDEX IF NOT EXISTS usage_time ON usages(unixepoch(time)); COMMIT;`);
       this.observations=true;
       this.lifecycleTable=true;
       this.transcriptTable=true;
+      this.operations=true;
     } catch (error) { this.db.close(); throw error; }
   }
 
@@ -201,6 +205,53 @@ export class Archive {
     if (row.changes !== 1) throw new Error('Unknown request in this session.');
   }
 
+  mediaOperation(session:string,call:string,operation:MediaOperation,phase:MediaOperationCapture['phase'],details:Record<string,unknown>,time:string) {
+    this.assertReadable(session);
+    const id='media:'+call,existing=this.request(session,id)?.operation;
+    const capture:MediaOperationCapture=existing??{operation,call_id:call,phase,request:null,response:null,request_id:null,error:null};
+    if(capture.operation!==operation)throw new Error('A media operation changed kind within one ToolCall.');
+    capture.phase=phase;
+    if(phase==='started')capture.request=details;
+    else if(phase==='completed'){capture.response=details.response as Record<string,unknown>;capture.request_id=details.request_id as string|null;}
+    else {
+      capture.error=details.error as string;
+      if(details.response!==undefined)capture.response=details.response as Record<string,unknown>;
+      if(details.request_id!==undefined)capture.request_id=details.request_id as string|null;
+    }
+    this.db.prepare(`INSERT INTO requests(session,id,role,state,time,detail_revision,body,model,operation) VALUES(?,?,?,?,?,1,?,?,?)
+      ON CONFLICT(session,id) DO UPDATE SET state=excluded.state, detail_revision=detail_revision+1,
+      body=excluded.body,model=excluded.model,operation=excluded.operation`).run(session,id,operation,phase,time,
+        capture.request===null?null:JSON.stringify(capture.request),capture.request?.model as string??null,JSON.stringify(capture));
+  }
+
+  restoreMedia(session:string,transcript:unknown[]) {
+    for(const raw of transcript) {
+      const item=raw as {kind?:string;result?:{tool_name:string;call_id:string;status:string;output:unknown}};
+      if(item.kind!=='tool_result'||!item.result)continue;
+      const result=item.result,output=result.output as {request?:Record<string,unknown>;response?:Record<string,unknown>;request_id?:string;media?:unknown[];error?:string}|null;
+      if(!output||typeof output!=='object'||!output.request||!['generate_image','edit_image','generate_speech','transcribe_audio'].includes(String(output.request.operation)))continue;
+      const previous=this.request(session,'media:'+result.call_id)?.operation;
+      const completed=result.status==='succeeded'&&output.response!==undefined;
+      if(previous&&previous.phase!=='started'&&!(previous.phase==='unknown'&&(completed||result.status==='failed')))continue;
+      const operation=output.request.operation as MediaOperation;
+      if(!previous){
+        this.db.prepare('INSERT OR IGNORE INTO sessions(id,updated) VALUES(?,?)').run(session,'');
+        this.mediaOperation(session,result.call_id,operation,'started',output.request,'');
+      }
+      if(completed)this.mediaOperation(session,result.call_id,operation,'completed',{request_id:output.request_id??previous?.request_id??null,response:output.response},'');
+      else this.mediaOperation(session,result.call_id,operation,result.status==='failed'?'failed':'unknown',{
+        error:output.error??previous?.error??'The durable tool result records '+result.status+'; no completed media response is established.',
+        ...(output.response?{response:output.response}:{}),...(output.request_id?{request_id:output.request_id}:{})},'');
+    }
+  }
+
+  mediaUsage(session:string|null) {
+    if(session!==null)this.assertReadable(session);
+    if(!this.operations)return [];
+    return this.db.prepare('SELECT id,time,operation FROM requests WHERE session=? AND operation IS NOT NULL ORDER BY rowid').all(session)
+      .map(row=>({id:String(row.id),time:String(row.time),capture:JSON.parse(String(row.operation)) as MediaOperationCapture}));
+  }
+
   requests(session: string | null): RequestSummary[] {
     if(session!==null)this.assertReadable(session);
     return this.db.prepare('SELECT id, role, state, time, detail_revision FROM requests WHERE session = ? ORDER BY rowid')
@@ -209,11 +260,13 @@ export class Archive {
 
   request(session: string | null, id: string): RequestDetail | null {
     if(session!==null)this.assertReadable(session);
-    const row = this.db.prepare(`SELECT id, role, state, time, detail_revision, body, method, path, headers, ${this.observations?'capture':'NULL AS capture'}
-      FROM requests WHERE session = ? AND id = ?`).get(session, id) as unknown as (Omit<RequestDetail,'headers'|'capture'|'responses'> & {headers:string;capture:string|null}) | undefined;
+    const row = this.db.prepare(`SELECT id, role, state, time, detail_revision, body, method, path, headers, ${this.observations?'capture':'NULL AS capture'}, ${this.operations?'operation':'NULL AS operation'}
+      FROM requests WHERE session = ? AND id = ?`).get(session, id) as unknown as (Omit<RequestDetail,'headers'|'capture'|'responses'|'operation'> & {headers:string;capture:string|null;operation:string|null}) | undefined;
     if(!row)return null;
     const responses=this.observations?this.db.prepare('SELECT event FROM request_responses WHERE session=? AND request_id=? ORDER BY sequence').all(session,id).map(row=>JSON.parse(row.event as string) as ModelResponse):[];
-    return {...row,headers:JSON.parse(row.headers),capture:row.capture===null?null:JSON.parse(row.capture) as RequestCapture,responses};
+    const {operation,...fields}=row;
+    return {...fields,headers:JSON.parse(row.headers),capture:row.capture===null?null:JSON.parse(row.capture) as RequestCapture,
+      ...(operation===null?{}:{operation:JSON.parse(operation) as MediaOperationCapture}),responses};
   }
 
   usage(session: string, auditId: string, requestId: string | null, time: string, role: string, counts: TokenCounts, model: string | null = null) {
@@ -245,7 +298,7 @@ export class Archive {
     const indexes = new Map(dates.map((date, i) => [date,i]));
     const models = new Map<string | null, DailyUsageDay[]>();
     // The indexed UTC interval covers every local offset. Then assign each observation its exact civil date.
-    const observed=this.observations?"(method = 'POST' OR capture IS NOT NULL)":"method = 'POST'";
+    const observed=this.observations?"(method = 'POST' OR capture IS NOT NULL"+(this.operations?' OR operation IS NOT NULL':'')+")":"method = 'POST'";
     const observations = this.db.prepare(`SELECT time, model, NULL AS counts FROM requests
         WHERE ${observed} AND unixepoch(time) BETWEEN :start AND :end
       UNION ALL SELECT u.time, coalesce(r.model, u.model), u.counts FROM usages u LEFT JOIN requests r

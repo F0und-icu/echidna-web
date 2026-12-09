@@ -1,12 +1,13 @@
 import {node as el} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
 import { richText } from './rich-text.js';
+import {renderMedia,type MediaSource} from './media.js';
 import {showActivityReasoning} from './reasoning-display.js';
 import { frameState, sameEvent, updateTool } from './tool-activity.js';
 import type { Message, ChatMessage } from '../../shared/conversation.js';
 import type { Options, ListChildren, OnError, ReadOutput, Row, SessionView, Timeline, ToolElement, ToolRecord } from './types.js';
 
-function chatRow(item: ChatMessage, onError: OnError) {
+function chatRow(item: ChatMessage, onError: OnError, mediaSource?:MediaSource) {
   const row = el('article', 'chat-entry ' + item.role), head = el('header', '');
   head.append(el('strong', '', {user:'You', assistant:'Echidna', system:'CLI'}[item.role]));
   if (item.time) head.append(stamp(item.time));
@@ -20,7 +21,7 @@ function chatRow(item: ChatMessage, onError: OnError) {
   else {
     const marker='\n\n[Echidna Web model context; host-supplied configuration data and usage guidance]\n';
     const boundary=item.role==='user'?item.text.lastIndexOf(marker):-1;
-    richText(body,boundary<0?item.text:item.text.slice(0,boundary),onError);
+    richText(body,boundary<0?item.text:item.text.slice(0,boundary),onError,mediaSource);
     if(boundary>=0) {
       const context=el('details','chat-model-context');
       context.append(el('summary','','Model context · sent with this task'),el('pre','',item.text.slice(boundary+marker.length)));
@@ -30,7 +31,15 @@ function chatRow(item: ChatMessage, onError: OnError) {
   row.append(head);
   if (item.image_name || item.image_artifact) row.append(el('span', 'chat-image-name', item.image_name || 'Image attachment'));
   row.append(body);
+  const media=el('div','chat-media');row.append(media);updateMedia(media,item,mediaSource);
   return row;
+}
+
+function updateMedia(target:HTMLElement,item:ChatMessage,source?:MediaSource) {
+  if(!source)return;
+  if(item.media?.length){renderMedia(target,item.media,source);return;}
+  renderMedia(target,[...(item.image_artifact?[{artifact_id:item.image_artifact,kind:'image' as const}]:[]),
+    ...(item.audio_artifact?[{artifact_id:item.audio_artifact,kind:'audio' as const}]:[])],source);
 }
 
 function project(messages: Message[]) {
@@ -58,6 +67,8 @@ function project(messages: Message[]) {
         if (msg.call_id) openTools.set(msg.call_id, tool);
       }
       tool.frames.push(msg);
+      const text=msg.name==='transcribe_audio'&&typeof msg.result?.text==='string'?msg.result.text:'';
+      if(msg.media?.length||text)rows.push({role:'media_result',call_id:msg.call_id,name:msg.name,media:msg.media??[],text});
       if (msg.stage === 'recorded' || msg.stage === 'unknown') openTools.delete(msg.call_id);
       continue;
     }
@@ -86,7 +97,7 @@ function activityCard() {
   return box;
 }
 
-function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline | undefined, onError: OnError, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
+function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline | undefined, onError: OnError, onReadOutput?: ReadOutput, onListChildren?: ListChildren,mediaSource?:MediaSource) {
   let calls = 0, samples = 0, problem = false, latest = '';
   const list = box.lastElementChild!;
   group.items.forEach((item, i) => {
@@ -97,11 +108,11 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
       problem ||= item.frames.some(m => attention.has(m.state || ''));
       latest = (item.name || 'Tool') + ' · ' + frameState(item.frames[item.frames.length - 1]);
       if (existing && previous?.role === 'tool' && previous.name === item.name && previous.frames[0].call_id === item.frames[0].call_id) {
-        updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren);
+        updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren,mediaSource);
         return;
       }
       const detail = el('details', 'tool-record');
-      updateTool(detail, item, undefined, onReadOutput, onListChildren);
+      updateTool(detail, item, undefined, onReadOutput, onListChildren,mediaSource);
       view = detail;
     } else {
       const sample = item.role === 'activity' && item.kind === 'sample';
@@ -111,12 +122,12 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
       if (sameEvent(previous, item)) return;
       if (item.role === 'summary' || item.role === 'reasoning') {
         if (existing && previous?.role === item.role) {
-          richText(existing.lastElementChild!, item.text, onError);
+          richText(existing.lastElementChild!, item.text, onError,mediaSource);
           return;
         }
         view = el('section', 'reasoning-summary');
         const body = el('div', 'reasoning-body');
-        richText(body, item.text, onError);
+        richText(body, item.text, onError,mediaSource);
         view.append(el('strong', '', latest), body);
       } else {
         view = el('div', sample ? 'activity-sample' : 'activity-notice');
@@ -145,7 +156,7 @@ export function updateSelectionProgress(element: HTMLElement, {messages, session
     current.provider_role === 'task selection' && current.state === 'started');
 }
 
-export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren}: Options) {
+export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren,mediaSource}: Options) {
   let previous: Row[] = [];
   return (messages: Message[], {switched, ready, connected, session}: SessionView & {switched: boolean}) => {
     const pinned = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 56;
@@ -164,20 +175,28 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
           item.live = connected && !ready && i > lastUser;
           const reuse = old?.role === 'timeline';
           const card = reuse ? existing as HTMLDetailsElement : activityCard();
-          updateActivity(card, item, reuse ? old : undefined, onError, onReadOutput, onListChildren);
+          updateActivity(card, item, reuse ? old : undefined, onError, onReadOutput, onListChildren,mediaSource);
           if (!reuse) {
             if (existing) existing.replaceWith(card);
             else transcript.append(card);
           }
+        } else if(item.role==='media_result') {
+          const reuse=old?.role==='media_result'&&old.call_id===item.call_id;
+          const card=reuse?existing as HTMLElement:el('article','chat-entry assistant media-result');
+          if(!reuse){const head=el('header');head.append(el('strong','','Echidna'),el('small','',item.name.replaceAll('_',' ')));card.append(head,el('div','message-body'),el('div','chat-media'));}
+          if(!reuse||old.text!==item.text)richText(card.querySelector('.message-body')!,item.text,onError,mediaSource);
+          if(mediaSource)renderMedia(card.querySelector<HTMLElement>('.chat-media')!,item.media,mediaSource);
+          if(!reuse){if(existing)existing.replaceWith(card);else transcript.append(card);}
         } else if (!sameEvent(old, item)) {
           if (item.role === 'assistant' && old?.role === 'assistant' && old.time === item.time) {
             const state = existing.querySelector<HTMLElement>('.message-state')!;
             state.textContent = label(item.state);
             state.hidden = !item.state;
-            if (old.text !== item.text) richText(existing.lastElementChild!, item.text, onError);
+            if (old.text !== item.text) richText(existing.querySelector('.message-body')!, item.text, onError,mediaSource);
+            updateMedia(existing.querySelector<HTMLElement>('.chat-media')!,item,mediaSource);
             return;
           }
-          const view = chatRow(item, onError);
+          const view = chatRow(item, onError,mediaSource);
           if (existing) existing.replaceWith(view);
           else transcript.append(view);
         }

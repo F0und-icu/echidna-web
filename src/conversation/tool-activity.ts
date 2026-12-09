@@ -2,6 +2,7 @@ import { toolPayload } from './tool-payload.js';
 import {node as el} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
 import { commandOutput } from './command-output.js';
+import type {MediaSource} from './media.js';
 import type { ToolFrame, Message } from '../../shared/conversation.js';
 import type { ActivityItem, FrameElement, ListChildren, ReadOutput, Row, ToolElement, ToolRecord } from './types.js';
 
@@ -76,8 +77,9 @@ function frameView(frame: ToolFrame, onReadOutput?: ReadOutput): FrameElement {
 
 export function sameEvent(a: Message | Row | ActivityItem | undefined, b: Message) {
   if (!a || !('text' in a) || a.role !== b.role || a.text !== b.text || a.time !== b.time || a.state !== b.state) return false;
+  if ('media' in a || 'media' in b)if(JSON.stringify('media' in a?a.media:undefined)!==JSON.stringify('media' in b?b.media:undefined))return false;
   if (a.role === 'tool' && b.role === 'tool') return a.stage === b.stage && a.call_id === b.call_id && a.name === b.name;
-  if (a.role === 'user' && b.role === 'user') return a.image_name === b.image_name && a.image_artifact === b.image_artifact;
+  if ((a.role === 'user'||a.role==='assistant') && (b.role === 'user'||b.role==='assistant')) return a.image_name === b.image_name && a.image_artifact === b.image_artifact&&a.audio_artifact===b.audio_artifact;
   return true;
 }
 
@@ -123,7 +125,7 @@ function retainedChildren(node: HTMLDetailsElement, callId: string, onListChildr
   };
 }
 
-export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
+export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren,mediaSource?:MediaSource) {
   const last = tool.frames[tool.frames.length - 1];
   const failedChild = tool.frames.some(m => ['checkpointed', 'child_result'].includes(m.stage) && m.state === 'failed');
   const warn = failedChild || attention.has(last.state || '');

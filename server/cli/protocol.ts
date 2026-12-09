@@ -1,5 +1,6 @@
 import type { TokenCounts } from '../../shared/workbench.js';
 import type {ModelRequest,ModelResponse} from '../../shared/model-observation.js';
+import type {MediaReference} from '../../shared/media.js';
 
 export function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a CLI record.');
@@ -31,21 +32,40 @@ export function parseRecord(text: string): Record<string, unknown> {
   return object(JSON.parse(text));
 }
 
+export function mediaReference(raw:unknown):MediaReference {
+  const row=object(raw),blob=stringField(row,'blob_id'),type=stringField(row,'media_type');
+  if(!/^[0-9a-f]{64}$/.test(blob)||!['image/','audio/'].some(prefix=>type.startsWith(prefix))||
+    (row.name!==null&&typeof row.name!=='string'))throw new Error('Invalid native media reference.');
+  return {artifact_id:stringField(row,'artifact_id'),media_type:type,size_bytes:numberField(row,'size_bytes'),blob_id:blob,name:row.name};
+}
+
 export function modelRequest(row:Record<string,unknown>):ModelRequest {
   const content=object(row.content);
   if(row.phase!=='prepared_for_send'||!['full','incremental'].includes(String(row.delivery))||row.truncated!==false||
     !Array.isArray(row.omitted)||!row.omitted.every(value=>typeof value==='string')||
     !Array.isArray(content.input)||!('text' in content)||
     (content.previous_response_id!==null&&typeof content.previous_response_id!=='string'))throw new Error('Invalid native request observation.');
+  let hosted:ModelRequest['content']['hosted_image_tool'];
+  if(content.hosted_image_tool!==undefined){
+    const tool=object(content.hosted_image_tool),quality=tool.quality;
+    if(tool.type!=='image_generation'||quality!==undefined&&(typeof quality!=='string'||!['low','medium','high','auto'].includes(quality))) {
+      throw new Error('Invalid native hosted image tool observation.');
+    }
+    hosted={type:'image_generation',...(tool.model!==undefined?{model:stringField(tool,'model')}:{}),
+      ...(quality!==undefined?{quality:quality as NonNullable<typeof hosted>['quality']}:{})};
+  }
   return {phase:row.phase,model:stringField(row,'model'),delivery:row.delivery as ModelRequest['delivery'],truncated:false,
     omitted:row.omitted,content:{instructions:stringField(content,'instructions'),input:content.input.map(object),
-      text:content.text,previous_response_id:content.previous_response_id}};
+      text:content.text,previous_response_id:content.previous_response_id,...(hosted?{hosted_image_tool:hosted}:{})}};
 }
 
 export function modelResponse(row:Record<string,unknown>):ModelResponse {
   const kind=stringField(row,'kind');
   switch(kind){
     case 'response_status':return {kind,status:numberField(row,'status')};
+    case 'hosted_image':
+      if(row.state!=='observed')throw new Error('Invalid native hosted image observation state.');
+      return {kind,item_id:stringField(row,'item_id'),media_type:stringField(row,'media_type'),size_bytes:numberField(row,'size_bytes'),state:row.state};
     case 'response_error':{
       const category=stringField(row,'category');
       if(category==='http_error'||category==='protocol_rejected'||category==='provider_rejected'||category==='omitted'){

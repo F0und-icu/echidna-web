@@ -204,6 +204,9 @@ function applyState(next: WorkspaceState) {
   at('#session-label').textContent = at('#session-label').title = next.session || '';
   configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title, !next.connected || next.ready,next.configurationUpdate);
   guidance.setSession(next.session);
+  guidance.setReload(next.agentReload);
+  if (!guidancePage.hidden && !switched && ((!old.ready && next.ready)
+    || JSON.stringify(old.agentReload) !== JSON.stringify(next.agentReload))) void guidance.show();
   if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status'])) renderSessions(next);
   if (!workspacePanels.hidden) refreshPanels(next);
   else conversation.selection(next, realtime);
@@ -245,6 +248,7 @@ window.addEventListener('online', refresh);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     void refresh();
+    if (!guidancePage.hidden) void guidance.show();
     if (bill === 'daily') void daily?.refresh();
     if (state && !workspacePanels.hidden) void loadMemory(state.session, JSON.stringify(state.memory_identity));
   }
