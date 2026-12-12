@@ -1,4 +1,4 @@
-import {icon,node as el, revealPaperContent} from '../dom.js';
+import {icon,node as el, revealPaperContent, waitMark} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
 import { richText } from './rich-text.js';
 import {renderMedia,type MediaSource} from './media.js';
@@ -59,7 +59,7 @@ function updateMedia(target:HTMLElement,item:ChatMessage,source?:MediaSource) {
     ...(item.audio_artifact?[{artifact_id:item.audio_artifact,kind:'audio' as const}]:[])],source);
 }
 
-function project(messages: Message[], start:number, rows:Row[]) {
+function project(messages: Message[], start:number, rows:Row[],live:boolean) {
   let activity: Timeline | undefined, command = false, stopped = false;
   const openTools = new Map<string, ToolRecord>();
   for (let index=start;index<messages.length;index++) {
@@ -101,6 +101,12 @@ function project(messages: Message[], start:number, rows:Row[]) {
     rows.push(msg);
     activity = undefined;
     openTools.clear();
+  }
+  // A requested call in saved history is not a live generation.
+  if(live)for(const [call_id,tool] of openTools){
+    const last=tool.frames.at(-1)!;
+    if((tool.name==='generate_image'||tool.name==='edit_image')&&last.stage==='started'&&!last.media?.length)
+      rows.push({role:'image_pending',call_id,name:tool.name});
   }
   return rows;
 }
@@ -207,7 +213,14 @@ export function transcriptStage(log:HTMLElement) {
   log.addEventListener('reasoning-visibility-change',position);
   // A disclosure or image can grow while the scroll offset stays at zero.
   log.addEventListener('toggle',position,true);
-  log.addEventListener('load',position,true);
+  log.addEventListener('image-preview-resize',()=>{
+    // Sample before the placeholder takes on the decoded image's aspect ratio.
+    const pinned=atLatest(log);
+    queueMicrotask(()=>{
+      if(pinned)log.scrollTop=log.scrollHeight;
+      position();
+    });
+  });
   log.addEventListener('transitionend',event=>{if(event.propertyName==='block-size'||event.propertyName==='height')position();});
   new ResizeObserver(position).observe(log);
   stage.append(log,jump);
@@ -227,7 +240,7 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
     // A user input resets all projection state, including open tool groups.
     const retained=inputRow>=0 && previous[inputRow]!==undefined && messages[inputIndex]===previous[inputRow];
     const first=retained?inputRow:0;
-    const rows=project(messages,retained?inputIndex:0,previous.slice(0,first));
+    const rows=project(messages,retained?inputIndex:0,previous.slice(0,first),connected&&!ready);
     inputIndex=messages.findLastIndex(item=>item.role==='user');
     inputRow=rows.findLastIndex(item=>item.role==='user');
     if (!rows.length) {
@@ -245,6 +258,13 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
             if (existing) existing.replaceWith(card);
             else transcript.append(card);
           }
+        } else if(item.role==='image_pending') {
+          if(old?.role==='image_pending'&&old.call_id===item.call_id)continue;
+          const frame=el('div','image-preview image-generation'),status=el('span','image-status');
+          frame.dataset.state='loading';status.setAttribute('role','status');
+          status.append(waitMark(),item.name==='edit_image'?'Editing image…':'Generating image…');
+          frame.append(status);
+          if(existing)existing.replaceWith(frame);else transcript.append(frame);
         } else if(item.role==='media_result') {
           const reuse=old?.role==='media_result'&&old.call_id===item.call_id;
           const card=reuse?existing as HTMLElement:el('article','chat-entry assistant media-result');

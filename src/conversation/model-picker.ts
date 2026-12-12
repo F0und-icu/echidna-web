@@ -1,5 +1,5 @@
 import type {ComposerEdit, ComposerSettings} from '../../shared/composer.js';
-import {icon,node} from '../dom.js';
+import {icon,node,waitMark} from '../dom.js';
 import {modelOptions,readModelCatalogs,type ModelRole,type CatalogRead} from './model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {mediaLabels} from './media-options.js';
@@ -54,7 +54,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     const request=++load;
     reload.disabled=true;fields.inert=true;
     reload.onclick=()=>{void populate(button,target,role,true);};
-    status.textContent = 'Reading model settings…';
+    status.replaceChildren(waitMark(),'Reading model settings…');
     try {
       const doc = await source.read(target);
       if (request !== load) return;
@@ -71,6 +71,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           : Object.keys(next.errors).length?'Some catalogs could not be loaded. Refresh models to retry; other connections remain available.'
           : doc.update.status==='saved'?doc.update.message:'Changes apply when the current task completes. '+(role==='text'||role==='vision'
             ?'Reasoning levels follow each model’s catalog.':'');
+        if(next.pending.size||doc.update.status==='applying')status.prepend(waitMark());
         panel.scrollTop=top;position();
         if(!fields.inert&&document.activeElement===panel)fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
       }
@@ -80,7 +81,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
         let failure:string|undefined;
         saving=true;reload.disabled=true;
         fields.inert = true;
-        status.textContent = 'Saving model settings…';
+        status.replaceChildren(waitMark(),'Saving model settings…');
         busy(true);
         try {
           await source.save(target,edit);

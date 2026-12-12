@@ -1,6 +1,6 @@
 import type {TaskUsage} from '../../shared/usage.js';
 import {api} from '../api.js';
-import {at, node, revealPaperContent} from '../dom.js';
+import {at, node, revealPaperContent, waitMark} from '../dom.js';
 import type {ReceiptTask, StatementState} from './statement.js';
 
 const number = new Intl.NumberFormat('en-US');
@@ -62,7 +62,8 @@ export function setupTaskBills(directory: HTMLElement, paper: HTMLElement, rende
     retry.hidden = true;
     if (!tasks.length) {
       paper.hidden = true;
-      status.textContent = next.session ? 'Loading tasks…' : 'Open a session to view its task bills.';
+      if(next.session)status.replaceChildren(waitMark(),'Loading tasks…');
+      else status.textContent='Open a session to view its task bills.';
     }
     if (!next.session) return;
     try {

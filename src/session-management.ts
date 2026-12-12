@@ -1,5 +1,5 @@
 import type {SessionStatus} from '../shared/workbench.js';
-import {icon,node} from './dom.js';
+import {icon,node,waitMark} from './dom.js';
 
 export interface ManagedSession {
   id:string; title:string; status:SessionStatus;
@@ -28,7 +28,7 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
   function pending(value:boolean) {busy=value;body.inert=tabs.inert=value;close.disabled=value;}
   async function load() {rows=await read();render();}
   async function apply(session:ManagedSession,action:Action,confirmation?:string) {
-    pending(true);notice.textContent=action==='delete'?'Checking dependencies and deleting Session…':'Saving…';
+    pending(true);notice.replaceChildren(waitMark(),action==='delete'?'Checking dependencies and deleting Session…':'Saving…');
     try {
       await change(session,action,confirmation);await load();
       notice.textContent=action==='archive'?'Session archived. Open Archived to restore it.'
@@ -85,7 +85,7 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
     if(!visible.length)body.append(node('p','',archived?'No archived Sessions.':'No active Sessions.'));
   }
   return {async open() {
-    archived=false;body.replaceChildren();notice.textContent='Reading Sessions…';tabs.hidden=false;
+    archived=false;body.replaceChildren();notice.replaceChildren(waitMark(),'Reading Sessions…');tabs.hidden=false;
     if(!dialog.open)dialog.showModal();pending(true);
     try {await load();notice.textContent='Archive to keep a Session for later, or permanently delete its local conversation records.';}
     catch(error){notice.textContent=error instanceof Error?error.message:String(error);}

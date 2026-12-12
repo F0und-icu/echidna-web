@@ -1,7 +1,7 @@
 import type {MemoryDoc, WorkspaceState} from '../shared/workbench.js';
 import type {ConversationUpdate} from '../shared/conversation.js';
 import {api} from './api.js';
-import {at, icon, node} from './dom.js';
+import {at, icon, node, waitMark, loadingPreview} from './dom.js';
 import {sessionManagement} from './session-management.js';
 import {setupConversation} from './conversation/panel.js';
 import {ConversationSource} from './conversation/source.js';
@@ -100,9 +100,15 @@ window.addEventListener('popstate', () => { void selectBillingView(); });
 const renderRequests = setupRequests(at('#requests-content'), showError);
 const loadMemory = setupMemory(at('#memory-content'), api<MemoryDoc>);
 const conversation = setupConversation(at('#conversation-content'), setBusy, refresh, showError);
+at('#connection-status').prepend(waitMark());
+at('#conversation-content .conversation-log').append(loadingPreview('Loading conversation…'));
 
 function controls() {
   const online = !!state && realtime && !stateFailed;
+  if(!state){
+    for(const preview of document.querySelectorAll<HTMLElement>('#workspace-panels .loading-preview,#configuration-page>.loading-preview'))
+      preview.hidden=stateFailed;
+  }
   const switching = !online || acting || (!!state?.connected && !state.ready);
   start.disabled = switching;
   for (const btn of recent.querySelectorAll('button')) {

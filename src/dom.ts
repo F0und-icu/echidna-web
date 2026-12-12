@@ -26,6 +26,25 @@ export function icon(id: string): SVGSVGElement {
   return svg;
 }
 
+// Fixed particle count. CSS moves the dots only while the wait is visible.
+export function waitMark() {
+  const mark=node('span','wait-mark');
+  mark.setAttribute('aria-hidden','true');
+  for(let i=0;i<12;i++) {
+    const dot=node('i');
+    dot.style.animationDelay=-i*180+'ms';
+    mark.append(dot);
+  }
+  return mark;
+}
+
+export function loadingPreview(message:string) {
+  const hint=node('div','loading-preview');
+  hint.setAttribute('role','status');
+  hint.append(waitMark(),message);
+  return hint;
+}
+
 export function revealPaperContent(element: HTMLElement) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   element.animate([{opacity:.55, translate:'0 6px'}, {opacity:1, translate:'0 0'}],

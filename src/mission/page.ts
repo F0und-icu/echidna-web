@@ -4,7 +4,7 @@ import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
-import {node,icon,at,fadeInPanels,revealPaperContent} from '../dom.js';
+import {node,icon,at,fadeInPanels,revealPaperContent,waitMark,loadingPreview} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
 import {modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
@@ -16,7 +16,7 @@ import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {setupAttachment} from '../conversation/attachment.js';
 import {mediaButtons,mediaLabelsUpdate} from '../conversation/media-options.js';
-import {createMissionMap,type MapSelection} from './map.js';
+import {createMissionMap,mapContours,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 import {memoryDocuments} from '../memory/documents.js';
@@ -67,7 +67,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const readerPage=node('section','mission-reader-page'),requestPage=node('section','mission-requests-page');
   const pageNotice=node('p','mission-empty');pageNotice.hidden=true;
   const contextBar=node('div','mission-context-bar'),windowHost=node('div'),summary=node('div');
-  const loading=node('p','mission-empty','Loading command workspace…');root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,dialog);
+  const loading=loadingPreview('Loading command workspace…');
+  root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,dialog);
   const missionChooser=setupMissionPicker(root,mission=>{
     selectedMission=mission.id;selectedTask=null;selectedReport=null;mapSelection=null;detailKey='';navigate(view,mission.commander,null);
   });
@@ -147,7 +148,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   illustration.setAttribute('aria-hidden','true');
   for(const symbol of ['phases','work','check'])illustration.append(icon(symbol));
   const start=button('',newMission,'mission-primary');start.append(icon('plus'),node('span','','New mission'));
-  intro.append(illustration,node('h2','','Plan your first mission'),
+  intro.append(mapContours('intro-contour'),illustration,node('h2','','Plan your first mission'),
     node('p','','Set a goal and define what counts as done. The commander can assign tasks to Sessions. Follow their progress here and review the reports.'),start);
   content.append(intro,windowHost);summary.append(overview,finalReport);timeline.open=true;
   detail.setAttribute('aria-label','Task and Session details');
@@ -167,7 +168,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       selectedSession=attempt.session!;selectedReport=selection.id;sessionTab='results';
     }
     renderHeader(state!.missions.find(m=>m.id===selectedMission));renderMap(state!.missions.find(m=>m.id===selectedMission));
+  },()=>{
+    windows.restore();
+    detail.scrollIntoView({block:'nearest'});
+    detail.focus({preventScroll:true});
   });
+  detail.tabIndex=-1;
   function closeInspector(){
     const previous=mapSelection;mapSelection=null;detailKey='';windows.setVisible('reader',false);renderHeader(state!.missions.find(m=>m.id===selectedMission));renderMap(state!.missions.find(m=>m.id===selectedMission));
     if(previous)map.element.querySelector<SVGGElement>(`[data-key="${previous.kind}:${previous.id}"]`)?.focus({preventScroll:true});
@@ -209,6 +215,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   async function readDialog<T>(title:string,read:()=>Promise<T>) {
     const target=readerSurface();
     const heading=node('header'),status=node('p','mission-empty','Loading…');
+    status.prepend(waitMark());
     heading.append(node('h2','',title),button('Close',()=>closeReader(target),'mission-dialog-close'));
     status.setAttribute('role','status');
     target.classList.remove('mission-dialog-configuration','mission-dialog-billing');target.classList.add('mission-dialog-reader');
@@ -710,7 +717,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
         onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
       })};
-      element.append(node('p','mission-output-hint',session?'Loading conversation…':'This Session has not started yet.'));
+      if(!session)element.append(node('p','mission-output-hint','This Session has not started yet.'));
     }
     // Keep a bounded working set of main/child readers, not every opened long history.
     transcripts.delete(draftKey);transcripts.set(draftKey,reader);
@@ -794,7 +801,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     reader.element.setAttribute('aria-busy','true');
     const notice=detail.querySelector<HTMLElement>('.mission-session-read-error')!;
     notice.setAttribute('role','status');
-    notice.hidden=false;notice.textContent=reader.source.messages.length?'Refreshing conversation…':'Loading conversation…';
+    if(!reader.element.childElementCount)reader.element.append(loadingPreview('Loading conversation…'));
+    notice.hidden=reader.element.firstElementChild!.classList.contains('loading-preview');
+    if(!notice.hidden)notice.textContent='Refreshing conversation…';
     let messages:Message[];
     if(reader.reading)reader.again=true;
     else {
@@ -809,7 +818,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       reader.element.setAttribute('aria-busy','false');notice.hidden=false;notice.setAttribute('role','alert');
       notice.replaceChildren(node('p','mission-form-error','Could not load conversation: '+(error instanceof Error?error.message:String(error))),
         button('Retry',()=>renderSessionDetail(state!.workers.find(w=>w.id===worker.id)!)));
-      detail.querySelector('.mission-transcript>.mission-output-hint')?.remove();return;
+      detail.querySelector('.mission-transcript>.loading-preview')?.remove();return;
     }
     if(detailKey!==key||request!==inspection)return;
     reader.render(messages,{session,connected:worker.connected&&session===worker.session,ready:worker.ready,switched:false});
@@ -930,7 +939,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       }
       syncLocation();renderSidebar();if(!root.hidden&&state)render();
     }}
-      catch(error){loading.textContent='Could not load command workspace.';onError(error);}finally{fetching=null;}})();return fetching;
+      catch(error){loading.className='mission-empty';loading.textContent='Could not load command workspace.';onError(error);}finally{fetching=null;}})();return fetching;
   }
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)void refresh();});
   return {refresh};

@@ -1,6 +1,6 @@
 import type {DailyModelUsage, DailyUsage, DailyUsageDay} from '../../shared/usage.js';
 import {api} from '../api.js';
-import {at, node} from '../dom.js';
+import {at, node, waitMark} from '../dom.js';
 
 const number = new Intl.NumberFormat('en-US');
 const compact = new Intl.NumberFormat('en-US', {notation:'compact', maximumFractionDigits:1});
@@ -246,7 +246,7 @@ export function setupDailyUsage(root: HTMLElement) {
     if (!active) return;
     const current = ++revision;
     retry.hidden = true;
-    if (!data) status.textContent = 'Loading daily usage…';
+    if (!data) status.replaceChildren(waitMark(),'Loading daily usage…');
     try {
       const response = await api<DailyUsage>('/api/usage/daily?' + new URLSearchParams({days:String(days), time_zone:zone}));
       if (current === revision) render(response);

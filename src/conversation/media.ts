@@ -1,8 +1,42 @@
 import type {MediaReference} from '../../shared/media.js';
-import {node} from '../dom.js';
+import {icon,node} from '../dom.js';
 
 export type MediaSource = (source:string, blob?:string) => string;
 type LegacyMediaReference={artifact_id:string;kind:'image'|'audio'};
+
+// Keep lazy loading native. Calling decode() before load would fetch offscreen images.
+export function imagePreview(url:string,name:string) {
+  const frame=node('span','image-preview'),link=node('a','markdown-image-link'),image=node('img','markdown-image');
+  const status=node('span','image-status'),retry=node('button','small-button','Retry');
+  link.href=url;link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open '+(name||'image'));
+  image.alt=name;image.loading='lazy';image.decoding='async';
+  retry.type='button';retry.setAttribute('aria-label','Retry image: '+name);
+  status.setAttribute('role','status');
+  link.append(image);frame.append(link,status);
+  function load(){
+    frame.dataset.state='loading';
+    status.replaceChildren(icon('picture'),'Loading image…');
+    image.src=url;
+  }
+  function failed(){
+    frame.dataset.state='failed';
+    status.replaceChildren(icon('picture'),'Could not load image',retry);
+  }
+  image.onerror=failed;
+  image.onload=async()=>{
+    try {await image.decode();}
+    catch {failed();return;}
+    frame.dispatchEvent(new Event('image-preview-resize',{bubbles:true}));
+    frame.dataset.state='ready';
+    status.replaceChildren();
+    // Appending more prose may reattach this same node. Reveal only on decode.
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+      image.animate({opacity:[0,1],scale:[1.015,1]},{duration:280,easing:'ease-out'});
+  };
+  retry.onclick=load;
+  load();
+  return frame;
+}
 
 /** Keep media elements mounted across polling, text deltas and usage updates. */
 export function renderMedia(target:HTMLElement, references:readonly (MediaReference|LegacyMediaReference)[], source:MediaSource) {
@@ -15,22 +49,17 @@ export function renderMedia(target:HTMLElement, references:readonly (MediaRefere
     if(card)continue;
     const url=source('artifact:'+media.artifact_id,known?media.blob_id:undefined),name=known?media.name??(kind==='audio'?'Audio':'Image'):(kind==='audio'?'Audio attachment':'Image attachment');
     card=node('figure','chat-media-card');card.dataset.media=key;
-    const status=node('span','media-load-status');status.setAttribute('role','status');status.hidden=true;
-    if(kind==='image') {
-      const link=node('a','chat-media-image'),image=node('img');
-      link.href=url;link.target='_blank';link.rel='noopener';link.setAttribute('aria-label','Open '+name);
-      image.src=url;image.alt=name;image.loading='lazy';image.decoding='async';
-      image.onerror=()=>{card!.classList.add('media-unavailable');status.hidden=false;status.textContent='Could not load this image. Open or download the original.';};
-      link.append(image);card.append(link);
-    } else {
+    if(kind==='image')card.append(imagePreview(url,name));
+    else {
+      const status=node('span','media-load-status');status.setAttribute('role','status');status.hidden=true;
       const audio=node('audio');audio.controls=true;audio.preload='metadata';audio.src=url;
-      audio.setAttribute('aria-label',name);card.append(audio);
+      audio.setAttribute('aria-label',name);card.append(audio,status);
       audio.onerror=()=>{status.hidden=false;status.textContent='This audio could not be played. Download the original audio.';};
     }
     const caption=node('figcaption'),label=node('span','',name),download=node('a','media-download','Download');
     download.href=url;download.download=known?name:'';
     caption.append(label);if(known)caption.append(node('small','',new Intl.NumberFormat().format(media.size_bytes)+' bytes'));
-    caption.append(download,status);
+    caption.append(download);
     card.append(caption);target.append(card);
   }
   for(const stale of existing.values())stale.remove();

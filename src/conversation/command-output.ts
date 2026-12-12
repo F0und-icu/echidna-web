@@ -1,4 +1,4 @@
-import {node as el} from '../dom.js';
+import {node as el,loadingPreview} from '../dom.js';
 import { isRecord } from './tool-payload.js';
 import type { ToolFrame, OutputReply, OutputStream } from '../../shared/conversation.js';
 import type { ReadOutput } from './types.js';
@@ -70,7 +70,7 @@ export function commandOutput(block: HTMLElement, frame: ToolFrame, onReadOutput
   const load = async () => {
     if (requested) return;
     requested = true;
-    target.replaceChildren(el('p', 'output-note', 'Loading output…'));
+    target.replaceChildren(loadingPreview('Loading output…'));
     try {
       const data = onReadOutput && frame.call_id ? await onReadOutput(frame.call_id, frame.index ?? null) : null;
       // A retained Session view may be detached while this read completes.

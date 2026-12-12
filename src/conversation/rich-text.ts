@@ -5,12 +5,6 @@ import type {MediaSource} from './media.js';
 
 const proseSources = new WeakMap<Element, string>();
 
-function prose(text: string, mediaSource?:MediaSource) {
-  const span = el('div', 'chat-prose markdown-body');
-  renderMarkdown(span, text, mediaSource);
-  return span;
-}
-
 function codeBlock(language: string, source: string, onError: OnError) {
   const box = el('div', 'chat-code-block'), head = el('header', 'code-tools');
   const copy = el('button', 'code-copy', 'Copy');
@@ -47,9 +41,15 @@ export function richText(target: Element, source: string, onError: OnError, medi
       }
       return;
     }
-    if (previous && !isCode && proseSources.get(previous) === text) return;
-    const part = isCode ? codeBlock(language, text, onError) : prose(text,mediaSource);
-    if (!isCode) proseSources.set(part, text);
+    let part:HTMLElement;
+    if (isCode) part=codeBlock(language,text,onError);
+    else {
+      if (proseSources.get(previous)===text) return;
+      part=proseSources.has(previous)?previous as HTMLElement:el('div','chat-prose markdown-body');
+      renderMarkdown(part,text,mediaSource);
+      proseSources.set(part,text);
+      if (part===previous) return;
+    }
     if (previous) previous.replaceWith(part);
     else target.append(part);
   }

@@ -53,7 +53,8 @@
 @media (pointer: coarse) {
   .message-copy { padding: .53rem; margin: -.24rem 0; }
 }
-.conversation-log > :is(.chat-entry,.chat-activity) { content-visibility:auto; contain-intrinsic-block-size:auto 180px; }
+/* Measure the newest reply before scrolling. Older rows can use estimates. */
+.conversation-log > :is(.chat-entry,.chat-activity):not(:last-child) { content-visibility:auto; contain-intrinsic-block-size:auto 180px; }
 .conversation-log .chat-entry > header { align-items: center; gap: .68rem; }
 .conversation-log time { color: var(--muted); font: .76rem var(--sans); font-variant-numeric: tabular-nums; }
 .conversation-log .message-body { margin: .28rem 0 0; min-width: 0; white-space: normal; }
@@ -214,14 +215,46 @@ html[data-show-reasoning=false] .reasoning-summary { display: none; }
 .chat-media { display: flex; flex-wrap: wrap; gap: .8rem; margin-top: .65rem; }
 .chat-media[hidden] { display: none; }
 .chat-media-card { margin: 0; min-width: 0; max-width: min(100%, 38rem); border: 1px solid var(--line, #d8ddd4); border-radius: .7rem; overflow: hidden; background: #f8f9f5; }
-.chat-media-image { display: block; }
-.chat-media-card img, .markdown-image { display: block; max-width: 100%; max-height: 32rem; object-fit: contain; border-radius: .4rem; }
-.markdown-image-link { display: inline-block; max-width: 100%; }
+/* The placeholder gives a lazy image a measurable box until its own size is known. */
+.image-preview {
+  position:relative; display:inline-grid; max-width:100%; min-width:0; vertical-align:middle;
+  overflow:hidden; border-radius:.55rem; background:var(--tint);
+}
+.chat-media-card .image-preview { display:grid; }
+.markdown-image-link { display:block; min-width:0; }
+.markdown-image { display:block; max-width:100%; max-height:32rem; object-fit:contain; }
+.image-preview:not([data-state=ready]) {
+  width:var(--preview-width,30rem); background:radial-gradient(#93b7a84a .8px,transparent 1px) center/14px 14px,linear-gradient(130deg,#edf4f0,#e0eee9);
+  box-shadow:inset 0 0 0 1px #1b624516;
+}
+.image-preview:not([data-state=ready]) img { width:100%; aspect-ratio:16/9; min-height:7.5rem; opacity:0; }
+.image-status {
+  position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:.5rem;
+  pointer-events:none; font:550 .84rem/1.35 var(--sans); color:var(--sage); text-align:center;
+}
+.image-status:empty { display:none; }
+.image-generation,.media-result { --preview-width:38rem; }
+.image-generation { display:grid; aspect-ratio:16/9; margin:.75rem 0; }
+.image-generation .wait-mark { margin:0; transform:scale(1.3); }
+.image-status .icon { width:2.3rem; height:2.3rem; stroke-width:1.2; }
+.image-status button { pointer-events:auto; background:var(--panel); }
+.image-preview[data-state=failed] .image-status { color:var(--walnut); }
+.image-preview:focus-within { outline:2px solid var(--sage); outline-offset:1px; }
+@media (prefers-reduced-motion:no-preference) {
+  .image-preview[data-state=loading]::before, .loading-preview::before {
+    content:''; position:absolute; inset:0; pointer-events:none;
+    background:linear-gradient(110deg, transparent 30%, #ffffff75 48%, transparent 66%);
+    animation:preview-sweep 1.85s ease-in-out infinite;
+  }
+  @keyframes preview-sweep { from { transform:translateX(-75%); } to { transform:translateX(75%); } }
+  .image-draft img.image-pending { animation:draft-pulse .8s ease-in-out infinite alternate; }
+  @keyframes draft-pulse { to { background:var(--sage-soft); } }
+}
 .chat-media-card audio { display: block; width: min(34rem, 100%); min-width: min(18rem, 100%); margin: .5rem 0; }
 .chat-media-card figcaption { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; padding: .5rem .7rem; font-size: .8rem; overflow-wrap: anywhere; }
 .chat-media-card figcaption small { color: var(--muted); }
 .media-download { margin-left: auto; }
-.media-unavailable img { min-height: 4rem; }
+.media-load-status { display:block; color:var(--walnut); padding:.4rem .7rem; font-size:.8rem; }
 .composer-media-option { flex: 0 0 auto; min-width: 2rem; padding-inline: .45rem; }
 .composer .composer-media-option[data-active=true] { color: var(--sage); background: #eff8f4; }
 .composer-media-option[data-role=image] { max-width: 100%; }

@@ -2,7 +2,7 @@ import type {WorkerView} from '../../shared/mission.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {RequestDetail} from '../../shared/workbench.js';
 import {api} from '../api.js';
-import {icon,node} from '../dom.js';
+import {icon,node,waitMark} from '../dom.js';
 import {setupRequests} from '../requests/inspector.js';
 
 type Identity=Pick<WorkerView,'id'|'name'|'commander'>;
@@ -28,7 +28,7 @@ export function createMissionRequests(root:HTMLElement,onError:(error:unknown)=>
     identity.textContent=(worker.commander?'Main Session':'Child Session')+' · '+worker.name+' · '+session;
     const reading=++serial;
     if(switched){revision='';render({session,requests:[]},true,true);}
-    status.textContent=revision?'':'Reading captured requests and responses…';
+    if(!revision)status.replaceChildren(waitMark(),'Reading captured requests and responses…');
     try {
       const next=await api<MissionRequests>('/api/missions/requests?'+query());
       if(reading!==serial||!visible)return;

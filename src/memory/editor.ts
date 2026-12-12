@@ -1,5 +1,5 @@
 import type {MemoryDoc, MemoryScope, MemoryWrite} from '../../shared/workbench.js';
-import {revealPaperContent} from '../dom.js';
+import {loadingPreview,revealPaperContent,waitMark} from '../dom.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 import {memoryDocuments} from './documents.js';
 
@@ -44,6 +44,8 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
   const at = <T extends HTMLElement = HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   const edit = at<HTMLTextAreaElement>('textarea');
   const editor = at('.memory-editor'), hint = at('.memory-hint'), paint = at('.memory-paint'), lines = at('.memory-lines');
+  const loading=loadingPreview('Loading memory…');
+  hint.before(loading);
   const status = at('.memory-status'), save = at<HTMLButtonElement>('.memory-save');
   const preview = at('.memory-preview'), mode = at<HTMLButtonElement>('.memory-mode');
   const documentList = at('.memory-document-list'), filePath = at('.memory-path'), refresh = at<HTMLButtonElement>('.memory-refresh');
@@ -129,8 +131,9 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       previewText = doc.draft;
     }
     if (enterPreview) preview.scrollTop = doc.previewTop;
-    hint.hidden = !!available;
-    hint.textContent = doc.base?.reason || doc.error || 'Loading memory…';
+    loading.hidden=!!doc.base||!!doc.error;
+    hint.hidden=!!available||!loading.hidden;
+    hint.textContent=doc.base?.reason||doc.error;
     let label = 'Loading…';
     if (doc.busy === 'save') label = 'Saving…';
     else if (doc.base) {
@@ -140,7 +143,10 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       else if (!writable) label = 'Read only';
       else label = doc.base.present ? '✓  Saved locally' : 'New file · not saved';
     }
-    if (status.textContent !== (doc.error || label)) status.textContent = doc.error || label;
+    if (status.textContent !== (doc.error || label)) {
+      status.textContent=doc.error||label;
+      if(doc.busy==='save')status.prepend(waitMark());
+    }
     status.title = (doc.remote || doc.base)?.reason || '';
     status.classList.toggle('saved', label.startsWith('✓') && !doc.error);
     status.classList.toggle('error', !!doc.error || !!doc.remote);

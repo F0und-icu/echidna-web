@@ -1,5 +1,5 @@
 import MarkdownIt from '/assets/guidance/markdown-it.js';
-import {mediaURL,type MediaSource} from '../conversation/media.js';
+import {imagePreview,mediaURL,type MediaSource} from '../conversation/media.js';
 
 const markdown = new MarkdownIt({html:false});
 markdown.renderer.rules.table_open = () => '<div class="markdown-table"><table>\n';
@@ -17,9 +17,17 @@ markdown.renderer.rules.link_open=(tokens,i,options,env,renderer)=>{
 markdown.renderer.rules.image = (tokens, i, options, env, renderer) => {
   const token=tokens[i],alt=renderer.renderInlineAsText(token.children!,options,env);
   const source=mediaURL(String(token.attrGet('src')??''),(env as {mediaSource?:MediaSource}|undefined)?.mediaSource),escape=markdown.utils.escapeHtml;
-  return source?'<a class="markdown-image-link" href="'+escape(source)+'" target="_blank" rel="noopener"><img class="markdown-image" src="'+escape(source)+'" alt="'+escape(alt)+'" loading="lazy" decoding="async"></a>':escape(alt);
+  return source?'<span data-image-src="'+escape(source)+'">'+escape(alt)+'</span>':escape(alt);
 };
 
 export function renderMarkdown(target: HTMLElement, source: string, mediaSource?:MediaSource) {
-  target.innerHTML = markdown.render(source,{mediaSource});
+  const html=markdown.render(source,{mediaSource});
+  if(!html.includes('data-image-src=')){target.innerHTML=html;return;}
+  // An appended text delta can re-render the same Markdown paragraph.
+  const previous=target.querySelectorAll<HTMLElement>('.image-preview');
+  target.innerHTML=html;
+  target.querySelectorAll<HTMLElement>('[data-image-src]').forEach((slot,i)=>{
+    const url=slot.dataset.imageSrc!,alt=slot.textContent!,image=previous[i]?.querySelector('img');
+    slot.replaceWith(image?.getAttribute('src')===url&&image.alt===alt?previous[i]:imagePreview(url,alt));
+  });
 }

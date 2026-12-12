@@ -15,13 +15,14 @@ export interface Layout {
   compactCanvas: Canvas;
   editing: boolean;
   collapsed: boolean;
+  sidebarHidden: boolean;
 }
 
 const storageKey = "echidna.workspace.layout.v1";
 export const defaultLayout = (names: readonly string[]): Layout => ({
   order: [...names], visible: [...names], columns: [53, 52], row: 51,
   soloWidths: [100, 100], soloHeight: 100, sizes: {}, compactSizes: {}, canvas: {}, compactCanvas: {},
-  editing: false, collapsed: false
+  editing: false, collapsed: false, sidebarHidden: false
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -63,7 +64,8 @@ export function loadLayout(names: readonly string[], key = storageKey): Layout {
       !knownIds(saved.visible)) throw new Error("Invalid panel list");
   if (!pair(saved.columns, 25, 75) || !pair(saved.soloWidths, 25, 100) ||
       !within(saved.row, 25, 75) || !within(saved.soloHeight, 25, 100)) throw new Error("Invalid panel dimensions");
-  if (typeof saved.editing !== "boolean" || typeof saved.collapsed !== "boolean") throw new Error("Invalid layout controls");
+  if (typeof saved.editing !== "boolean" || typeof saved.collapsed !== "boolean" ||
+      (saved.sidebarHidden !== undefined && typeof saved.sidebarHidden !== "boolean")) throw new Error("Invalid layout controls");
   const sizes = saved.sizes ?? {};
   let compactSizes = saved.compactSizes;
   if (compactSizes == null) {
@@ -76,7 +78,7 @@ export function loadLayout(names: readonly string[], key = storageKey): Layout {
   if (!isCanvas(canvas, names) || !isCanvas(compactCanvas, names)) throw new Error("Invalid panel coordinates");
   return {order:saved.order, visible:saved.visible, columns:saved.columns, row:saved.row,
     soloWidths:saved.soloWidths, soloHeight:saved.soloHeight, sizes, compactSizes, canvas, compactCanvas,
-    editing:saved.editing, collapsed:saved.collapsed};
+    editing:saved.editing, collapsed:saved.collapsed, sidebarHidden:saved.sidebarHidden??false};
 }
 
 export function storeLayout(layout: Layout, key = storageKey) {

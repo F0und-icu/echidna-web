@@ -17,6 +17,6 @@ export interface ToolRecord { role: 'tool'; name: string; frames: ToolFrame[] }
 export type ActivityItem = ToolRecord | ActivityMessage | SummaryMessage;
 export interface Timeline { role: 'timeline'; items: ActivityItem[]; live?: boolean }
 export interface MediaRow {role:'media_result';call_id:string;name:string;media:MediaReference[];text:string}
-export type Row = ChatMessage | Timeline | MediaRow;
+export type Row = ChatMessage | Timeline | MediaRow | {role:'image_pending';call_id:string;name:'generate_image'|'edit_image'};
 export type ToolElement = HTMLDetailsElement & {syncChildren?: (frames: ToolFrame[]) => void};
 export type FrameElement = HTMLElement & {loadOutput?: () => Promise<void>};

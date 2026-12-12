@@ -4,7 +4,7 @@ import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, restoreTranscriptScroll, transcriptStage, updateSelectionProgress} from './timeline.js';
 import {turnClock} from './turn-clock.js';
 import {api} from '../api.js';
-import {at, icon, node, revealPaperContent} from '../dom.js';
+import {at, icon, node, revealPaperContent, waitMark} from '../dom.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 import {setupAttachment} from './attachment.js';
@@ -31,6 +31,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   at('#conversation-title').after(timing.button);
   const restoreNotice=node('div','conversation-restore panel-hint');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
   const selectionProgress = at('.selection-progress', conversation);
+  at('#selection-label',selectionProgress).prepend(waitMark());
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const inputDrafts = new Map<string, string>();
   const attachment=setupAttachment(composer,{key:()=>previewSession??state?.session??null,disabled:()=>input.disabled,
@@ -131,6 +132,10 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       body.set('text', text);
       body.set(image.type.startsWith('audio/')?'audio':'image', image);
     }
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      send.querySelector('svg')!.animate([{translate:'0 0'},{translate:'0 -8px',opacity:0,offset:.44},
+        {translate:'0 7px',opacity:0,offset:.45},{translate:'0 0',opacity:1}],{duration:290,easing:'ease-out'});
+    }
     busy(true);
     try {
       await api('/api/message', 'POST', body);
@@ -193,7 +198,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       }
       const cached=views.get(session);if(!cached)return false;
       previewSession=session;picker?.close();showView(cached);timing.update(undefined);
-      restoreNotice.textContent=`Restoring session · ${session}. Showing the last viewed conversation.`;
+      restoreNotice.replaceChildren(waitMark(),`Restoring session · ${session}. Showing the last viewed conversation.`);
       restoreNotice.hidden=false;selectionProgress.hidden=true;controls();
       return true;
     },

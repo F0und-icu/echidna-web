@@ -4,7 +4,7 @@ import type {SubscriptionAttempt} from './subscription.js';
 import type {GuidanceCatalog} from '../../shared/guidance.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {api} from '../api.js';
-import {at, icon, node, revealPaperContent} from '../dom.js';
+import {at, icon, node, revealPaperContent, waitMark, loadingPreview} from '../dom.js';
 import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
 
@@ -88,7 +88,10 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     const label = busy || error || (invalid ? 'Check ' + invalid.label + ' in Context budget.' : '') || message
       || (count ? count + (count === 1 ? ' unsaved change' : ' unsaved changes')
       : doc ? (doc.scope==='resources'?'Current Session · ':'')+doc.update.message : 'All changes saved');
-    if (status.textContent !== label) status.textContent = label;
+    if (status.textContent !== label) {
+      status.textContent=label;
+      if(busy)status.prepend(waitMark());
+    }
     status.classList.toggle('config-error', !!error || !!invalid || (!count&&doc&&['rejected','failed'].includes(doc.update.status)));
     status.classList.toggle('config-dirty', !!count && !busy && !error && !invalid);
   }
@@ -165,7 +168,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     picker.onchange=()=>change(field,picker.value);
     notice.setAttribute('role','status');control.append(refresh,notice);
     async function loadModels() {
-      picker.disabled=refresh.disabled=true;notice.textContent='Reading available models…';
+      picker.disabled=refresh.disabled=true;notice.replaceChildren(waitMark(),'Reading available models…');
       try {
         if(changes.has(key(['providers',provider,'codex_subscription','catalog_client_version'])))
           throw new Error('Save the catalog client version before refreshing models.');
@@ -341,7 +344,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       find('#config-section-title').textContent = 'Self-improvement (RSI)';
       find('.config-description').textContent = descriptions.rsi;
       const view = node('div');
-      view.append(node('p', '', 'Reading the Agent definition…'));
+      view.append(loadingPreview('Reading the Agent definition…'));
       body.replaceChildren(view);
       void api<GuidanceCatalog>(endpoint('/api/guidance?session=' + encodeURIComponent(session))).then(catalog => {
         const {rsi} = catalog;
@@ -573,7 +576,7 @@ export function setupConfiguration(root: HTMLElement) {
   empty.append(node('h2', '', 'No active session'), node('p', '', 'Open a recent session or start a new one to edit its settings.'));
   let id: string | null | undefined, current: ReturnType<typeof createSessionConfiguration> | undefined;
   const drafts = new Map<string, ReturnType<typeof createSessionConfiguration>>();
-  root.replaceChildren(node('p', 'config-empty', 'Loading session…'));
+  root.replaceChildren(loadingPreview('Loading session…'));
 
   window.addEventListener('keydown', event => {
     if (root.hidden || !current || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;

@@ -8,6 +8,7 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
   const button=form.querySelector<HTMLButtonElement>('.attach-image')??node('button','attach-image','＋');button.type='button';button.setAttribute('aria-label','Attach image or audio');button.title='Attach image or audio';
   const image=node('img'),audio=node('audio'),name=node('span'),remove=node('button','remove-image','×');
   image.alt='Attachment preview';audio.controls=true;audio.preload='metadata';remove.type='button';remove.setAttribute('aria-label','Remove image');
+  image.onload=()=>{image.className='';};
   draft.replaceChildren(image,audio,name,remove);draft.hidden=true;form.prepend(draft,input);
   if(!button.parentElement)(form.querySelector('.composer-row,.mission-compose-input')??form).prepend(button);
   function render() {
@@ -16,8 +17,17 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
     input.accept='image/png,image/jpeg'+(options.audio()?',audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,audio/flac,audio/webm':'');
     const isAudio=!!current?.file.type.startsWith('audio/');image.hidden=isAudio;audio.hidden=!isAudio;
     const preview=isAudio?audio:image,other=isAudio?image:audio;
-    if(current&&preview.getAttribute('src')!==current.url)preview.setAttribute('src',current.url);
-    if(!current)preview.removeAttribute('src');other.removeAttribute('src');name.textContent=current?.file.name??'';
+    if(current&&preview.getAttribute('src')!==current.url){
+      if(!isAudio){
+        image.className='image-pending';
+        image.onerror=()=>{image.className='';name.textContent='Preview unavailable · '+current.file.name;};
+      }
+      name.textContent=current.file.name;
+      preview.setAttribute('src',current.url);
+    }
+    if(!current||isAudio)image.onerror=null;
+    if(!current)preview.removeAttribute('src');
+    other.removeAttribute('src');
     remove.setAttribute('aria-label',isAudio?'Remove audio':'Remove image');
   }
   function clear(key:string){const current=drafts.get(key);if(current)URL.revokeObjectURL(current.url);drafts.delete(key);render();}

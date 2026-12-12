@@ -28,7 +28,7 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     {item:running.id,ready:false,reason:'Claimed by '+worker.name,dependencies:[]},
     {item:completed.id,ready:false,reason:'Accepted',dependencies:[]},
   ],workers:[{worker:worker.id,state:'working',item:running.id},{worker:idle.id,state:'idle',item:null}]};
-  const context=await workspace.context().browser()!.newContext({baseURL:new URL(workspace.url()).origin,viewport:{width:1672,height:941}});
+  const context=await workspace.context().browser()!.newContext({baseURL:new URL(workspace.url()).origin,viewport:{width:1672,height:941},hasTouch:true});
   const page=await context.newPage(),errors:string[]=[],inspected:string[]=[];let mutations=0;
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(!['GET','HEAD'].includes(request.method()))mutations++;});
@@ -57,8 +57,20 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     const readyCard=map.locator(`.mission-task[data-task="${ready.id}"]`),waitingCard=map.locator(`.mission-task[data-task="${waiting.id}"]`);
     assert.match(await readyCard.locator('.mission-task-title').allTextContents().then(lines=>lines.join(' ')),/Implement the change/);
     assert.match(await readyCard.locator('.mission-task-owner').textContent()??'',/Unclaimed/);
+    const originalNode=await readyCard.elementHandle();
     await readyCard.press('Enter');
+    assert.ok(await originalNode!.evaluate(node=>node.isConnected),'selecting a card preserves its SVG and running animations');
     assert.equal(await readyCard.getAttribute('data-relation'),'selected');
+    const path=page.getByRole('button',{name:'Fit selected task path'});
+    await path.click();
+    await page.waitForFunction(()=>!document.querySelector('.mission-world')!.getAnimations().length);
+    assert.ok(await map.evaluate(map=>{
+      const stage=map.querySelector('.mission-map-stage')!.getBoundingClientRect();
+      return [...map.querySelectorAll('.mission-task[data-relation] .mission-task-card')].every(card=>{
+        const box=card.getBoundingClientRect();
+        return box.left>=stage.left&&box.right<=stage.right&&box.top>=stage.top&&box.bottom<=stage.bottom;
+      });
+    }),'the selected path fits in the canvas');
     assert.equal(await map.locator(`.mission-task[data-task="${completed.id}"]`).getAttribute('data-relation'),'upstream');
     assert.equal(await waitingCard.getAttribute('data-relation'),'downstream');
     assert.equal(await map.locator('.mission-task.is-muted').count(),1,'only the unrelated branch is muted');
@@ -102,12 +114,27 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     assert.ok(await map.locator('.mission-worker-pool').evaluate(element=>element.scrollWidth>element.clientWidth),'extra identities remain reachable in the compact pool strip');
     const pool=map.locator('.mission-worker-pool'),scrolled=await pool.evaluate(element=>{element.scrollLeft=element.scrollWidth-element.clientWidth;return element.scrollLeft;});
     assert.ok(scrolled>0);
+    const retainedWorker=await workerNode.elementHandle();
+    await page.getByRole('button',{name:'Browse tasks'}).click();
+    const retainedRow=await map.locator('.mission-task-row').first().elementHandle();
     const scrolledRefresh=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/missions');
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await scrolledRefresh;
     assert.equal(await pool.evaluate(element=>element.scrollLeft),scrolled,'live updates retain access to the scrolled child pool');
+    assert.ok(await retainedWorker!.evaluate(worker=>worker.isConnected),'unrelated updates keep the Session controls mounted');
+    assert.ok(await retainedRow!.evaluate(row=>row.isConnected),'refreshing the same graph preserves task list buttons');
+    await page.getByRole('button',{name:'Browse tasks'}).click();
     await pool.evaluate(element=>{element.scrollLeft=0;});
     await screenshot(page,screenshots,'mission-shared-task-graph-pool-12.png');
-    await page.getByRole('button',{name:'Restore Task map',exact:true}).click();
+    await page.getByRole('button',{name:'Focus active tasks'}).click();
+    await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.mission-world')!.getAnimations().length);
+    const mini=map.locator('.mission-minimap'),beforeDrag=await map.locator('.mission-world').getAttribute('transform');
+    const box=(await mini.boundingBox())!;
+    await page.mouse.move(box.x+38,box.y+33);await page.mouse.down();
+    await page.mouse.move(box.x+56,box.y+40,{steps:4});await page.mouse.up();
+    assert.notEqual(await map.locator('.mission-world').getAttribute('transform'),beforeDrag);
+    await page.getByRole('button',{name:'Inspect selection'}).click();
+    await page.getByRole('button',{name:'Maximize Task map',exact:true}).waitFor();
     await page.getByRole('button',{name:'Fit map',exact:true}).click();
     await map.locator(`.mission-task[data-task="${waiting.id}"]`).click();
     await detail.getByText('Waiting for Implement the change to be accepted.',{exact:true}).waitFor();
@@ -168,6 +195,30 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     assert.ok(await map.evaluate(element=>element.scrollWidth<=element.clientWidth),'graph chips fit the mobile panel');
     assert.ok(await map.locator('.mission-map-filters').evaluate(bar=>bar.scrollWidth<=bar.clientWidth),'all status filters are visible on mobile');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'graph view does not widen the mobile page');
+    assert.ok(await page.locator('.mission-tabs').evaluate(tabs=>tabs.scrollWidth<=tabs.clientWidth),'all Command views fit on mobile');
+    await page.getByRole('button',{name:'Browse tasks'}).tap();
+    const list=map.getByRole('group',{name:'Task list'});
+    await list.waitFor();
+    assert.equal(await list.getByRole('button').count(),fixture.items.length);
+    await screenshot(page,screenshots,'mission-task-list-mobile.png');
+    await page.getByRole('button',{name:'Highlight running tasks'}).tap();
+    assert.equal(await list.getByRole('button').count(),1);
+    await list.getByRole('button').tap();
+    await list.waitFor({state:'hidden'});
+    assert.equal(await map.locator('.mission-task[aria-pressed=true]').getAttribute('data-task'),running.id);
+    await page.getByRole('button',{name:'Highlight all tasks'}).tap();
+    await page.waitForFunction(()=>!document.querySelector('.mission-world')!.getAnimations().length);
+    const canvas=map.locator('.mission-canvas'),zoom=map.locator('.mission-map-zoom');
+    const surface=(await canvas.boundingBox())!,cx=surface.x+surface.width/2,y=surface.y+surface.height/2;
+    const beforePinch=Number.parseInt(await zoom.innerText());
+    const cdp=await context.newCDPSession(page);
+    const pair=(gap:number)=>[{x:cx-gap,y,id:0},{x:cx+gap,y,id:1}];
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:pair(34)});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:pair(48)});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await cdp.detach();
+    assert.ok(Number.parseInt(await zoom.innerText())>beforePinch,'pinch zooms on the canvas');
+    await page.getByRole('button',{name:'Focus selection',exact:true}).tap();
     await screenshot(page,screenshots,'mission-shared-task-graph-mobile.png');
     assert.equal(mutations,0);assert.deepEqual(errors,[]);
   }finally{await context.close();}

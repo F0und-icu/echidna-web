@@ -66,6 +66,8 @@ npm start -- --demo
 
 主控先设计子 Agent 的人格与工作方法，再选择模型和思考强度。子 Session 读取同一张图领取就绪任务，完成后汇报，保留人格与记忆继续接单。
 
+选择任务后，点 **Fit path** 看前置任务和后续依赖，点 **Inspect** 在大图或手机上打开详情。用 **List** 按状态筛选，点列表里的任务可回到地图定位。
+
 <p align="right"><sub>隔离离线示例 · <a href="docs/task-graph.md">任务图协议与验收记录 ↗</a> · <a href="docs/guide.md#command-map">调度与恢复 ↗</a></sub></p>
 
 <a id="workspace"></a>
@@ -76,7 +78,7 @@ npm start -- --demo
 
 对话、工具输出、发送的提示词和模型响应都可以查看。任务地图中的对话窗口可移动、放大，也能进入独立 Session 页面。
 
-按 **⌘K / Ctrl+K** 搜索页面和 Session。在对话标题旁点秒表查看本轮各阶段耗时，在 Requests 中可按编号、角色或状态筛选并切回 **Latest** 跟随最新请求。
+按 **⌘B / Ctrl+B** 隐藏或恢复侧栏，按 **⌘K / Ctrl+K** 搜索页面和 Session。在对话标题旁点秒表查看本轮各阶段耗时，在 Requests 中可按编号、角色或状态筛选并切回 **Latest** 跟随最新请求。
 
 <p align="right"><sub>隔离离线界面示例 · <a href="docs/guide.md#workspace">工作区 ↗</a> · <a href="docs/guide.md#models">模型选择 ↗</a></sub></p>
 

@@ -112,6 +112,8 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 ## 工作区
 
+**收放侧栏**　桌面端点击侧栏底部的双箭头可收成图标栏。点击顶栏左侧的侧栏图标或按 ⌘B / Ctrl+B 可完全隐藏侧栏，再次操作会恢复之前的宽度。浏览器记住桌面选择。手机上同一按钮打开抽屉，轻点遮罩或按 Esc 收起。
+
 **快速切换**　点击顶栏的放大镜，或按 ⌘K / Ctrl+K。输入页面名、会话标题或 Session ID，可用多个词缩小范围。按 ↑ / ↓ 选择、Enter 打开、Esc 取消。用键盘打开 Conversation 后可以直接续写草稿，打开 Requests 后可以直接筛选。
 
 **阅读与输入**　新布局默认进入阅读模式。点 **Edit layout** 后可以移动、缩放面板，已有布局沿用本地设置。向上翻阅对话时，可用 **Jump to latest** 回到底部。回复旁的复制按钮保留原始 Markdown，代码块有独立的复制按钮。Chat 中 Enter 发送、Shift+Enter 换行。Command Map 主控中 Enter 换行、⌘Enter / Ctrl+Enter 发送。
@@ -120,7 +122,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 **定位请求**　按编号、角色、状态或 ID 筛选，回车打开首条匹配记录。选中某次请求后页面会停留在该条记录。点击 **Latest** 清空筛选并继续跟随最新请求。用左右方向键在 **Sent** 和 **Response** 之间切换。
 
-工作台沿用系统的“减少动态效果”设置。开启后，切页、展开、弹窗和回到底部会直接显示结果。
+首次读取会话、请求和任务地图时，页面显示占位和状态文字。已有内容会保留到刷新完成。开启系统的“减少动态效果”后，等待提示保持静止，切页、按钮反馈、地图取景和图片显示都会跳过动画。
 
 | View | What you can do |
 | --- | --- |
@@ -256,23 +258,16 @@ the grid. On narrow screens the cards use a scrollable single column.
 Result files show their relative paths to distinguish repeated names, and
 JavaScript `.mjs` / `.cjs` results support text previews.
 
-Task Map combines the shared task graph with its reusable Session pool. Task
-cards show status, ownership, readiness and report checks in dependency-depth
-lanes. A hexagonal main Session, document-shaped reports and layered memory
-nodes retain the map's visual landmarks. Select a task to highlight upstream
-and downstream work and its eligible or owning children; select a Session to
-highlight its owned and eligible tasks. The inspector links prerequisites,
-dependants, the actual Attempt conversation and its report.
+任务按照依赖层级从左到右排列。罗盘标记主 Session，卡片显示负责人、就绪原因和报告检查结果。点任务可突出显示前置任务、后续依赖和对应的子 Session。点子 Session 可查看它已领取和可领取的任务。进度环按已验收的任务数计算，活动连线指向运行中的任务。
 
-Search tasks and use **Next** or Enter to visit matches. **Active** selects and
-centers current work; **Selection** locates the selected node. Large graphs
-open at a readable scale; **Fit overview** shows the whole mission. Drag the
-canvas or individual nodes, scroll or use zoom buttons. Wider canvases include
-a minimap for navigation. Arrow keys pan; `+` / `−` zoom, `0` fits and `F` focuses
-active work. Status highlighting uses icon buttons. Node positions, camera and
-the Session pool's horizontal scroll survive live refreshes. Arrangement is a
-browser view and does not change task assignments; displayed progress comes
-from actual states and acceptance, without estimated completion percentages.
+| 操作 | 使用方法 |
+| --- | --- |
+| 查看一条任务路径 | 选中任务或报告，点 **Fit path** 把关联任务放进视野。在最大化地图或手机上，点 **Inspect** 进入详情。 |
+| 查找和筛选 | 在 **Find a task** 输入任务标题、ID、目标或负责人。用 Enter / Shift+Enter 顺向或逆向定位。点 **List** 切换列表，可配合状态筛选。点一行回到图上，按 Esc 关闭列表。 |
+| 调整视野 | **Active** 定位当前工作，**Selection** 回到所选节点，**Fit** 显示整张图。大图默认聚焦到可读的卡片。可拖动画布、滚轮缩放或双指缩放。宽屏还可点击或拖动右下角小地图。 |
+| 键盘操作 | 聚焦画布后，按 `/` 搜索，方向键平移，`+` / `−` 缩放，`0` 查看全图，`F` 聚焦当前工作，`P` 查看所选路径。用 Tab 定位节点，按 Enter 或空格选中。 |
+
+可拖动节点调整位置，用 **Reset node positions** 恢复排列。实时刷新时保留手动视角、节点位置和子 Session 栏的滚动位置。移动节点只影响浏览器中的展示。任务详情可跳转到对应尝试的原始对话和报告。
 
 Session output uses the same conversation renderer as Overview: Markdown replies,
 grouped Activity, expandable commands, separate stdout/stderr and exit codes,
@@ -467,6 +462,8 @@ A dedicated vision model requires declared text, image and streaming support. JS
 语音和转写也可直接选择已验证预设模型。普通候选只显示服务目录中实际存在的媒体预设；**Advanced** 保留连接、能力映射、自定义 ID 和完整目录搜索。完整目录里的文字模型不会被当成普通图片候选。目录复用五分钟缓存，**Refresh models** 可刷新；异步加载、刷新或保存失败会保留草稿与焦点。配置仍沿保存、排队、原生确认流程生效，未确认的修改不能视为已经应用。
 
 Chat 和 Command Map 主控输入框都支持选择、粘贴、拖入一张 PNG/JPEG；启用转写后也可附加音频。每次最多一个文件，图片上限 32 MiB、音频上限 25 MiB，发送前可预览和移除。主控忙碌时，附件与文字一起等待下一个输入边界。成功持久化的图片、语音和转写文字直接显示在对话中，无需展开 Activity；音频播放不会因普通轮询重置。重开会话继续读取原生保留的媒体；图片可打开原图，媒体均有下载入口。浏览器不支持的音频格式可下载原件。
+
+收到图像生成或编辑的开始事件后，对话里会出现等待画框。图片载入前先按 16∶9 预留空间，解码后按原比例显示。点击图片可打开原图。如果预览失败，点 **Retry** 只会重新读取该图片，不会重新提交生成或编辑任务。
 
 Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径，以及 `artifact:ID` 引用。项目文件按实际内容缓存；原生 Artifact 按会话归属和内容 hash 验证。外部图片由浏览器直接读取，失效或不可达的地址仍可能无法显示。
 

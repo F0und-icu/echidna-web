@@ -1,7 +1,7 @@
 import type {GuidanceCatalog, GuidanceDocument, GuidanceEntry, GuidanceGroup, OperatingGuide} from '../../shared/guidance.js';
 import type {AgentReload} from '../../shared/workbench.js';
 import {api} from '../api.js';
-import {at, icon, node, revealPaperContent} from '../dom.js';
+import {at, icon, node, revealPaperContent, waitMark} from '../dom.js';
 import {renderMarkdown} from './markdown.js';
 
 const sections = {persona:'Persona', work:'Work', methods:'Methods', domains:'Domains', phases:'Phases', rules:'Rules'} satisfies Record<GuidanceGroup, string>;
@@ -127,7 +127,7 @@ export function setupGuidance(root: HTMLElement) {
     title.textContent = 'Operating guide';
     path.textContent = 'Current platform guidance · not a historical request or loaded Agent instructions.';
     status.classList.remove('editor-saved');
-    status.textContent = 'Reading platform guidance…';
+    status.replaceChildren(waitMark(),'Reading platform guidance…');
     fileMenu();
     controls();
     try {
@@ -162,7 +162,7 @@ export function setupGuidance(root: HTMLElement) {
     path.textContent = file.path;
     fileMenu();
     status.classList.remove('editor-saved');
-    status.textContent = 'Reading file…';
+    status.replaceChildren(waitMark(),'Reading file…');
     controls();
     try {
       const draft = drafts.get(draftKey(file.id));
@@ -209,7 +209,7 @@ export function setupGuidance(root: HTMLElement) {
       base = undefined;
       controls();
       status.classList.remove('editor-saved');
-      status.textContent = 'Reading agent definition…';
+      status.replaceChildren(waitMark(),'Reading agent definition…');
     }
     try {
       const next = await api<GuidanceCatalog>('/api/guidance?session=' + encodeURIComponent(session));
@@ -310,7 +310,7 @@ export function setupGuidance(root: HTMLElement) {
     let focusEdit = false;
     saving = true;
     controls();
-    status.textContent = 'Saving…';
+    status.replaceChildren(waitMark(),'Saving…');
     try {
       const saved = await api<GuidanceDocument>(fileUrl(base.id), 'PUT', {session, text:draft.value.replaceAll('\n', newline), revision:base.revision});
       if (drafts.get(key) === draft) drafts.delete(key);

@@ -13,6 +13,8 @@ const names = [...panels.keys()];
 const title = (id: string) => panels.get(id)!.querySelector("h2")!.textContent!;
 const compact = matchMedia("(max-width: 960px)");
 const drawer = matchMedia("(max-width: 760px)");
+const sidebarToggle=byId<HTMLButtonElement>('show-sidebar');
+const sidebarShortcut=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘B':'Ctrl+B';
 
 function announce(message: string, visible = false) {
   const feedback = byId("layout-feedback");
@@ -74,16 +76,24 @@ function setPicker(open: boolean) {
   byId("add-panel").setAttribute("aria-expanded", String(open));
 }
 
+function sidebarControls() {
+  const visible=drawer.matches?document.body.classList.contains('sidebar-open'):!layout.sidebarHidden;
+  const label=visible?'Hide sidebar':drawer.matches?'Open sidebar':'Show sidebar';
+  sidebarToggle.title=label+' ('+sidebarShortcut+')';
+  sidebarToggle.setAttribute('aria-label',label);
+  sidebarToggle.setAttribute('aria-expanded',String(visible));
+  byId('sidebar').inert=!visible;
+  byId('collapse-sidebar').setAttribute('aria-expanded',String(drawer.matches?visible:!layout.collapsed));
+}
+
 function setDrawer(open: boolean) {
   const sidebar = byId("sidebar");
   const focusWasInSidebar = sidebar.contains(document.activeElement);
   if (open) document.body.classList.add("drawer-interacted");
   document.body.classList.toggle("sidebar-open", open);
-  sidebar.inert = drawer.matches && !open;
   main.inert = open;
   byId("drawer-scrim").hidden = !open;
-  byId("show-sidebar").setAttribute("aria-expanded", String(open));
-  byId("collapse-sidebar").setAttribute("aria-expanded", String(drawer.matches ? open : !layout.collapsed));
+  sidebarControls();
   if (!open && drawer.matches && focusWasInSidebar) byId("show-sidebar").focus();
 }
 
@@ -104,6 +114,8 @@ function render() {
   byId("workspace-panels").hidden = Boolean(page);
   for (const [name, surface] of pages) surface.hidden = page !== name;
   document.body.classList.toggle("sidebar-collapsed", layout.collapsed);
+  document.body.classList.toggle("sidebar-hidden", layout.sidebarHidden);
+  sidebarControls();
   const pageTitle = page ? byId("sidebar").querySelector<HTMLElement>(`[data-view="${page}"]`)!.title :
     focusView ? title(focusView) : "Session workspace";
   byId("workspace-title").textContent = pageTitle;
@@ -117,7 +129,6 @@ function render() {
   const collapseLabel = drawer.matches ? "Close sidebar" : layout.collapsed ? "Expand sidebar" : "Collapse sidebar";
   collapseButton.title = collapseLabel;
   collapseButton.setAttribute("aria-label", collapseLabel);
-  collapseButton.setAttribute("aria-expanded", String(drawer.matches ? document.body.classList.contains("sidebar-open") : !layout.collapsed));
   collapseButton.querySelector("span")!.textContent = collapseLabel;
   document.querySelectorAll<HTMLElement>(".workspace-nav > [data-view]").forEach(button => {
     if(button.dataset.missionView)return;
@@ -178,7 +189,7 @@ function view(id: string | null, origin?: HTMLElement, fromHistory = false, dest
   const target = page || (previousPage && !id) ? byId("workspace-title") :
     id ? panels.get(id)!.querySelector<HTMLButtonElement>(".expand-panel")! : focusReturn;
   if (target?.checkVisibility()) target.focus({preventScroll:target.id === "workspace-title"});
-  else if (!id) (drawer.matches ? byId("show-sidebar") : byId("overview-link")).focus();
+  else if (!id) (drawer.matches || layout.sidebarHidden ? sidebarToggle : byId("overview-link")).focus();
 }
 
 export function showConversation() { view('conversation'); }
@@ -234,7 +245,7 @@ byId("empty-add").addEventListener("click", () => {
   byId("panel-options").querySelector("input")!.focus();
 });
 byId("reset-layout").addEventListener("click", () => {
-  layout = { ...defaultLayout(names), collapsed: layout.collapsed, editing: layout.editing };
+  layout = { ...defaultLayout(names), collapsed: layout.collapsed, sidebarHidden: layout.sidebarHidden, editing: layout.editing };
   selected = names[0];
   setPicker(false);
   render();
@@ -254,29 +265,29 @@ byId('sidebar').querySelector<HTMLElement>('.workspace-nav')!.addEventListener("
     view(item.dataset.view === "overview" ? null : item.dataset.view!, item, false, destination);
 });
 window.addEventListener("popstate", () => view(locationView(), undefined, true));
-byId("collapse-sidebar").addEventListener("click", () => {
-  if (drawer.matches) {
-    setDrawer(false);
-    byId("show-sidebar").focus();
-  } else {
-    const left=main.getBoundingClientRect().left;
-    layout.collapsed = !layout.collapsed;
-    render();
-    // Lay out the conversation once at its new width. Sliding the surface
-    // avoids wrapping text and resizing the task map on every frame.
-    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
-      const offset=left-byId('sidebar').getBoundingClientRect().right;
-      main.animate({translate:[offset+'px 0','0 0'],zIndex:['6','6']},
-        {duration:190,easing:'cubic-bezier(.2,.8,.2,1)'});
-    }
-    saveLayout();
+function changeSidebar(key:'collapsed'|'sidebarHidden') {
+  const left=main.getBoundingClientRect().left;
+  if(byId('sidebar').contains(document.activeElement)&&key==='sidebarHidden')sidebarToggle.focus();
+  layout[key]=!layout[key];
+  render();
+  // Lay out text and the map once at the new width, then move only the surface.
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+    main.animate({translate:[(left-main.offsetLeft)+'px 0','0 0'],zIndex:['6','6']},
+      {duration:215,easing:'cubic-bezier(.2,.8,.2,1)'});
   }
+  saveLayout();
+}
+byId("collapse-sidebar").addEventListener("click", () => {
+  if (drawer.matches) setDrawer(false);
+  else changeSidebar('collapsed');
 });
-byId("show-sidebar").addEventListener("click", () => {
-  setDrawer(true);
-  const currentLink = byId("sidebar").querySelector<HTMLElement>('.workspace-nav [aria-current="page"]');
-  (currentLink ?? byId("overview-link")).focus();
-});
+function toggleSidebar() {
+  if(!drawer.matches)return changeSidebar('sidebarHidden');
+  const open=!document.body.classList.contains('sidebar-open');
+  setDrawer(open);
+  if(open)(byId('sidebar').querySelector<HTMLElement>('.workspace-nav [aria-current="page"]')??byId('overview-link')).focus();
+}
+sidebarToggle.onclick=toggleSidebar;
 byId("drawer-scrim").addEventListener("click", () => {
   setDrawer(false);
   byId("show-sidebar").focus();
@@ -292,6 +303,12 @@ document.addEventListener("pointerdown", event => {
   if (event.target instanceof Element && !event.target.closest(".panel-picker-wrap, #empty-add")) setPicker(false);
 });
 document.addEventListener("keydown", event => {
+  if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='b'){
+    if(event.isComposing||event.keyCode===229||event.defaultPrevented||document.querySelector('dialog:modal,:popover-open'))return;
+    event.preventDefault();
+    if(!event.repeat)toggleSidebar();
+    return;
+  }
   if (event.key === "Escape") {
     if (document.querySelector(":popover-open, dialog:modal")) return;
     if (!byId("panel-picker").hidden) { setPicker(false); byId("add-panel").focus(); }
@@ -308,3 +325,13 @@ drawer.addEventListener("change", () => {
 setDrawer(false);
 render();
 setupQuickSwitch();
+
+// Capture before a click disables the control. The action itself never waits.
+document.addEventListener('click',event=>{
+  if(!(event.target instanceof Element)||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const button=event.target.closest('button:enabled:not(.resize-panel,.move-panel,#drawer-scrim),.workspace-nav a,.billing-views a');
+  if(!button)return;
+  // Keep hit targets and popup anchors stationary, including Copy → Copied.
+  button.animate({boxShadow:['inset 0 0 0 1.5px #428e7873','inset 0 0 0 1px #428e7800']},{duration:260,easing:'ease-out'});
+  button.querySelector(':scope > svg')?.animate({scale:[.82,1.1,1]},{duration:220,easing:'cubic-bezier(.2,.7,.35,1)'});
+},true);

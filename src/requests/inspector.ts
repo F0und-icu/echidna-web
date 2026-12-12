@@ -1,6 +1,6 @@
 import type {WorkspaceState, RequestDetail} from '../../shared/workbench.js';
 import {promptMessages, responseMessages, responseText, type PromptMessage} from './prompt.js';
-import {at, icon, node, readable, revealPaperContent} from '../dom.js';
+import {at, icon, node, readable, revealPaperContent, waitMark, loadingPreview} from '../dom.js';
 import {api} from '../api.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 
@@ -28,6 +28,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
   let sentView=at('.request-sent-view',requests),responseView=at('.request-response-view',requests);
   const requestError=at('.request-error',requests);
   const emptyRequests = at('.panel-hint', reqList);
+  emptyRequests.hidden=true;
   const filter=at<HTMLInputElement>('.request-controls input',requests),latest=at<HTMLButtonElement>('.request-latest',requests);
   filter.parentElement!.prepend(icon('search'));
   const rows=new Map<string,HTMLButtonElement>();
@@ -92,10 +93,13 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     }
     reqData.scrollTop=top;
   }
-  function clearDetail(hint:string) {
+  function clearDetail(loading=false) {
     requestError.hidden=true;requestError.replaceChildren();
-    detail=undefined;rendered.clear();sentView.replaceChildren(node('p','panel-hint',hint));
-    responseView.replaceChildren(node('p','panel-hint','Select a request to inspect its captured response.'));
+    detail=undefined;rendered.clear();
+    for(const target of [sentView,responseView]){
+      const select=target===sentView?'Select a request to inspect its captured content.':'Select a request to inspect its captured response.';
+      target.replaceChildren(loading?loadingPreview('Reading captured request…'):node('p','panel-hint',select));
+    }
     scroll.sent=scroll.response=0;reqData.scrollTop=0;updateCopy();
   }
   function renderDetail(next:RequestDetail) {
@@ -119,7 +123,10 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     const responseNote=operation?'Operation state: '+operation.phase+'. '+(operation.phase==='unknown'?'Remote effect is unknown; no automatic retry.':'Only returned response fields are shown.'):
       next.responses.length?responseState+'Observed response events only; tool calls do not establish execution or committed history.':
       responseState+(next.state==='started'?'Waiting for response observations; none recorded yet.':'No response was observed for this sample.');
-    if(status.textContent!==responseNote)status.textContent=responseNote;
+    if(status.textContent!==responseNote){
+      status.textContent=responseNote;
+      if(!operation&&next.state==='started'&&!next.responses.length)status.prepend(waitMark());
+    }
     const operationBlocks:PromptMessage[]=operation?[
       ...(operation.error?[{key:'operation-error',role:'Operation error',text:operation.error,format:'text' as const,folded:false}]:[]),
       {key:'operation-response',role:'Operation response',text:operation.response===null?'No response was observed.':JSON.stringify(operation.response,null,2),format:operation.response?'json':'text',folded:false}]:[];
@@ -179,7 +186,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       return;
     }
     if(retained.size===4)retained.delete(retained.keys().next().value!);
-    if(changed||!detail){selectViews();clearDetail(req?'Reading captured request…':'Select a request to inspect its captured content.');}
+    if(changed||!detail){selectViews();clearDetail(!!req);}
     if (!req) return;
     try {
       const next = await (source ? source.read(req.id) : api<RequestDetail>('/api/request?id=' + encodeURIComponent(req.id)));
@@ -193,7 +200,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       }
     } catch (err) {
       if(serial!==detailSerial)return;
-      clearDetail('');sentView.replaceChildren();responseView.replaceChildren();
+      selectViews();
       const button=node('button','small-button request-retry','Retry');
       button.onclick=()=>{requestKey='';void selectRequest(selectedId);};
       requestError.hidden=false;requestError.append(node('p','panel-hint',err instanceof Error?err.message:String(err)),button);
@@ -205,7 +212,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     // A source/Session switch discards its views, including worker-local IDs.
     if (switched) {
       retained.clear();rows.clear();reqList.replaceChildren(emptyRequests);filter.value='';
-      followLatest=true;selectedId=undefined;requestKey='';clearDetail('Reading captured requests…');
+      followLatest=true;selectedId=undefined;requestKey='';clearDetail();
     }
     const current=new Set(state.requests.map(keyFor));
     for(const key of retained.keys())if(!current.has(key))retained.delete(key);
@@ -238,6 +245,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     latest.setAttribute('aria-pressed',String(followLatest));
     void selectRequest(followLatest?state.requests.at(-1)?.id:selectedId);
   }
+  latest.disabled=true;
   latest.onclick=()=>{
     followLatest=filter.value!==''||!followLatest;
     latest.setAttribute('aria-pressed',String(followLatest));
@@ -283,6 +291,6 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       if(copyText()===current){window.clearTimeout(copyTimer);copyBtn.classList.add('copied');copyLabel.textContent='Copied';copyTimer=window.setTimeout(resetCopy,1800);}
     } catch (err) {showError(err);}
   };
-  clearDetail('Select a request to inspect its captured content.');
+  clearDetail(true);
   return Object.assign(renderRequests,{hide(){rememberSentSizes();scroll[view]=reqData.scrollTop;detailSerial++;requestKey='';resetCopy();}});
 }
