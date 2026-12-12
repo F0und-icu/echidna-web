@@ -21,7 +21,7 @@ const storageKey = "echidna.workspace.layout.v1";
 export const defaultLayout = (names: readonly string[]): Layout => ({
   order: [...names], visible: [...names], columns: [53, 52], row: 51,
   soloWidths: [100, 100], soloHeight: 100, sizes: {}, compactSizes: {}, canvas: {}, compactCanvas: {},
-  editing: true, collapsed: false
+  editing: false, collapsed: false
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {

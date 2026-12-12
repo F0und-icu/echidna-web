@@ -28,24 +28,26 @@ export function startChat(binary: string, project: string, config: string, resum
   return spawn(binary, args, {cwd:project, env:{...process.env, NO_PROXY:bypass, no_proxy:bypass}, detached:true, stdio:'pipe'});
 }
 
-export async function* lines(stream: Readable, framed: boolean): AsyncGenerator<string> {
+export async function* lines(stream: Readable, framed: boolean) {
   const decoder = new TextDecoder('utf-8', {fatal:framed});
   let pending: Buffer[] = [];
   for await (const chunk of stream.iterator({destroyOnReturn:false})) {
     const bytes: Buffer = chunk;
     let start = 0;
-    for (let end = bytes.indexOf(10); end >= 0; end = bytes.indexOf(10, start)) {
+    let end = bytes.indexOf(10);
+    while (end >= 0) {
       pending.push(bytes.subarray(start, end));
       const line = decoder.decode(pending.length === 1 ? pending[0] : Buffer.concat(pending));
       pending = [];
       start = end + 1;
-      yield line;
+      end = bytes.indexOf(10, start);
+      yield {line, last:end < 0};
     }
     if (start < bytes.length) pending.push(bytes.subarray(start));
   }
   if (pending.length) {
     if (framed) throw new Error('Incomplete final JSONL display frame.');
-    yield decoder.decode(Buffer.concat(pending));
+    yield {line:decoder.decode(Buffer.concat(pending)),last:true};
   }
 }
 

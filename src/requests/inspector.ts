@@ -1,6 +1,6 @@
 import type {WorkspaceState, RequestDetail} from '../../shared/workbench.js';
 import {promptMessages, responseMessages, responseText, type PromptMessage} from './prompt.js';
-import {at, node, readable} from '../dom.js';
+import {at, icon, node, readable, revealPaperContent} from '../dom.js';
 import {api} from '../api.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 
@@ -16,7 +16,10 @@ interface RequestSource {
 export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>void,source?:RequestSource) {
   let state: RequestState;
   requests.innerHTML = `
-    <div class="request-sidebar"><h3>Requests</h3><div class="request-list" aria-label="Requests, newest first"><p class="panel-hint">No requests yet.</p></div></div>
+    <div class="request-sidebar">
+      <div class="request-controls"><label><input type="search" placeholder="Filter requests" aria-label="Filter requests" title="Find by number, role, status or ID"></label>
+      <button type="button" class="request-latest" aria-label="Follow latest request" title="Follow latest request" aria-pressed="true">Latest</button></div>
+      <div class="request-list" aria-label="Requests, newest first"><p class="panel-hint">No requests yet.</p></div></div>
     <div class="request-detail"><div class="request-toolbar"><div class="request-tabs" role="tablist" aria-label="Captured request and response">
     <button type="button" role="tab" data-view="sent" aria-selected="true">Sent</button><button type="button" role="tab" data-view="response" aria-selected="false">Response</button></div>
     <button type="button" class="small-button request-copy" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M7 4H4v13h10v-3M7 2h6l3 3v9H7z"/><path class="copy-check" d="m3.5 10 4.25 4.25 8.75-9"/></svg><span aria-live="polite">Copy</span></button></div>
@@ -25,6 +28,9 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
   let sentView=at('.request-sent-view',requests),responseView=at('.request-response-view',requests);
   const requestError=at('.request-error',requests);
   const emptyRequests = at('.panel-hint', reqList);
+  const filter=at<HTMLInputElement>('.request-controls input',requests),latest=at<HTMLButtonElement>('.request-latest',requests);
+  filter.parentElement!.prepend(icon('search'));
+  const rows=new Map<string,HTMLButtonElement>();
   const copyBtn = at<HTMLButtonElement>('.request-copy', requests), copyLabel = at('span', copyBtn);
   let selectedId: string | undefined, followLatest = true, requestKey = '', detailSerial = 0;
   let detail:RequestDetail|undefined,view:'sent'|'response'='sent',copyTimer:number|undefined;
@@ -41,7 +47,10 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     copyLabel.textContent='Copy';
   }
   function copyText() {return detail?(view==='sent'?detail.body??'':detail.operation?JSON.stringify({phase:detail.operation.phase,response:detail.operation.response,error:detail.operation.error},null,2):responseText(detail.responses)):'';}
-  function updateCopy() {copyBtn.disabled=!copyText();resetCopy();}
+  function updateCopy() {
+    copyBtn.disabled=!detail||(view==='sent'?!detail.body:!responseView.querySelector('.prompt-message'));
+    resetCopy();
+  }
 
   // Markdown nodes change while deltas arrive. Retain text offsets in the same
   // observation so a streamed revision does not discard the user's selection.
@@ -90,7 +99,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     scroll.sent=scroll.response=0;reqData.scrollTop=0;updateCopy();
   }
   function renderDetail(next:RequestDetail) {
-    const first=!detail;detail=next;
+    const first=!detail,bodyChanged=detail?.body!==next.body;detail=next;
     if(first){sentView.replaceChildren();responseView.replaceChildren();}
     let metadata=sentView.querySelector<HTMLElement>('.request-capture');
     if(!metadata){metadata=node('div','request-capture');sentView.prepend(metadata);}
@@ -101,7 +110,8 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       : next.body===null?(source?.missingBody??'The CLI recorded this sample without captured sent content. Conversation text is not used to reconstruct it.')
       : 'Historical captured request body. Native capture metadata and response observations are unavailable.';
     if(metadata.textContent!==note)metadata.textContent=note;
-    renderBlocks(sentView,operation?[{key:'operation-request',role:'Operation request',text:next.body??'No request observation was retained.',format:next.body?'json':'text',folded:false}]:promptMessages(next.body),'sent:');
+    // Streaming response revisions usually share the entire sent prompt.
+    if(bodyChanged)renderBlocks(sentView,operation?[{key:'operation-request',role:'Operation request',text:next.body??'No request observation was retained.',format:next.body?'json':'text',folded:false}]:promptMessages(next.body),'sent:');
     let status=responseView.querySelector<HTMLElement>('.request-response-status');
     if(!status){status=node('p','panel-hint request-response-status');responseView.prepend(status);}
     const responseState='Recorded sample state: '+next.state+'. '+(next.state==='unknown'
@@ -115,8 +125,17 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       {key:'operation-response',role:'Operation response',text:operation.response===null?'No response was observed.':JSON.stringify(operation.response,null,2),format:operation.response?'json':'text',folded:false}]:[];
     renderBlocks(responseView,operation?operationBlocks:responseMessages(next.responses),'response:');updateCopy();
   }
-  function markRequest() {
-    for (const btn of reqList.querySelectorAll('button')) btn.setAttribute('aria-pressed', String(btn.dataset.id === selectedId));
+  function filterRows() {
+    const words=filter.value.toLocaleLowerCase().trim().split(/\s+/);
+    let count=0;
+    for(const button of rows.values()){
+      const text=(button.title+' '+button.firstElementChild!.textContent).toLocaleLowerCase();
+      const match=words.every(word=>text.includes(word));
+      if(button.hidden===match)button.hidden=!match;
+      if(match)count++;
+    }
+    emptyRequests.hidden=count>0;
+    if(!count)emptyRequests.textContent=rows.size?'No matching requests.':'No requests yet.';
   }
   function rememberSentSizes() {
     if(sentView.hidden||!reqData.checkVisibility())return;
@@ -143,7 +162,11 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
   }
   async function selectRequest(id: string | undefined) {
     const changed=selectedId!==id;
-    selectedId = id;markRequest();
+    if(changed){
+      if(selectedId)rows.get(selectedId)?.setAttribute('aria-pressed','false');
+      selectedId=id;
+      if(id)rows.get(id)!.setAttribute('aria-pressed','true');
+    }
     const req = state.requests.find(r => r.id === id);
     const key = keyFor(req);
     if (requestKey === key) return;
@@ -151,7 +174,9 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     const serial = ++detailSerial;
     const cached=retained.get(key);
     if(cached){
-      retained.delete(key);retained.set(key,cached);selectViews(cached);return;
+      retained.delete(key);retained.set(key,cached);selectViews(cached);
+      if(changed)revealPaperContent(view==='sent'?sentView:responseView);
+      return;
     }
     if(retained.size===4)retained.delete(retained.keys().next().value!);
     if(changed||!detail){selectViews();clearDetail(req?'Reading captured request…':'Select a request to inspect its captured content.');}
@@ -160,6 +185,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
       const next = await (source ? source.read(req.id) : api<RequestDetail>('/api/request?id=' + encodeURIComponent(req.id)));
       if (serial !== detailSerial) return;
       renderDetail(next);
+      if(changed)revealPaperContent(view==='sent'?sentView:responseView);
       // A response may be newer than the list that initiated it. Only retain
       // the exact listed revision; the next list observation revalidates it.
       if(keyFor(next)===key){
@@ -177,37 +203,78 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
     state = next;
     if (!changed) return;
     // A source/Session switch discards its views, including worker-local IDs.
-    if (switched) {retained.clear();followLatest=true;selectedId=undefined;requestKey='';clearDetail('Reading captured requests…');}
+    if (switched) {
+      retained.clear();rows.clear();reqList.replaceChildren(emptyRequests);filter.value='';
+      followLatest=true;selectedId=undefined;requestKey='';clearDetail('Reading captured requests…');
+    }
     const current=new Set(state.requests.map(keyFor));
     for(const key of retained.keys())if(!current.has(key))retained.delete(key);
-    const existing = new Map(Array.from(reqList.querySelectorAll('button'), btn => [btn.dataset.id, btn]));
-    emptyRequests.hidden = !!state.requests.length;
+    const removed = new Set(rows.keys());
+    let listChanged=switched;
     let nextRow = emptyRequests;
     for (const [i, req] of state.requests.entries()) {
-      let btn = existing.get(req.id);
-      if (btn) existing.delete(req.id);
-      else {
+      removed.delete(req.id);
+      let btn = rows.get(req.id);
+      if (!btn) {
         btn = node('button', 'request-item');btn.type = 'button';btn.dataset.id = req.id;
-        btn.append(node('code', '', '#' + String(i + 1).padStart(3, '0')), node('span', '', readable(req.role)), node('time', '', timeLabel(req.time)));
+        btn.setAttribute('aria-pressed','false');
+        btn.append(node('code'), node('span', '', readable(req.role)), node('time', '', timeLabel(req.time)));
+        rows.set(req.id,btn);
       }
-      btn.title = [req.id, readable(req.role), req.state].filter(Boolean).join(' · ');
+      const number='#'+String(i+1).padStart(3,'0');
+      if(btn.firstElementChild!.textContent!==number){btn.firstElementChild!.textContent=number;listChanged=true;}
+      if(btn.dataset.state!==req.state){
+        btn.dataset.state=req.state;
+        btn.title = [req.id, readable(req.role), req.state].filter(Boolean).join(' · ');
+        listChanged=true;
+      }
       if (btn.nextElementSibling !== nextRow) reqList.insertBefore(btn, nextRow);
       nextRow = btn;
     }
-    for (const removed of existing.values()) removed.remove();
-    const id=followLatest||!state.requests.some(r=>r.id===selectedId)?state.requests.at(-1)?.id:selectedId;
-    void selectRequest(id);
+    for (const id of removed){rows.get(id)!.remove();rows.delete(id);}
+    if(listChanged||removed.size)filterRows();
+    if(!selectedId||!rows.has(selectedId))followLatest=true;
+    latest.disabled=!rows.size;
+    latest.setAttribute('aria-pressed',String(followLatest));
+    void selectRequest(followLatest?state.requests.at(-1)?.id:selectedId);
   }
+  latest.onclick=()=>{
+    followLatest=filter.value!==''||!followLatest;
+    latest.setAttribute('aria-pressed',String(followLatest));
+    if(!followLatest)return;
+    filter.value='';filterRows();reqList.scrollTo(0,0);
+    void selectRequest(state.requests.at(-1)!.id);
+  };
+  filter.oninput=filterRows;
+  filter.onkeydown=event=>{
+    if(event.isComposing||event.keyCode===229)return;
+    if(event.key==='Escape'&&filter.value){
+      event.stopPropagation();event.preventDefault();filter.value='';filterRows();
+    }else if(event.key==='Enter'||event.key==='ArrowDown'){
+      event.preventDefault();
+      const first=reqList.querySelector<HTMLButtonElement>('button:not([hidden])');
+      first?.focus();
+      if(event.key==='Enter')first?.click();
+    }
+  };
   reqList.onclick = event => {
     const btn = event.target instanceof Element && event.target.closest('button');
     if (!btn) return;
-    followLatest = false;void selectRequest(btn.dataset.id);
+    followLatest = false;latest.setAttribute('aria-pressed','false');void selectRequest(btn.dataset.id);
   };
   for(const tab of requests.querySelectorAll<HTMLButtonElement>('[data-view]'))tab.onclick=()=>{
+    if(tab.dataset.view===view)return;
     rememberSentSizes();scroll[view]=reqData.scrollTop;view=tab.dataset.view as typeof view;
     sentView.hidden=view!=='sent';responseView.hidden=view!=='response';reqData.scrollTop=scroll[view];
     for(const button of requests.querySelectorAll('[data-view]'))button.setAttribute('aria-selected',String(button===tab));
+    revealPaperContent(view==='sent'?sentView:responseView);
     updateCopy();
+  };
+  at('.request-tabs',requests).onkeydown=event=>{
+    if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+    event.preventDefault();
+    const tab=at<HTMLButtonElement>('[role=tab][aria-selected=false]',requests);
+    tab.focus();tab.click();
   };
   copyBtn.onclick = async () => {
     const current=copyText();

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import type {ActivityMessage, ChatMessage, ConversationCursor, Message, SummaryMessage, ToolFrame} from '../../shared/conversation.js';
+import type {ActivityMessage, ChatMessage, ConversationCursor, Message, SummaryMessage, TimingPoint, ToolFrame} from '../../shared/conversation.js';
 import {BadRequest} from '../errors.js';
 import type {MediaReference} from '../../shared/media.js';
 
@@ -8,7 +8,9 @@ const now = () => new Date().toISOString();
 /** Transient observations for this CLI session. Exported CLI history stays authoritative. */
 export class TurnDisplay {
   readonly messages: Message[];
-  private readonly id=randomUUID();
+  private id=randomUUID();
+  private published=0;
+  private checkpoints=new Map<string,TimingPoint>();
   private samples = new Map<string, {message:ActivityMessage;index:number}>();
   private reasoningPart?: {key:object;message:SummaryMessage;index:number};
   private primary?: ActivityMessage;
@@ -27,8 +29,26 @@ export class TurnDisplay {
     if(this.reasoningPart&&this.reasoningPart.message===this.messages.at(-1))stable=Math.min(stable,this.reasoningPart.index);
     const start=cursor?.id===this.id?cursor.after:0;
     if(start>stable)throw new BadRequest('Conversation cursor extends beyond the stable history.');
-    return {messages:this.messages.slice(start),conversation:{id:this.id,start,stable,total:this.messages.length}};
+    this.published=stable;
+    return {messages:this.messages.slice(start),timings:this.timings,conversation:{id:this.id,start,stable,total:this.messages.length}};
   }
+
+  // Media references and structured tool results can follow their first preview.
+  // A browser that already retained the preview needs a new cursor in that case.
+  private revising(message:Message) {
+    if(this.messages.lastIndexOf(message)<this.published){
+      this.id=randomUUID();
+      this.published=0;
+    }
+  }
+
+  timing(point:TimingPoint) {
+    // Multiple steps can reach the same checkpoint. Show its most recent observation.
+    this.checkpoints.delete(point.phase);
+    this.checkpoints.set(point.phase,point);
+  }
+
+  get timings() { return this.checkpoints.size?[...this.checkpoints.values()]:undefined; }
 
   system(text: string, state: string | null = null) {
     this.activity={role:'system', text, state, time:now()};
@@ -36,6 +56,7 @@ export class TurnDisplay {
   }
 
   user(text: string, imageName?: string) {
+    this.checkpoints.clear();
     this.messages.push({role:'user', text, time:now(), state:null, image_name:imageName});
   }
 
@@ -46,12 +67,18 @@ export class TurnDisplay {
       message={role:'assistant',text:'',time:now(),state:null};this.messages.push(message);
     }
     if(!message)throw new Error('Native media has no matching conversation item.');
-    if(!message.media?.some(item=>item.artifact_id===reference.artifact_id))message.media=[...(message.media??[]),reference];
+    if(!message.media?.some(item=>item.artifact_id===reference.artifact_id)){
+      this.revising(message);
+      message.media=[...(message.media??[]),reference];
+    }
   }
 
   result(frame:ToolFrame) {
     const existing=this.messages.findLast((row):row is ToolFrame=>row.role==='tool'&&row.call_id===frame.call_id&&row.stage==='recorded');
-    if(existing)Object.assign(existing,frame);else this.messages.push(frame);
+    if(existing){
+      this.revising(existing);
+      Object.assign(existing,frame);
+    }else this.messages.push(frame);
   }
 
   reasoning(key: object, text: string, role: SummaryMessage['role']) {

@@ -77,6 +77,49 @@ test('paste refusal never submits its body, and unavailable capture records only
   assert.equal(archive.request('fixture',requests[2].id).state,'unknown');
 });
 
+test('a pipe burst preserves ordered fragments, interleaved requests and the valid prefix before malformed JSON',async t=>{
+  const {runtime,archive,wait}=fake(t,[
+    'const rows=[];const output=(type,data)=>rows.push(JSON.stringify({v:1,type,...data}));',
+    'const a={role:"primary",request_id:1},b={role:"vision",request_id:2};',
+    'for(const req of [a,b])output("sample",{...req,state:"started"});',
+    'for(let i=0;i<80;i++){',
+    'output("model_response",{...a,kind:"text_delta",text:"句"+i});',
+    'output("assistant_delta",{text:"句"+i});',
+    'if(i===11)output("model_response",{...b,kind:"text_delta",text:"Image"});',
+    'output("model_log",{text:"log"});}',
+    'process.stdout.write(rows.join("\\n")+"\\n{broken\\n");',
+  ].join('\n'));
+  const batches=[],save=archive.observeResponses.bind(archive);
+  archive.observeResponses=(session,id,events)=>{batches.push(events.length);save(session,id,events);};
+  await runtime.switch(null);await runtime.send('Read');
+  await wait(()=>!runtime.active&&runtime.state().requests[0]?.state==='unknown');
+  const state=runtime.state(),[primary,vision]=state.requests.map(row=>archive.request('fixture',row.id));
+  const expected=Array.from({length:80},(_,i)=>'句'+i);
+  assert.deepEqual(primary.responses.map(event=>event.text),expected);
+  assert.equal(primary.detail_revision,80);
+  assert.equal(state.messages.find(row=>row.role==='assistant').text,expected.join(''));
+  assert.deepEqual(vision.responses,[{kind:'text_delta',text:'Image'}]);
+  assert.ok(batches.some(count=>count>1));
+  assert.ok(state.messages.some(row=>row.state==='error'&&row.text.includes('Cannot read Echidna display')));
+});
+
+test('timing follows the current input, retaining only the last occurrence of a repeated step',async t=>{
+  const {runtime,wait}=fake(t,[
+    'if(line==="First"){',
+    'for(const [phase,stage_ms,turn_ms] of [["context_refresh",3,3],["primary_request_ready",20,23],["first_assistant_text",12,35],["primary_request_ready",19,54],["primary_turn_settled",10,64]])',
+    'emit("timing",{phase,stage_ms,turn_ms});}',
+    'emit("turn",{state:"completed"});',
+  ].join('\n'));
+  await runtime.switch(null);
+  await runtime.record({v:1,type:'timing',phase:'resume_discovery',stage_ms:1,turn_ms:1},'fixture');
+  assert.equal(runtime.state().timings,undefined);
+  await runtime.send('First');await wait();
+  assert.deepEqual(runtime.conversation(null).timings.map(t=>t.turn_ms),[3,35,54,64]);
+  assert.deepEqual(runtime.state().timings,runtime.conversation(null).timings);
+  await runtime.send('Second');await wait();
+  assert.equal(runtime.state().timings,undefined);
+});
+
 test('child exit marks active request outcomes unknown while preserving observed response prefixes',async t=>{
   const {runtime,archive,wait}=fake(t,[
     'emit("sample",{role:"primary",request_id:12,state:"started"});',
@@ -132,7 +175,7 @@ test('API and subscription observations retain native request identity, partial 
 
 test('unknown, cross-role and terminal native observations fail instead of attaching to another sample',async t=>{
   const {runtime,archive}=fake(t,'');await runtime.switch(null);
-  const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
+  const record=row=>runtime.record({v:1,...row},'fixture');
   await record({type:'sample',role:'primary',request_id:9,state:'started'});
   for(const [role,request_id] of [['vision',9],['primary',10]])await assert.rejects(record({type:'model_response',role,request_id,kind:'text_delta',text:'Wrong request.'}),/matching active sample/);
   await record({type:'sample',role:'primary',request_id:9,state:'completed'});
@@ -143,7 +186,7 @@ test('unknown, cross-role and terminal native observations fail instead of attac
 
 test('hosted image observations survive rejected samples without creating Tool calls or durable media',async t=>{
   const {runtime,archive}=fake(t,'');await runtime.switch(null);
-  const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
+  const record=row=>runtime.record({v:1,...row},'fixture');
   await record({type:'sample',role:'primary',request_id:71,state:'started'});
   const hosted_image_tool={type:'image_generation',model:'actual-image-model',quality:'low'};
   await record({type:'model_request',role:'primary',request_id:71,phase:'prepared_for_send',model:'fixture-model',delivery:'full',truncated:false,
@@ -160,7 +203,7 @@ test('hosted image observations survive rejected samples without creating Tool c
 
 test('provider plaintext reasoning streams without duplicating completed items or crossing samples',async t=>{
   const {runtime,archive}=fake(t,'');await runtime.switch(null);
-  const record=row=>runtime.record({v:1,...row},'fixture',runtime.running,runtime.appliedSnapshot);
+  const record=row=>runtime.record({v:1,...row},'fixture');
   const response=(request_id,event)=>record({type:'model_response',role:'primary',request_id,...event});
   await record({type:'sample',role:'primary',request_id:1,state:'started'});
   await response(1,{kind:'reasoning_delta',text:'**First'});

@@ -39,7 +39,7 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
       const query=new URL(route.request().url()).searchParams;inspected.push(query.get('session')!);
       return route.fulfill({json:{messages:[
         {role:'user',text:'[Echidna graph wake; not a new operator instruction]\n{"mission":"fixture","item":"fixture-node"}',time:null,state:null},
-        {role:'assistant',text:'## Task output\n\nConversation for **'+query.get('session')+'**.',time:null,state:null},
+        {role:'assistant',text:'## Task output\n\nConversation for **'+query.get('session')+'**.'+'\n\nReview note.'.repeat(24),time:null,state:null},
       ]}});
     });
     await page.goto('/missions?mission='+mission.id);
@@ -124,8 +124,16 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));await returnedRefresh;
     await detail.getByText('Correct the earlier result before acceptance.',{exact:true}).waitFor();
     assert.deepEqual(await detail.locator('.mission-task-stages li').evaluateAll(stages=>stages.map(stage=>stage.getAttribute('data-observed'))),['true','false','false','false'],'an old returned attempt does not claim or report the newly queued attempt');
+    await page.setViewportSize({width:1280,height:800});
     await detail.getByRole('button',{name:'Locate on map',exact:true}).click();
     assert.equal(await readyCard.getAttribute('aria-pressed'),'true');
+    await page.waitForFunction(()=>!document.querySelector('.mission-world')!.getAnimations().length);
+    assert.ok(await readyCard.evaluate(task=>{
+      const stage=task.closest('.mission-map-stage')!.getBoundingClientRect();
+      return task.querySelector('.mission-task-card')!.getBoundingClientRect().top>=stage.top
+        &&task.querySelector('.mission-task-evidence')!.getBoundingClientRect().bottom<=stage.bottom;
+    }),'locating a task shows its whole card and check count on a laptop');
+    await page.setViewportSize({width:1672,height:941});
     await detail.getByRole('button').filter({hasText:waiting.title}).click();
     await detail.locator('h3').filter({hasText:waiting.title}).waitFor();
     await detail.getByRole('button').filter({hasText:ready.title}).click();
@@ -149,9 +157,16 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     assert.match(await wake.locator('pre').innerText(),/"item":"fixture-node"/,'the original host input remains available');
     assert.equal(await page.getByRole('button',{name:'Session history',exact:true}).getAttribute('data-session'),oldSession,'task output opens its actual attempt, not the worker’s newest Session');
     assert.ok(inspected.includes(oldSession));
+    const transcript=detail.locator('.mission-transcript[aria-busy=false]');
+    const readingAt=await transcript.evaluate(log=>{log.scrollTop=180;return log.scrollTop;});
+    assert.ok(readingAt>0);
+    await map.locator('.mission-task[data-task="'+completed.id+'"]').press('Enter');
+    await detail.getByRole('button',{name:'View conversation',exact:true}).click();
+    assert.equal(await transcript.evaluate(log=>log.scrollTop),readingAt,'returning from a task restores the same reading position');
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     assert.ok(await map.evaluate(element=>element.scrollWidth<=element.clientWidth),'graph chips fit the mobile panel');
+    assert.ok(await map.locator('.mission-map-filters').evaluate(bar=>bar.scrollWidth<=bar.clientWidth),'all status filters are visible on mobile');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'graph view does not widen the mobile page');
     await screenshot(page,screenshots,'mission-shared-task-graph-mobile.png');
     assert.equal(mutations,0);assert.deepEqual(errors,[]);

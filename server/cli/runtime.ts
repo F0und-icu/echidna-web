@@ -19,7 +19,7 @@ import type {AgentSource} from '../../shared/guidance.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
 import {createChatDefinition} from '../storage/guidance.js';
 import type {Attachment} from '../http/image-upload.js';
-import type {MediaOperation,MediaOperationCapture} from '../../shared/model-observation.js';
+import type {MediaOperation,MediaOperationCapture,ModelResponse} from '../../shared/model-observation.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -53,6 +53,7 @@ export class Runtime {
   private known = new Set<string>();
   private display = new TurnDisplay();
   private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
+  private responses?: {id:string;session:string;events:ModelResponse[]};
   private runId = '';
   private binding: 'needed' | 'waiting' | 'known' | 'unavailable' = 'needed';
   private child?: ChildProcessWithoutNullStreams;
@@ -130,7 +131,7 @@ export class Runtime {
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       media:applied?.media,
-      sessions, messages:this.display.messages, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session),mediaUsage:this.archive.mediaUsage(this.session)};
+      sessions, messages:this.display.messages, timings:this.display.timings, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session),mediaUsage:this.archive.mediaUsage(this.session)};
   }
 
   overview() {
@@ -431,8 +432,19 @@ export class Runtime {
     this.inheritAgent = undefined;
   }
 
-  private async record(row: Record<string, unknown>, expected: string | null) {
+  private flushResponses() {
+    if(!this.responses)return;
+    const {session,id,events}=this.responses;
+    this.responses=undefined;
+    this.archive.observeResponses(session,id,events);
+    this.changed();
+  }
+
+  private async record(row: Record<string, unknown>, expected: string | null, last=true) {
     if (row.v !== 1) throw new Error('Unsupported Echidna display version ' + row.v + '.');
+    // Only combine adjacent stream observations already in this pipe read.
+    // Commit before lifecycle events, another attempt, or waiting for more bytes.
+    if(row.type!=='model_response'&&row.type!=='assistant_delta'&&row.type!=='model_log')this.flushResponses();
     switch (row.type) {
       case 'session': {
         const snapshot=this.runningSnapshot!;
@@ -546,7 +558,9 @@ export class Runtime {
       }
       case 'model_response': {
         const {sample}=this.observedSample(row),event=modelResponse(row);
-        this.archive.observeResponse(sample.session,sample.id,event);
+        if(this.responses?.id!==sample.id)this.flushResponses();
+        this.responses??={session:sample.session,id:sample.id,events:[]};
+        this.responses.events.push(event);
         if(event.kind==='reasoning_summary'){
           if(event.starts_part)sample.summary={};
           if(!sample.summary)throw new Error('Native summary continuation has no initial part.');
@@ -592,6 +606,11 @@ export class Runtime {
         this.archive.restoreMedia(this.session!,[{kind:'tool_result',result}]);break;
       }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
+      case 'timing':
+        // Startup Resume uses the same event type, before there is a user Turn.
+        if(!this.turnInProgress)return;
+        this.display.timing({phase:stringField(row,'phase'),stage_ms:numberField(row,'stage_ms'),turn_ms:numberField(row,'turn_ms')});
+        break;
       case 'turn': {
         const state=stringField(row,'state');
         if(state==='completed'||state==='cancelled'||state==='stopped'){
@@ -607,9 +626,13 @@ export class Runtime {
         this.display.system(stringField(row, 'text'), row.type);
         if (row.type === 'error') this.inputReady = false;
         break;
-      default: return; // timing and untyped model_log are not conversation messages.
+      case 'model_log':
+        if(last)this.flushResponses();
+        return;
+      default: return;
     }
-    this.changed();
+    if(!this.responses)this.changed();
+    else if(last)this.flushResponses();
   }
 
   private async observe(child: ChildProcessWithoutNullStreams, expected: string | null) {
@@ -617,14 +640,19 @@ export class Runtime {
     child.stdin.on('error', () => {});
     const exited = childExit(child).then(({code, signal}) => signal ?? code, error => errorMessage(error));
     const diagnostics = (async () => {
-      for await (const line of lines(child.stderr, false)) {
+      for await (const {line} of lines(child.stderr, false)) {
         this.display.system(line, 'diagnostic');
         this.changed();
       }
     })();
     let detail: string | undefined;
     try {
-      for await (const line of lines(child.stdout, true)) await this.record(parseRecord(line), expected);
+      try {
+        for await (const {line,last} of lines(child.stdout,true)) await this.record(parseRecord(line),expected,last);
+      } finally {
+        // A malformed next frame must not discard the preceding valid observations.
+        this.flushResponses();
+      }
     } catch (error) {
       detail = 'Cannot read Echidna display: ' + errorMessage(error);
       this.broken = true;

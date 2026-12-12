@@ -1,13 +1,13 @@
 import type {ComposerEdit,ComposerSettings,MediaRole,MediaSettings} from '../../shared/composer.js';
 import type {CatalogRead} from './model-options.js';
-import {node} from '../dom.js';
+import {icon,node} from '../dom.js';
 
 export const mediaLabels={image:'Images',speech:'Generate speech',transcription:'Transcribe audio'};
 export function mediaButtons(options:HTMLElement,open:(button:HTMLButtonElement,role:MediaRole)=>void) {
   for(const role of ['image','speech','transcription'] as const) {
     const button=node('button','composer-option composer-media-option');button.type='button';button.dataset.role=role;
     button.setAttribute('aria-label',mediaLabels[role]);button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-expanded','false');
-    button.append(node('span','media-symbol',{image:'▧',speech:'♫',transcription:'≋'}[role]));
+    button.append(icon(role));
     if(role==='image')button.append(node('span','composer-option-label','Images'),node('span','composer-option-detail','Unavailable'));
     button.onclick=()=>open(button,role);options.append(button);
   }

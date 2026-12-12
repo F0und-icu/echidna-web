@@ -48,6 +48,23 @@ test('reasoning, rejection, interruption and a new display epoch preserve exact 
   assert.throws(()=>reopened.read({id:update.conversation.id,after:2}),/stable history/);
 });
 
+test('late media and structured results refresh already published transcript rows',()=>{
+  const source=new ConversationSource(),display=new TurnDisplay();
+  display.user('Describe this');
+  reconcile(display,source);
+  const ref={artifact_id:'img',media_type:'image/png',size_bytes:42,blob_id:'a'.repeat(64),name:'notes.png'};
+  display.media('user',ref,null);
+  assert.equal(reconcile(display,source).conversation.start,0);
+  display.media('user',ref,null);
+  assert.equal(reconcile(display,source).messages.length,0,'an unchanged reference keeps the cursor');
+  display.tool('read_file','call','recorded','succeeded','Preview');
+  reconcile(display,source);
+  display.result({role:'tool',name:'read_file',call_id:'call',stage:'recorded',state:'succeeded',time:null,text:'Full result',result:{value:2}});
+  assert.equal(reconcile(display,source).conversation.start,0);
+  assert.equal(source.messages.at(-1).result.value,2);
+  assert.equal(reconcile(display,source).messages.length,0);
+});
+
 test('delta query validates cursor boundaries and the legacy API remains opt-in',()=>{
   assert.equal(conversationRead({}),undefined);
   assert.equal(conversationRead({messages:'delta'}),null);

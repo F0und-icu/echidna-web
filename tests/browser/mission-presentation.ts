@@ -121,6 +121,8 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     await code.getByText('Preview result',{exact:true}).click();
     await code.locator('pre').filter({hasText:'export const checked = true;'}).waitFor();
     await page.goto('/missions?mission=missing-mission');await stack.waitFor();
+    await page.getByText('This mission could not be found.',{exact:false}).waitFor();
+    assert.ok(await page.locator('.mission-intro').isHidden());
     await page.setViewportSize({width:390,height:844});
     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await stack.getAttribute('data-mission'),'');await stack.click();await choices.waitFor();

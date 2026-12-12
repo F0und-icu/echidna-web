@@ -1,8 +1,9 @@
-import type {ConversationCursor,ConversationUpdate,Message} from '../../shared/conversation.js';
+import type {ConversationCursor,ConversationUpdate,Message,TimingPoint} from '../../shared/conversation.js';
 
 /** Retain only the prefix the display producer has confirmed immutable. */
 export class ConversationSource {
   messages:Message[]=[];
+  timings?:TimingPoint[];
   private cursor?:ConversationCursor;
 
   query() {
@@ -12,6 +13,7 @@ export class ConversationSource {
   apply(update:ConversationUpdate) {
     const slice=update.conversation;
     if(!slice) {
+      this.timings=update.timings;
       this.cursor=undefined;
       return this.messages=update.messages;
     }
@@ -21,6 +23,7 @@ export class ConversationSource {
     if(slice.start+update.messages.length!==slice.total||slice.stable<slice.start||slice.stable>slice.total) {
       throw new Error('Conversation update has an inconsistent boundary.');
     }
+    this.timings=update.timings;
     if(slice.start!==this.messages.length||update.messages.length)this.messages=this.messages.slice(0,slice.start).concat(update.messages);
     this.cursor={id:slice.id,after:slice.stable};
     return this.messages;

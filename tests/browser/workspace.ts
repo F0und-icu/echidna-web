@@ -34,6 +34,7 @@ export async function requestChecks(page: Page) {
   const activity = reader.locator('xpath=ancestor::details[contains(@class,"chat-activity")]');
   await openDetails(activity, true);
   await openDetails(reader, true);
+  await reader.locator('.tool-result-text').waitFor();
   assert.match(await reader.innerText(), /field-notes\.md/);
   assert.match(await reader.locator('.tool-result-text').innerText(), /review is on Friday/);
   assert.doesNotMatch(await reader.innerText(), /configured deadline|truncated: false/);
@@ -56,6 +57,9 @@ export async function requestChecks(page: Page) {
   await inspector.locator('.request-item[data-id=' + JSON.stringify(selectorId) + ']').click();
   await waitText(detailView, 'Select the task relationship');
   for(const fold of await detailView.locator('details.observation-fold').all())await openDetails(fold,true);
+  const candidates=detailView.locator('.request-sent-view .observation-body').filter({hasText:'TASK_CONTEXT_CANDIDATES_V1'}).first();
+  await candidates.scrollIntoViewIfNeeded();
+  await candidates.waitFor();
   assert.match(await detailView.innerText(), /TASK_CONTEXT_CANDIDATES_V1/,'selector context is captured content, not reconstructed operator dialogue');
   await inspector.locator('.request-item[data-id=' + JSON.stringify(primary.id) + ']').click();
   await waitText(detailView, 'You are a concise field notes editor.');

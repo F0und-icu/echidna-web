@@ -1,4 +1,4 @@
-import {icon, node} from '../dom.js';
+import {expandFrom,fadeInPanels,icon,node} from '../dom.js';
 import {PanelCanvas} from '../layout/canvas.js';
 import {defaultLayout, loadLayout, storeLayout, type Layout} from '../layout/preferences.js';
 import {installResizeHandles} from '../layout/resize.js';
@@ -89,17 +89,21 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
     const closedMaximum=maximized===id&&!visible;
     if(closedMaximum)maximized=null;
     render();if(closedMaximum)stage.scrollTo(restoreScroll.left,restoreScroll.top);save();
+    if(visible)fadeInPanels(panels.get(id)!);
   }
   function maximize(id:string){
     if(maximized===id)return;
     if(!maximized)restoreScroll={left:stage.scrollLeft,top:stage.scrollTop};
     if(!layout.visible.includes(id)){layout.visible.push(id);save();}
+    const panel=panels.get(id)!,before=panel.getBoundingClientRect();
     maximized=id;render();stage.scrollTo(0,0);stage.scrollIntoView({block:'start'});
+    expandFrom(panel,before);
     expanders.get(id)!.focus({preventScroll:true});
   }
   function restore(){
     if(!maximized)return;
     const id=maximized;maximized=null;render();stage.scrollTo(restoreScroll.left,restoreScroll.top);
+    fadeInPanels(grid);
     expanders.get(id)!.focus({preventScroll:true});
   }
   function reset(){

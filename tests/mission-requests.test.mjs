@@ -60,7 +60,7 @@ test('native sample observations retain their last state without inventing a sen
   await command({action:'worker.create',actor:'commander',id:'sample-reader',name:'Sample reader',purpose:'Observe samples.',persona:'Be precise.',methods:'Wait for input.'});
   const worker=await command({action:'worker.open',actor:'commander',worker:'sample-reader'});
   const target=await control.configurationWorkbench(worker.id,worker.session,false),runtime=target.runtime;
-  const record=row=>runtime.record({v:1,...row},worker.session,runtime.running,runtime.appliedSnapshot);
+  const record=row=>runtime.record({v:1,...row},worker.session);
   await record({type:'sample',role:'primary',request_id:1,state:'started'});
   await record({type:'sample',role:'primary',request_id:1,state:'completed'});
   await record({type:'sample',role:'vision',request_id:2,state:'started'});

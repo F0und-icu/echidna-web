@@ -28,6 +28,25 @@ export function icon(id: string): SVGSVGElement {
 
 export function revealPaperContent(element: HTMLElement) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  element.animate([{opacity:.68, translate:'0 4px'}, {opacity:1, translate:'0 0'}],
-    {duration:200, easing:'ease-out'});
+  element.animate([{opacity:.55, translate:'0 6px'}, {opacity:1, translate:'0 0'}],
+    {duration:190, easing:'cubic-bezier(.2,.8,.2,1)'});
+}
+
+// PanelCanvas reads current screen coordinates when a drag starts.
+// Keep the grid and its draggable cards stationary during the reveal.
+export function fadeInPanels(element:HTMLElement) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  element.animate({opacity:[.55,1]},{duration:175,easing:'ease-out'});
+}
+
+// Reveal the expanded surface from its old bounds without stretching text,
+// changing pointer coordinates or animating layout during a drag.
+export function expandFrom(panel:HTMLElement,from:DOMRect) {
+  if(!from.width)return fadeInPanels(panel);
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const to=panel.getBoundingClientRect();
+  const inset=[from.top-to.top,to.right-from.right,to.bottom-from.bottom,from.left-to.left]
+    .map(side=>Math.max(0,side)+'px').join(' ');
+  panel.animate([{opacity:.75,clipPath:'inset('+inset+' round 14px)'},{opacity:1,clipPath:'inset(0 round 14px)'}],
+    {duration:245,easing:'cubic-bezier(.2,.8,.2,1)'});
 }

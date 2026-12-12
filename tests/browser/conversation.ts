@@ -19,12 +19,13 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
   assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'model thinking is visible by default');
   const source = '# Result\n\n**Verified** and *ready* with `inline`.\n\n- First\n- Second\n\n| Check | Result |\n| --- | --- |\n| Product | 667 |\n\n[Safe](https://example.com) [Unsafe](javascript:alert(1))\n\n<img src="https://example.invalid/injected">\n\n![Description only](https://example.invalid/image.png)\n\n~~~js\nconst product = 23 * 29;\n~~~\n';
   await page.evaluate(async ({path, source}) => {
-    const {createConversationRenderer}: Renderer = await import(path);
+    const {createConversationRenderer,transcriptStage}: Renderer = await import(path);
     const log = document.createElement('div');
     log.id = 'markdown-reasoning-test';
     log.className = 'conversation-log';
-    log.style.cssText = 'position:fixed;inset:20px;z-index:1000;background:white;overflow:auto';
-    document.body.append(log);
+    const stage=transcriptStage(log);
+    stage.style.cssText = 'position:fixed;inset:20px;z-index:1000;background:white';
+    document.body.append(stage);
     const messages: Message[] = [
       {role:'user', text:'Check **Markdown**.', time:null, state:null},
       {role:'summary', text:'## Plan\n\n- **Read** the result.\n- Verify the output.', time:null, state:null},
@@ -60,15 +61,19 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
       const log = element as HTMLElement & {render: ReturnType<Renderer['createConversationRenderer']>; messages: Message[]};
       const prose = log.querySelector('.chat-entry.assistant .chat-prose')!, code = log.querySelector('.chat-entry.assistant .chat-code-block')!;
       const strong = prose.querySelector('strong')!;
+      const activityChanges=new MutationObserver(()=>{});
+      activityChanges.observe(log.querySelector('.chat-activity')!,{subtree:true,childList:true,characterData:true,attributes:true});
       const selection = window.getSelection()!, range = document.createRange();
       range.selectNodeContents(strong);selection.removeAllRanges();selection.addRange(range);
       log.render(log.messages, {session:'markdown-test', switched:false, ready:false, connected:true});
       const selected = selection.toString();
       log.messages = log.messages.map(message => message.role === 'assistant' ? {...message, text:message.text.replace('const product = 23 * 29;\n', 'const product = 23 * 29;\nconsole.log(product);\n')} : message);
       log.render(log.messages, {session:'markdown-test', switched:false, ready:false, connected:true});
-      return {selected, prose:prose === log.querySelector('.chat-entry.assistant .chat-prose'), code:code === log.querySelector('.chat-entry.assistant .chat-code-block')};
+      const mutations=activityChanges.takeRecords().length;
+      activityChanges.disconnect();
+      return {selected, mutations, prose:prose === log.querySelector('.chat-entry.assistant .chat-prose'), code:code === log.querySelector('.chat-entry.assistant .chat-code-block')};
     });
-    assert.deepEqual(retained, {selected:'Verified', prose:true, code:true}, 'unchanged Markdown and streaming code retain their DOM');
+    assert.deepEqual(retained, {selected:'Verified', mutations:0, prose:true, code:true}, 'streaming code retains Markdown and leaves unchanged activity untouched');
     await code.locator('.code-copy').click();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'const product = 23 * 29;\nconsole.log(product);\n');
     // The fixture overlays the real composer; exercise the real preference without moving the reader.
@@ -100,8 +105,24 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
       return [...log.querySelectorAll('.reasoning-summary,.chat-entry,.tool-record')].map(row => row.classList.contains('tool-record') ? 'tool' : row.classList.contains('chat-entry') ? 'assistant' : row.querySelector('.reasoning-body')!.textContent!.trim());
     });
     assert.deepEqual(order, ['First reasoning.', 'tool', 'assistant', 'Later reasoning.', 'tool'], 'activity segments preserve observed reasoning, answer, and tool frame order');
+    await fixture.evaluate(element=>{
+      const log=element as HTMLElement & {render:ReturnType<Renderer['createConversationRenderer']>};
+      log.parentElement!.style.height='260px';
+      log.render([
+        {role:'reasoning',text:'Checking the next point.\n\n'.repeat(18),time:null,state:null},
+        {role:'assistant',text:'Finished.',time:null,state:null},
+      ],{session:'thinking',switched:true,ready:true,connected:true});
+      log.scrollTop=0;
+    });
+    const jump=page.locator('#markdown-reasoning-test + .jump-latest');
+    await jump.waitFor();
+    await toggle.evaluate(button=>(button as HTMLButtonElement).click());
+    assert.ok(await fixture.evaluate(log=>log.scrollHeight<=log.clientHeight));
+    await jump.waitFor({state:'hidden',timeout:3000});
+    await toggle.evaluate(button=>(button as HTMLButtonElement).click());
+    await jump.waitFor();
     assert.deepEqual(writes,[],'Show thinking never writes model settings');
-  } finally { page.off('request',observeWrite);await fixture.evaluate(element => element.remove()); }
+  } finally { page.off('request',observeWrite);await fixture.evaluate(element => element.parentElement!.remove()); }
 }
 
 export async function selectionChecks(page: Page) {
@@ -361,6 +382,7 @@ async function modelContextChecks(page:Page) {
     assert.match(await user.locator('.chat-prose').innerText(),/This part was written by the user/);
     assert.match(await user.locator('.chat-prose').innerText(),/Echidna Web model context/,'an earlier literal marker stays in the user message');
     await details.getByText('Model context · sent with this task',{exact:true}).click();
+    await details.locator('pre').waitFor();
     assert.equal(await details.locator('pre').innerText(),context,'expanding preserves the complete sent context');
     assert.equal(await fixture.locator('.chat-entry.assistant .chat-model-context').count(),0);
     assert.match(await fixture.locator('.chat-entry.assistant').innerText(),/This stays in the answer/);

@@ -46,7 +46,7 @@ export function setupMissionPicker(root:HTMLElement,onSelect:(mission:Mission)=>
     const next=JSON.stringify([missions.map(mission=>[mission.id,mission.title,mission.goal,mission.state]),selected]);
     if(next===revision){position();return;}
     revision=next;
-    button.hidden=missions.length<2;
+    button.hidden=!missions.length||(missions.length===1&&selected!==null);
     if(button.hidden)close();
     const current=missions.find(mission=>mission.id===selected),face=node('span','mission-stack-face'),words=node('span','mission-stack-caption');
     button.dataset.mission=current?.id??'';button.dataset.layers=String(Math.min(2,missions.length-1));

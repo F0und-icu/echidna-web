@@ -191,11 +191,12 @@ export class Archive {
     if(row.changes!==1)throw new Error('Unknown or already captured request in this Session.');
   }
 
-  observeResponse(session:string,id:string,event:ModelResponse) {
+  observeResponses(session:string,id:string,events:ModelResponse[]) {
     this.db.exec('BEGIN IMMEDIATE;');
     try {
-      this.db.prepare('INSERT INTO request_responses(session,request_id,event) VALUES(?,?,?)').run(session,id,JSON.stringify(event));
-      this.db.prepare('UPDATE requests SET detail_revision=detail_revision+1 WHERE session=? AND id=?').run(session,id);
+      const insert=this.db.prepare('INSERT INTO request_responses(session,request_id,event) VALUES(?,?,?)');
+      for(const event of events)insert.run(session,id,JSON.stringify(event));
+      this.db.prepare('UPDATE requests SET detail_revision=detail_revision+? WHERE session=? AND id=?').run(events.length,session,id);
       this.db.exec('COMMIT;');
     } catch(error){this.db.exec('ROLLBACK;');throw error;}
   }

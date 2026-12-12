@@ -1,9 +1,10 @@
 import type {WorkspaceState} from '../../shared/workbench.js';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
-import {createConversationRenderer, updateSelectionProgress} from './timeline.js';
+import {createConversationRenderer, restoreTranscriptScroll, transcriptStage, updateSelectionProgress} from './timeline.js';
+import {turnClock} from './turn-clock.js';
 import {api} from '../api.js';
-import {at, icon, node} from '../dom.js';
+import {at, icon, node, revealPaperContent} from '../dom.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 import {setupAttachment} from './attachment.js';
@@ -14,7 +15,6 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   let state: WorkspaceState | undefined, online = false, acting = false;
   let previewSession:string|null=null;
   conversation.innerHTML = `
-    <div class="conversation-log" aria-label="Session transcript" tabindex="0"></div>
     <div class="selection-progress" hidden><span id="selection-label" role="status">Selecting task context…</span>
     <div class="selection-track" role="progressbar" aria-labelledby="selection-label"></div></div>
     <form class="composer"><div class="image-draft" hidden><img alt=""><span></span><button type="button" class="remove-image" aria-label="Remove image" title="Remove image">×</button></div>
@@ -25,10 +25,11 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       <button type="button" class="composer-option" data-role="text" aria-label="Text model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Text</span><span class="composer-option-detail"></span></button>
       <button type="button" class="composer-option" data-role="vision" aria-label="Vision model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Vision</span><span class="composer-option-detail"></span></button>
     </div>
-    <button type="submit" aria-label="Send message" title="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 19 9-19 9 3-8 10-1-10-1z" fill="currentColor"/></svg></button></div></form>`;
-  const initialTranscript = at<HTMLDivElement>('.conversation-log', conversation), composer = at<HTMLFormElement>('form', conversation);
+    <button type="submit" aria-label="Send message" title="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></form>`;
+  const composer = at<HTMLFormElement>('form', conversation);
+  const timing=turnClock();
+  at('#conversation-title').after(timing.button);
   const restoreNotice=node('div','conversation-restore panel-hint');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
-  initialTranscript.before(restoreNotice);
   const selectionProgress = at('.selection-progress', conversation);
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const inputDrafts = new Map<string, string>();
@@ -57,8 +58,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       if (state?.session === session && !button.disabled) await picker.open(button, session, role);
     } catch (error) { showError(error); }
   }
-  function createView(session:string|null,transcript=node('div','conversation-log')) {
-    transcript.setAttribute('aria-label','Session transcript');transcript.tabIndex=0;
+  function createView(session:string|null) {
+    const transcript=node('div','conversation-log'),stage=transcriptStage(transcript);
     transcript.dataset.session=session??'';
     const render=createConversationRenderer(transcript,{
       onError:showError,
@@ -66,20 +67,23 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call})),
       onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,...(child==null?{}:{child:String(child)})})),
     });
-    const saved={session,transcript,render,scrollTop:0};
+    const saved={session,transcript,stage,render,scrollTop:0};
     transcript.onscroll=()=>{if(transcript.checkVisibility())saved.scrollTop=transcript.scrollTop;};
     return saved;
   }
-  const emptyView=createView(null,initialTranscript),views=new Map<string,ReturnType<typeof createView>>();
+  const emptyView=createView(null),views=new Map<string,ReturnType<typeof createView>>();
+  conversation.prepend(restoreNotice,emptyView.stage);
   let view=emptyView;
   function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
   function showView(next:ReturnType<typeof createView>) {
     if(view!==next) {
       if(view.transcript.checkVisibility())view.scrollTop=view.transcript.scrollTop;
       pause();
-      view.transcript.replaceWith(next.transcript);view=next;
-      view.transcript.scrollTop=view.scrollTop;
-      input.value=view.session?inputDrafts.get(view.session)||'':'';input.style.height='';
+      view.stage.replaceWith(next.stage);view=next;
+      restoreTranscriptScroll(view.transcript,view.scrollTop);
+      revealPaperContent(view.stage);
+      input.value=view.session?inputDrafts.get(view.session)||'':'';
+      resizeDraft();
     }
     if(next.session) {
       views.delete(next.session);views.set(next.session,next);
@@ -94,10 +98,15 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     .observe(conversation.closest('[data-panel]')!,{attributes:true,attributeFilter:['hidden']});
   document.addEventListener('workspace-page-change',visibility);
 
+  const autoSizes=CSS.supports('field-sizing','content');
+  function resizeDraft() {
+    if(autoSizes)return;
+    input.style.height = '';
+    if(input.value)input.style.height=input.scrollHeight+'px';
+  }
   input.oninput = () => {
     inputDrafts.set(state!.session!, input.value);
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 106) + 'px';
+    resizeDraft();
     controls();
   };
   input.onkeydown = event => {
@@ -129,7 +138,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       attachment.clear(id);
       if (state?.session === id) {
         input.value = '';
-        input.style.height = '';
+        resizeDraft();
         attachment.render();
       }
       await refresh();
@@ -163,6 +172,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       if(previewSession!==null&&views.has(previewSession))return;
       previewSession=null;restoreNotice.hidden=true;
       showView(next.session?views.get(next.session)??createView(next.session):emptyView);
+      timing.update(next.timings);
       options.hidden = !next.composer;
       if (next.composer) {
         renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
@@ -182,7 +192,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
         return false;
       }
       const cached=views.get(session);if(!cached)return false;
-      previewSession=session;picker?.close();showView(cached);
+      previewSession=session;picker?.close();showView(cached);timing.update(undefined);
       restoreNotice.textContent=`Restoring session · ${session}. Showing the last viewed conversation.`;
       restoreNotice.hidden=false;selectionProgress.hidden=true;controls();
       return true;

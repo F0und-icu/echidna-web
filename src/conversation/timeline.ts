@@ -1,4 +1,4 @@
-import {node as el} from '../dom.js';
+import {icon,node as el, revealPaperContent} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
 import { richText } from './rich-text.js';
 import {renderMedia,type MediaSource} from './media.js';
@@ -6,6 +6,23 @@ import {showActivityReasoning} from './reasoning-display.js';
 import { frameState, sameEvent, updateTool } from './tool-activity.js';
 import type { Message, ChatMessage } from '../../shared/conversation.js';
 import type { Options, ListChildren, OnError, ReadOutput, Row, SessionView, Timeline, ToolElement, ToolRecord } from './types.js';
+
+function messageCopy(read:()=>string,onError:OnError) {
+  const copy=el('button','message-copy');
+  copy.type='button';copy.title='Copy reply';copy.setAttribute('aria-label',copy.title);
+  copy.append(icon('copy'),icon('check'));
+  let reset:number;
+  copy.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(read());
+      copy.classList.add('copied');
+      copy.setAttribute('aria-label','Copied');
+      clearTimeout(reset);
+      reset=window.setTimeout(()=>{copy.classList.remove('copied');copy.setAttribute('aria-label',copy.title);},1600);
+    } catch(error) { onError(error instanceof Error?error:new Error(String(error))); }
+  };
+  return copy;
+}
 
 function chatRow(item: ChatMessage, onError: OnError, mediaSource?:MediaSource) {
   const row = el('article', 'chat-entry ' + item.role), head = el('header', '');
@@ -42,11 +59,11 @@ function updateMedia(target:HTMLElement,item:ChatMessage,source?:MediaSource) {
     ...(item.audio_artifact?[{artifact_id:item.audio_artifact,kind:'audio' as const}]:[])],source);
 }
 
-function project(messages: Message[]) {
-  const rows: Row[] = [];
+function project(messages: Message[], start:number, rows:Row[]) {
   let activity: Timeline | undefined, command = false, stopped = false;
   const openTools = new Map<string, ToolRecord>();
-  for (const msg of messages) {
+  for (let index=start;index<messages.length;index++) {
+    const msg=messages[index];
     if (msg.role === 'user') {
       command = msg.text.startsWith('/') && !msg.text.includes('\n');
       stopped = false;
@@ -108,6 +125,7 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
       problem ||= item.frames.some(m => attention.has(m.state || ''));
       latest = (item.name || 'Tool') + ' · ' + frameState(item.frames[item.frames.length - 1]);
       if (existing && previous?.role === 'tool' && previous.name === item.name && previous.frames[0].call_id === item.frames[0].call_id) {
+        if(previous.frames.length===item.frames.length&&item.frames.every((frame,index)=>frame===previous.frames[index]))return;
         updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren,mediaSource);
         return;
       }
@@ -138,13 +156,16 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
     if (existing) existing.replaceWith(view);
     else list.append(view);
   });
+  while(list.children.length>group.items.length)list.lastElementChild!.remove();
   const summary = box.querySelector('.activity-count')!;
   let count = [samples ? samples + (samples === 1 ? ' model request' : ' model requests') : '',
     calls ? calls + (calls === 1 ? ' tool call' : ' tool calls') : ''].filter(Boolean).join(' · ');
   const hasReasoning = group.items.some(item => item.role === 'summary' || item.role === 'reasoning');
   if (hasReasoning) count = [count, 'Thinking'].filter(Boolean).join(' · ');
   showActivityReasoning(box, hasReasoning);
-  summary.textContent = problem ? [count, 'Needs attention'].filter(Boolean).join(' · ') : group.live ? latest : count || latest;
+  const status = problem ? [count, 'Needs attention'].filter(Boolean).join(' · ') : group.live ? latest : count || latest;
+  if(summary.textContent!==status)summary.textContent=status;
+  box.classList.toggle('is-live',!!group.live);
   summary.classList.toggle('attention', problem);
 }
 
@@ -156,23 +177,67 @@ export function updateSelectionProgress(element: HTMLElement, {messages, session
     current.provider_role === 'task selection' && current.state === 'started');
 }
 
-export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren,mediaSource}: Options) {
+const atLatest=(log:HTMLElement)=>log.scrollHeight-log.clientHeight-log.scrollTop<56;
+
+export function restoreTranscriptScroll(log:HTMLElement,top:number) {
+  log.scrollTop=top;
+  if(log.scrollTop===top)return;
+  // On reattachment, content-visibility placeholders can clamp the offset.
+  // The first layout measures the visible rows before the browser paints.
+  const layout=new ResizeObserver(()=>{
+    layout.disconnect();
+    log.scrollTop=top;
+  });
+  layout.observe(log);
+}
+
+export function transcriptStage(log:HTMLElement) {
+  const stage=el('div','transcript-stage'),jump=el('button','jump-latest','Jump to latest');
+  log.tabIndex=0;log.setAttribute('aria-label','Session transcript');
+  jump.type='button';jump.hidden=true;jump.prepend(icon('down'));
+  jump.onclick=()=>{
+    log.focus({preventScroll:true});
+    log.scrollTo({top:log.scrollHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+  };
+  const position=()=>{
+    const hidden=atLatest(log);
+    if(jump.hidden!==hidden)jump.hidden=hidden;
+  };
+  log.addEventListener('scroll',position);
+  log.addEventListener('reasoning-visibility-change',position);
+  // A disclosure or image can grow while the scroll offset stays at zero.
+  log.addEventListener('toggle',position,true);
+  log.addEventListener('load',position,true);
+  log.addEventListener('transitionend',event=>{if(event.propertyName==='block-size'||event.propertyName==='height')position();});
+  new ResizeObserver(position).observe(log);
+  stage.append(log,jump);
+  return stage;
+}
+
+export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren,mediaSource,presentInput}: Options) {
   let previous: Row[] = [];
+  let inputIndex=-1, inputRow=-1;
   return (messages: Message[], {switched, ready, connected, session}: SessionView & {switched: boolean}) => {
-    const pinned = transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 56;
-    const rows = project(messages);
+    const pinned = atLatest(transcript);
     if (switched || !previous.length) {
       transcript.replaceChildren();
       previous = [];
     }
+    // ConversationSource retains objects only in a confirmed immutable prefix.
+    // A user input resets all projection state, including open tool groups.
+    const retained=inputRow>=0 && previous[inputRow]!==undefined && messages[inputIndex]===previous[inputRow];
+    const first=retained?inputRow:0;
+    const rows=project(messages,retained?inputIndex:0,previous.slice(0,first));
+    inputIndex=messages.findLastIndex(item=>item.role==='user');
+    inputRow=rows.findLastIndex(item=>item.role==='user');
     if (!rows.length) {
       transcript.replaceChildren(el('p', 'panel-hint', session ? 'No messages in this session yet.' : 'Start a session to begin a conversation.'));
     } else {
-      const lastUser = rows.findLastIndex(item => item.role === 'user');
-      rows.forEach((item, i) => {
+      for(let i=first;i<rows.length;i++) {
+        const item=rows[i];
         const old = previous[i], existing = transcript.children[i];
         if (item.role === 'timeline') {
-          item.live = connected && !ready && i > lastUser;
+          item.live = connected && !ready && i > inputRow;
           const reuse = old?.role === 'timeline';
           const card = reuse ? existing as HTMLDetailsElement : activityCard();
           updateActivity(card, item, reuse ? old : undefined, onError, onReadOutput, onListChildren,mediaSource);
@@ -190,18 +255,23 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
         } else if (!sameEvent(old, item)) {
           if (item.role === 'assistant' && old?.role === 'assistant' && old.time === item.time) {
             const state = existing.querySelector<HTMLElement>('.message-state')!;
-            state.textContent = label(item.state);
-            state.hidden = !item.state;
+            if(item.state!==old.state){
+              state.textContent = label(item.state);
+              state.hidden = !item.state;
+            }
             if (old.text !== item.text) richText(existing.querySelector('.message-body')!, item.text, onError,mediaSource);
             updateMedia(existing.querySelector<HTMLElement>('.chat-media')!,item,mediaSource);
-            return;
+            continue;
           }
           const view = chatRow(item, onError,mediaSource);
+          if(item.role==='assistant')view.querySelector('header')!.append(messageCopy(()=>(previous[i] as ChatMessage).text,onError));
+          if(item.role==='user')presentInput?.(view,item.text);
           if (existing) existing.replaceWith(view);
           else transcript.append(view);
         }
-      });
+      }
       while (transcript.children.length > rows.length) transcript.lastElementChild!.remove();
+      if(previous.length && rows.length>previous.length && pinned && !ready)revealPaperContent(transcript.lastElementChild as HTMLElement);
     }
     if (switched || pinned) transcript.scrollTop = transcript.scrollHeight;
     previous = rows;

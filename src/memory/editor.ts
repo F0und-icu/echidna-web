@@ -214,11 +214,13 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
   for (const nextScope of ['project', 'agent'] as const) {
     const tab = at<HTMLButtonElement>('[data-scope=' + nextScope + ']');
     tab.onclick = () => {
+      const switched=scope!==nextScope;
       scope = nextScope;
       for (const btn of root.querySelectorAll('[data-scope]')) btn.setAttribute('aria-pressed', String(btn === tab));
       edit.setAttribute('aria-label', tab.textContent + ' memory Markdown');
       preview.setAttribute('aria-label', tab.textContent + ' memory');
       render();
+      if(switched)revealPaperContent(documentFor(scope).editing?edit:preview);
       void read(scope);
     };
   }

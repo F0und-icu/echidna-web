@@ -34,6 +34,7 @@ import {chatPerformanceChecks} from './chat-performance.ts';
 import {requestPerformanceChecks} from './request-performance.ts';
 import {mediaChecks} from './media.ts';
 import {mediaSelectionChecks} from './media-selection.ts';
+import {workspaceFlow} from './workspace-flow.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'},suite:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -100,6 +101,10 @@ try {
     console.log('Passed Session lifecycle checks in an isolated offline project.');
     return;
   }
+  await workspaceFlow(page,values.screenshots);
+  if(values.suite==='workspace-flow'){
+    console.log('Passed desktop and mobile conversation, timing, quick switch and request controls.');return;
+  }
   await screenshot(page, values.screenshots, 'desktop.png');
   await statePerformanceChecks(page);
   await missionPerformanceChecks(page);
@@ -154,5 +159,5 @@ try {
 }
 }
 
-if(!['media','media-selection','model-selection','navigation-performance'].includes(values.suite??''))await run('lifecycle');
+if(!['media','media-selection','model-selection','navigation-performance','workspace-flow'].includes(values.suite??''))await run('lifecycle');
 await run('workspace');

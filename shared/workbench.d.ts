@@ -1,4 +1,4 @@
-import type {Message} from './conversation.js';
+import type {Message,TimingPoint} from './conversation.js';
 import type {ComposerSelection, ComposerSettings, ConfigurationUpdate, VisionSelection,MediaSettings} from './composer.js';
 import type {ModelResponse,RequestCapture,MediaOperationCapture} from './model-observation.js';
 
@@ -27,6 +27,7 @@ export interface AgentReload {
   message: string;
 }
 export interface WorkspaceState {
+  timings?:TimingPoint[];
   project: string; session: string | null; connected: boolean; ready: boolean;
   composer: ComposerSelection | null;
   vision: VisionSelection | null;

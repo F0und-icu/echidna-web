@@ -61,16 +61,38 @@ export async function missionPerformanceChecks(page:Page) {
   function hold(session:string){held=session;gate=new Promise(resolve=>{release=resolve;});return new Promise<void>(resolve=>{entered=resolve;});}
   await page.route('**/api/missions',board);await page.route('**/api/missions/sidebar',sidebar);await page.route('**/api/missions/inspect?*',inspect);
   await page.route('**/api/missions/output?*',output);
+  let acceptSend!:()=>void;
+  const sending=new Promise<void>(resolve=>{acceptSend=resolve;});
+  const send=async(route:Route)=>{await sending;await route.fulfill({json:{}});};
+  await page.route('**/api/missions/command',send);
   try {
     const [main,child]=workers;
     await page.goto('/missions/conversation?'+new URLSearchParams({worker:main.id,session:main.session!}));await fresh(main);
     const mainDraft=page.getByRole('textbox',{name:'Message to main Session',exact:true});await mainDraft.fill('Unsent main task');
+    const sent=page.waitForRequest('**/api/missions/command');
+    const submittedButton=await page.locator('.mission-chat-composer .mission-primary').elementHandle();
+    await mainDraft.press('Enter');
+    await mainDraft.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,ctrlKey:true,bubbles:true})));
+    assert.equal(await mainDraft.inputValue(),'Unsent main task\n');
+    assert.ok(await submittedButton!.isEnabled(),'newline and IME confirmation do not submit');
+    await mainDraft.press('Control+Enter');
+    const command=(await sent).postDataJSON();
+    assert.equal(command.action,'worker.send');assert.equal(command.worker,main.id);
+    assert.equal(command.text,'Unsent main task\n');
     await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='main';});
     await transcript.evaluate(el=>{el.scrollTop=0;});
-    await choose(child);await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='child';});
+    await page.keyboard.press('Meta+k');
+    const search=page.locator('#quick-switch input');
+    await search.fill('mission '+child.session);await search.press('Enter');await fresh(child);
+    await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='child';});
     await choose(main);
     assert.equal(await transcript.locator('.chat-entry').first().getAttribute('data-retained'),'main','A → B → A retains rendered Markdown');
-    assert.equal(await mainDraft.inputValue(),'Unsent main task','the main text draft belongs to its Session');
+    assert.equal(await mainDraft.inputValue(),command.text,'the pending text belongs to the main Session');
+    await mainDraft.fill('Unsent main task');
+    acceptSend();
+    await page.waitForFunction(button=>!(button as HTMLButtonElement).disabled,submittedButton!);
+    await choose(child);await choose(main);
+    assert.equal(await mainDraft.inputValue(),'Unsent main task','a late send cannot clear a newer draft after navigation');
     assert.ok(await transcript.evaluate(el=>el.scrollTop<5),'returning retains the reader’s scroll position');
     assert.equal(reads.filter(read=>read.session===main.session&&read.start===0).length,1,'returning reads only the unseen suffix');
     // Lazy output and child-list reads finish while their original reader is detached.
@@ -143,6 +165,7 @@ export async function missionPerformanceChecks(page:Page) {
     assert.deepEqual(failures,[]);
     console.log('Command navigation: long-history DOM/delta reuse, drafts, scroll, Back, freshness, coalescing, error/retry, cursor replacement, bounded eviction and deletion passed.');
   } finally {
+    acceptSend();await page.unroute('**/api/missions/command',send);
     release();releaseOutput();await page.unroute('**/api/missions/output?*',output);
     await page.unroute('**/api/missions',board);await page.unroute('**/api/missions/sidebar',sidebar);await page.unroute('**/api/missions/inspect?*',inspect);
     page.off('pageerror',errors);await page.goto('/');

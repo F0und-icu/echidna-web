@@ -407,8 +407,10 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     for (const button of root.querySelectorAll<HTMLButtonElement>('[data-category]')) {
       if (button.dataset.category === id) {
         button.setAttribute('aria-current', 'true');
-        if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft += button.getBoundingClientRect().left - nav.getBoundingClientRect().left
-          - (nav.clientWidth - button.offsetWidth) / 2;
+        if (nav.scrollWidth > nav.clientWidth) nav.scrollBy({
+          left:button.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - button.offsetWidth) / 2,
+          behavior:switched&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'instant',
+        });
       }
       else button.removeAttribute('aria-current');
     }

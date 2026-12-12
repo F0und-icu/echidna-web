@@ -5,7 +5,13 @@ import type {MediaReference} from '../../shared/media.js';
 export type ReadOutput = (call: string, index: number | null) => Promise<OutputReply>;
 export type ListChildren = (call: string) => Promise<ChildListReply>;
 export type OnError = (error: Error) => void;
-export interface Options { onError: OnError; onReadOutput?: ReadOutput; onListChildren?: ListChildren; mediaSource?:MediaSource }
+export interface Options {
+  onError: OnError;
+  onReadOutput?: ReadOutput;
+  onListChildren?: ListChildren;
+  mediaSource?:MediaSource;
+  presentInput?: (row:HTMLElement,text:string)=>void;
+}
 export interface SessionView { session: string | null; connected: boolean; ready: boolean }
 export interface ToolRecord { role: 'tool'; name: string; frames: ToolFrame[] }
 export type ActivityItem = ToolRecord | ActivityMessage | SummaryMessage;

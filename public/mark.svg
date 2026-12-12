@@ -2,12 +2,17 @@
   <title id="title">Echidna — butterfly and flowing E</title>
   <desc id="description">An ivory E with two flowing curves and a four-wing butterfly ornament, on ink black. Inspired by Echidna's white hair and butterfly hair ornament in Re:Zero.</desc>
   <view id="light" viewBox="0 0 160 160"/>
+  <view id="workspace" viewBox="0 0 160 160"/>
   <view id="mono" viewBox="0 0 160 160"/>
   <style>
     .surface { fill: #19171f; }
     .letter { stroke: #ece6db; }
     .wing { fill: #ece6db; }
     .body { fill: #a697c3; }
+    #workspace:target ~ .mark .surface { fill: #12594e; }
+    #workspace:target ~ .mark .letter { stroke: #fffdf7; }
+    #workspace:target ~ .mark .wing { fill: #fffdf7; }
+    #workspace:target ~ .mark .body { fill: #e8bb73; }
     #light:target ~ .mark .surface { fill: #ece6db; }
     #light:target ~ .mark .letter { stroke: #19171f; }
     #light:target ~ .mark .wing { fill: #19171f; }

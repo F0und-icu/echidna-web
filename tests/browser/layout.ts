@@ -102,6 +102,8 @@ async function dragBelowViewport(page: Page) {
 }
 
 export async function desktopLayout(page: Page) {
+  assert.equal(await page.locator('body.editing').count(),0,'start in reading mode when no layout has been saved');
+  await page.locator('#edit-layout').click();
   const initial = await panelSizes(page);
   assert.deepEqual(Object.keys(initial), ['conversation', 'requests', 'memory']);
   const grid = (await page.locator('#panel-grid').boundingBox())!;

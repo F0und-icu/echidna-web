@@ -16,10 +16,13 @@ function codeBlock(language: string, source: string, onError: OnError) {
   const copy = el('button', 'code-copy', 'Copy');
   copy.type = 'button';
   copy.setAttribute('aria-label', 'Copy code');
+  let reset:number;
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(code.textContent || '');
       copy.textContent = 'Copied';
+      clearTimeout(reset);
+      reset=window.setTimeout(()=>{copy.textContent='Copy';},1600);
     } catch (err) { onError(err instanceof Error ? err : new Error(String(err))); }
   };
   head.append(el('span', 'code-language', language || 'Code'), copy);

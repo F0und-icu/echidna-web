@@ -112,6 +112,16 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 ## 工作区
 
+**快速切换**　点击顶栏的放大镜，或按 ⌘K / Ctrl+K。输入页面名、会话标题或 Session ID，可用多个词缩小范围。按 ↑ / ↓ 选择、Enter 打开、Esc 取消。用键盘打开 Conversation 后可以直接续写草稿，打开 Requests 后可以直接筛选。
+
+**阅读与输入**　新布局默认进入阅读模式。点 **Edit layout** 后可以移动、缩放面板，已有布局沿用本地设置。向上翻阅对话时，可用 **Jump to latest** 回到底部。回复旁的复制按钮保留原始 Markdown，代码块有独立的复制按钮。Chat 中 Enter 发送、Shift+Enter 换行。Command Map 主控中 Enter 换行、⌘Enter / Ctrl+Enter 发送。
+
+**查看耗时**　原生 CLI 返回计时数据时，对话标题旁会出现秒表。点击查看各阶段的间隔与累计耗时。主流程和任务准备用各自的时钟，可能重叠，不能累加。每个阶段保留最近一次观测。切到下一次输入会清空这些临时数据。
+
+**定位请求**　按编号、角色、状态或 ID 筛选，回车打开首条匹配记录。选中某次请求后页面会停留在该条记录。点击 **Latest** 清空筛选并继续跟随最新请求。用左右方向键在 **Sent** 和 **Response** 之间切换。
+
+工作台沿用系统的“减少动态效果”设置。开启后，切页、展开、弹窗和回到底部会直接显示结果。
+
 | View | What you can do |
 | --- | --- |
 | Conversation | Send text or an image and read streamed replies and code. The **Text model** and **Vision model** icons below the message open settings for that session. Expand **Activity** for model progress and tool output. |

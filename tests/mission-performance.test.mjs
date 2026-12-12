@@ -91,7 +91,7 @@ test('streaming deltas avoid coordinator scans while real turn boundaries finali
   const original=f.control.store.read.bind(f.control.store);let reads=0;
   f.control.store.read=()=>{reads++;return original();};
   const before=f.bench.events.revision;
-  for(let i=0;i<100;i++)await runtime.record({v:1,type:'assistant_delta',text:'x'},'fixture',runtime.running,runtime.appliedSnapshot);
+  for(let i=0;i<100;i++)await runtime.record({v:1,type:'assistant_delta',text:'x'},'fixture');
   assert.equal(reads,0,'plain deltas must not SELECT and parse coordinator JSON');
   assert.equal(f.bench.events.revision,before+100,'all display changes still notify observers');
   f.control.store.update('fixture','Running attempt',{},data=>{
@@ -101,8 +101,8 @@ test('streaming deltas avoid coordinator scans while real turn boundaries finali
       ended:null,baselineAudits:[],report:null});
   });
   runtime.inputReady=false;f.control.observed('commander');reads=0;
-  await runtime.record({v:1,type:'turn',state:'completed'},'fixture',runtime.running,runtime.appliedSnapshot);
-  await runtime.record({v:1,type:'input',mode:'task'},'fixture',runtime.running,runtime.appliedSnapshot);
+  await runtime.record({v:1,type:'turn',state:'completed'},'fixture');
+  await runtime.record({v:1,type:'input',mode:'task'},'fixture');
   assert.ok(reads>0);const attempt=original().attempts[0];assert.equal(attempt.state,'awaiting_report');assert.ok(attempt.ended);
   const cached=f.control.histories.get('commander');cached.read=()=>{throw Error('Active conversations must use runtime messages.');};
   const active=await f.control.inspect('commander');assert.ok(active.messages.some(message=>message.role==='assistant'&&message.text==='x'.repeat(100)));

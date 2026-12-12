@@ -4,13 +4,14 @@ import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
-import {node,icon,at} from '../dom.js';
+import {node,icon,at,fadeInPanels,revealPaperContent} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
 import {modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
-import {createConversationRenderer} from '../conversation/timeline.js';
+import {createConversationRenderer,restoreTranscriptScroll,transcriptStage} from '../conversation/timeline.js';
+import {turnClock} from '../conversation/turn-clock.js';
 import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {setupAttachment} from '../conversation/attachment.js';
@@ -55,7 +56,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   let locationKey='',readerKey='',lastWorkspaceView:MissionView|undefined,headerKey='';
   let fetching:Promise<void>|null=null,refreshAgain=false,detailKey='',inspection=0,mapSelection:MapSelection|null=null;
   const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;
-    render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
+    stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
   const sidebar=at('#mission-sessions'),drafts=new Map<string,string>();let treeExpanded=true;
   const configurationEditors=new Map<string,ReturnType<typeof createSessionConfiguration>>();
@@ -142,7 +143,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   dialog.addEventListener('close',()=>{if(missionModelHost.isConnected)missionPicker.close();});
   function describeMissionModel(){const provider=missionDraft.current;
     missionModelChoice.replaceChildren(icon('text'),node('span','',provider.model+' · '+(provider.effort?effortLabel(provider.effort):'Provider default')));}
-  content.append(windowHost);summary.append(overview,finalReport);timeline.open=true;
+  const intro=node('section','mission-intro'),illustration=node('div','mission-intro-path');
+  illustration.setAttribute('aria-hidden','true');
+  for(const symbol of ['phases','work','check'])illustration.append(icon(symbol));
+  const start=button('',newMission,'mission-primary');start.append(icon('plus'),node('span','','New mission'));
+  intro.append(illustration,node('h2','','Plan your first mission'),
+    node('p','','Set a goal and define what counts as done. The commander can assign tasks to Sessions. Follow their progress here and review the reports.'),start);
+  content.append(intro,windowHost);summary.append(overview,finalReport);timeline.open=true;
   detail.setAttribute('aria-label','Task and Session details');
   const windows=setupMissionWindows(windowHost,[
     {id:'map',title:'Task map',icon:'grid',element:surface},
@@ -165,7 +172,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const previous=mapSelection;mapSelection=null;detailKey='';windows.setVisible('reader',false);renderHeader(state!.missions.find(m=>m.id===selectedMission));renderMap(state!.missions.find(m=>m.id===selectedMission));
     if(previous)map.element.querySelector<SVGGElement>(`[data-key="${previous.kind}:${previous.id}"]`)?.focus({preventScroll:true});
   }
-  root.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!dialog.open&&view==='map'&&mapSelection){event.preventDefault();closeInspector();}});
+  root.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!document.querySelector('dialog:modal,:popover-open')&&view==='map'&&mapSelection){event.preventDefault();closeInspector();}});
   dialog.addEventListener('keydown',event=>{if(dialog.classList.contains('mission-dialog-configuration')&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();activeConfiguration!.editor.save();}});
   readerPage.addEventListener('keydown',event=>{if(readerPage.classList.contains('mission-dialog-configuration')&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();activeConfiguration!.editor.save();}});
   window.addEventListener('beforeunload',event=>{if([...configurationEditors.values()].some(editor=>editor.dirty||editor.signingIn)){event.preventDefault();event.returnValue='';}});
@@ -491,11 +498,14 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(headerKey===revision)return;headerKey=revision;
     const briefOpen=header.querySelector<HTMLDetailsElement>('.mission-brief')?.open??false;
     header.replaceChildren();const title=node('div','mission-heading');
-    title.append(node('span','mission-kicker','LOCAL COMMAND WORKSPACE'),node('h2','',mission?.title??'A clear view of the whole mission'));
+    const empty=state!.missions.length===0;
+    header.hidden=empty&&view==='map';
+    intro.hidden=!header.hidden;
+    title.append(node('span','mission-kicker','MISSION'),node('h2','',mission?.title??(empty?'No mission yet':'Choose a mission')));
     if(mission){const brief=node('details','mission-brief'),caption=node('summary');brief.open=briefOpen;
       caption.setAttribute('aria-label','Mission brief');caption.append(icon('work'),node('span','',mission.goal));
       brief.append(caption,node('p','',mission.goal));title.append(brief);
-    }else title.append(node('p','','Give the commander a goal. Follow each assignment from dispatch to verified results.'));
+    }
     const actions=node('div','mission-actions mission-header-actions');
     actions.append(missionChooser.button);
     const create=button('',newMission,'mission-primary');create.append(icon('plus'),node('span','','New mission'));actions.append(create);
@@ -507,7 +517,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const tab=button('',()=>navigate(key,context?.worker.id,context?.session));tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);
     }
     const controls=node('div','mission-actions mission-toolbar-tools');
-    const manage=button('Manage Sessions',()=>sessionManager.open());manage.prepend(icon('archive'));controls.append(manage);
+    const manage=button('',()=>sessionManager.open());
+    manage.title='Manage Sessions';manage.setAttribute('aria-label',manage.title);
+    manage.append(icon('archive'),node('span','',manage.title));controls.append(manage);
     if(context){
       const {worker,session}=context,caption=node('span','mission-toolbar-context',worker.name+' · '+(session?'Session '+(worker.sessions.indexOf(session)+1):'Not started'));
       caption.title=worker.id+' · '+(session??'Not started');
@@ -517,7 +529,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       settings.setAttribute('aria-label','Open configuration for '+worker.name);receipt.setAttribute('aria-label','Open billing for '+worker.name);receipt.disabled=session===null;
       controls.append(caption,settings,receipt);
     }
-    if(!readerViews.includes(view)&&view!=='requests'){
+    if((view!=='map'||mission)&&!readerViews.includes(view)&&view!=='requests'){
       const menu=node('details','mission-window-menu'),caption=node('summary');caption.append(icon('grid'),node('span','','Panels'));menu.append(caption);
       const choices=node('div','mission-window-choices');
       for(const [id,name,symbol] of [['map','Task map','grid'],['reader','Conversation & results','persona'],['activity','Mission activity','phases'],['overview','Mission overview','work']]){
@@ -575,7 +587,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   function renderMap(mission:Mission|undefined) {
     surface.className='mission-surface mission-map-host';
-    if(!mission){surface.replaceChildren(node('div','mission-empty','Start a mission to build its task map.'));detail.hidden=true;return;}
+    if(!mission)return;
     if(surface.firstElementChild!==map.element)surface.replaceChildren(map.element);
     map.update(state!,mission,mapSelection);
     if(!mapSelection||mapSelection.kind==='memory'){
@@ -590,15 +602,22 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       renderTaskDetail(state!.items.find(i=>i.id===selectedTask)!);
     }
   }
+  function leaveSessionDetail(){
+    picker.close();
+    for(const audio of detail.querySelectorAll('audio'))audio.pause();
+    for(const cached of transcripts.values())if(detail.contains(cached.element))cached.top=cached.element.scrollTop;
+  }
   function renderTaskDetail(item:WorkItem) {
     detail.hidden=false;
-    detail.dataset.kind='task';
     if(detail.contains(document.activeElement)&&document.activeElement?.tagName==='TEXTAREA')return;
     const attempt=state!.attempts.findLast(a=>a.item===item.id),report=attempt?.report?state!.reports.find(r=>r.id===attempt.report):undefined;
     const readiness=state!.graph?.tasks.find(task=>task.item===item.id),worker=state!.workers.find(worker=>worker.id===item.worker);
     const dependencies=state!.items.filter(task=>item.dependencies.includes(task.id)),dependents=state!.items.filter(task=>task.dependencies.includes(item.id));
     const eligible=state!.workers.filter(worker=>item.eligibleWorkers?.includes(worker.id));
     const key=JSON.stringify([item,attempt,report,readiness,[...dependencies,...dependents].map(task=>[task.id,task.title,task.state]),worker?.name,eligible.map(worker=>worker.name)]);if(detailKey===key)return;detailKey=key;
+    if(detail.dataset.kind==='session')leaveSessionDetail();
+    detail.dataset.kind='task';
+    if(detail.dataset.task!==item.id){detail.dataset.task=item.id;detail.scrollTop=0;revealPaperContent(detail);}
     detail.replaceChildren(node('span','mission-kicker','TASK GRAPH'),node('h3','',item.title),badge(item.state));
     const overview=node('div','mission-task-overview'),stages=node('ol','mission-task-stages');stages.setAttribute('aria-label','Recorded task stages');
     for(const [title,observed] of [['Published',item.dispatched],[item.eligibleWorkers?'Claimed':'Assigned',item.state!=='queued'&&Boolean(attempt)],['Reported',item.state!=='queued'&&Boolean(report)],['Accepted',item.state==='accepted']] as const){
@@ -670,15 +689,23 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const selected=state!.workers.find(w=>w.id===selectedWorker)??state!.workers[0];
     if(selected){selectedWorker=selected.id;void renderSessionDetail(selected).catch(onError);}else detail.hidden=true;
   }
+  function presentInput(row:HTMLElement,text:string) {
+    const assignment=text.startsWith('Echidna work assignment\n')?'Task assignment':text.startsWith('Echidna mission assignment\n')?'Mission brief':text.startsWith('[Echidna graph wake;')?'Graph work available':text.startsWith('[Echidna host event')?'Coordination event':null;
+    if(text.startsWith('[Echidna agent message from '))row.querySelector('header strong')!.textContent='Agent message';
+    if(!assignment)return;
+    row.querySelector('header strong')!.textContent='Mission control';
+    const handoff=node('details','mission-handoff');handoff.append(node('summary','',assignment+' · original handoff'),node('pre','',text));
+    row.querySelector('.message-body')!.replaceChildren(handoff);
+  }
   async function renderSessionDetail(worker:WorkerView) {
-    detail.hidden=false;detail.dataset.kind='session';
+    detail.hidden=false;detail.dataset.kind='session';delete detail.dataset.task;
     const session=selectedSession??worker.session,draftKey='session:'+worker.id+':'+session,key=draftKey+':'+(session===worker.session?'current':'history');
     let reader=transcripts.get(draftKey);
     if(!reader){
       detailKey='';
       const element=node('div','mission-transcript conversation-log'),source=new ConversationSource();
       const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call});
-      reader={worker:worker.id,session,element,source,top:0,again:false,render:createConversationRenderer(element,{onError,
+      reader={worker:worker.id,session,element,source,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,presentInput,
         mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
         onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
         onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
@@ -688,15 +715,15 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     // Keep a bounded working set of main/child readers, not every opened long history.
     transcripts.delete(draftKey);transcripts.set(draftKey,reader);
     if(transcripts.size>4)transcripts.delete(transcripts.keys().next().value!);
-    if(detailKey!==key){
-      picker.close();
-      for(const audio of detail.querySelectorAll('audio'))audio.pause();
-      for(const cached of transcripts.values())if(detail.contains(cached.element))cached.top=cached.element.scrollTop;
+    const opening=detailKey!==key;
+    if(opening){
+      leaveSessionDetail();
       detailKey=key;detail.replaceChildren();
       const head=node('header','mission-session-head'),heading=node('h3','sr-only',worker.name),status=node('span','mission-badge mission-session-status');
       const history=node('div','mission-history-picker');
       head.append(heading,history,status);
       const quick=node('div','mission-session-quick');
+      quick.append(reader.timing.button);
       function shortcut(title:string,symbol:string,run:()=>void|Promise<void>){
         const action=button('',run);action.title=title;action.setAttribute('aria-label',title);action.append(icon(symbol));quick.append(action);return action;
       }
@@ -707,14 +734,22 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       if(worker.commander)shortcut('Main Session controls','menu',()=>mainControls(state!.workers.find(w=>w.id===worker.id)!)).classList.add('mission-worker-controls');
       else shortcut('Main conversation','home',()=>openSession(state!.workers.find(w=>w.commander)!.id));
       const tabs=node('nav','mission-session-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Session content');
-      const conversation=node('section','mission-session-conversation'),transcript=reader.element,results=node('section','mission-session-results');
+      const conversation=node('section','mission-session-conversation'),results=node('section','mission-session-results');
       conversation.setAttribute('role','tabpanel');conversation.id='mission-conversation-panel';results.setAttribute('role','tabpanel');results.id='mission-results-panel';
       for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(worker,session);});tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
       const readError=node('div','mission-session-read-error');readError.hidden=true;readError.setAttribute('role','alert');
-      conversation.append(readError,transcript);
+      conversation.append(readError,reader.stage);
       if(worker.commander&&session===worker.session){
         const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),note=node('p','mission-composer-note'),error=node('p','mission-form-error');
         input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';input.oninput=()=>drafts.set(draftKey,input.value);send.type='submit';
+        send.title='Send (⌘ Enter / Ctrl Enter)';
+        send.setAttribute('aria-keyshortcuts','Meta+Enter Control+Enter');
+        input.onkeydown=event=>{
+          if(event.key==='Enter'&&(event.metaKey||event.ctrlKey)&&!event.isComposing&&event.keyCode!==229){
+            event.preventDefault();
+            if(!send.disabled)composer.requestSubmit();
+          }
+        };
         const options=node('div','composer-options mission-model-controls'),row=node('div','mission-compose-input');
         for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span','composer-option-label'),node('span','composer-option-detail'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
         options.append(reasoningDisplayToggle(onError));
@@ -728,15 +763,23 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
             if(file){const form=new FormData();form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
               await api('/api/missions/message?'+new URLSearchParams({worker:worker.id}),'POST',form);attachment.clear(session!);await refresh();}
             else await command({action:'worker.send',worker:worker.id,text});
-            if(input.value===text){input.value='';drafts.delete(draftKey);}}
-          catch(cause){error.textContent=cause instanceof Error?cause.message:String(cause);}finally{send.disabled=false;}
+            // Navigation can replace this form while the request is in flight.
+            if(drafts.get(draftKey)===text){
+              drafts.delete(draftKey);
+              if(detailKey===key)at<HTMLTextAreaElement>('.mission-chat-composer textarea',detail).value='';
+            }
+          }catch(cause){
+            if(detailKey===key)at('.mission-chat-composer .mission-form-error',detail).textContent=cause instanceof Error?cause.message:String(cause);
+            else onError(cause);
+          }finally{send.disabled=false;}
         };
         conversation.append(composer);
       }else conversation.append(node('p','mission-output-hint',worker.commander?'Viewing a saved Session. Select the current Session to continue the main conversation.':'Viewing a child Session. Send new instructions through the main conversation.'));
       const bar=node('div','mission-session-bar');bar.append(tabs,quick);detail.append(head,bar,conversation,results);
-      transcript.scrollTop=reader.top;
+      revealPaperContent(reader.stage);
     }
     syncSessionView(worker,session);
+    if(opening)restoreTranscriptScroll(reader.element,reader.top);
     if(!session)return;
     const status=worker.sessionStates[session];
     if(status==='deleted'||status==='deleting') {
@@ -745,7 +788,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       notice.setAttribute('role','alert');
       notice.textContent=status==='deleted'?'This Session’s conversation was permanently deleted. Independent task reports remain in Results.'
         :'Session deletion is incomplete. Open Manage Sessions → Archived to finish cleanup.';
-      reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
+      reader.timing.update(undefined);reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
     }
     const request=++inspection;
     reader.element.setAttribute('aria-busy','true');
@@ -770,15 +813,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     if(detailKey!==key||request!==inspection)return;
     reader.render(messages,{session,connected:worker.connected&&session===worker.session,ready:worker.ready,switched:false});
-    const inputs=messages.filter(row=>row.role==='user');
-    detail.querySelectorAll<HTMLElement>('.mission-transcript .chat-entry.user').forEach((row,index)=>{
-      const input=inputs[index],assignment=input.text.startsWith('Echidna work assignment\n')?'Task assignment':input.text.startsWith('Echidna mission assignment\n')?'Mission brief':input.text.startsWith('[Echidna graph wake;')?'Graph work available':input.text.startsWith('[Echidna host event')?'Coordination event':null;
-      if(input.text.startsWith('[Echidna agent message from '))row.querySelector('header strong')!.textContent='Agent message';
-      if(!assignment||row.querySelector('.mission-handoff'))return;
-      row.querySelector('header strong')!.textContent='Mission control';
-      const handoff=node('details','mission-handoff');handoff.append(node('summary','',assignment+' · original handoff'),node('pre','',input.text));
-      row.querySelector('.message-body')!.replaceChildren(handoff);
-    });
+    reader.timing.update(reader.source.timings);
+
     // A refresh received during the read needs one serial suffix read, not a lost update.
     if(reader.again)return renderSessionDetail(state!.workers.find(row=>row.id===worker.id)!);
     notice.hidden=true;reader.element.setAttribute('aria-busy','false');
@@ -790,7 +826,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     detail.querySelector('.mission-history-picker')!.append(sessionPicker.button);
     sessionPicker.update(state!.workers,worker.id,session);
     const conversation=detail.querySelector<HTMLElement>('.mission-session-conversation')!,results=detail.querySelector<HTMLElement>('.mission-session-results')!;
+    const changed=conversation.hidden===(sessionTab==='conversation');
     conversation.hidden=sessionTab!=='conversation';results.hidden=sessionTab!=='results';
+    if(changed)revealPaperContent(sessionTab==='conversation'?conversation:results);
     for(const tab of detail.querySelectorAll<HTMLElement>('[role=tab]'))tab.setAttribute('aria-selected',String(tab.dataset.tab===sessionTab));
     if(sessionTab==='results'){
       renderSessionResults(results,state!,worker.id,session);
@@ -825,7 +863,16 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     content.dataset.view=view;
     const pageView=readerViews.includes(view)||view==='requests';
     content.hidden=pageView;readerPage.hidden=!readerViews.includes(view);requestPage.hidden=view!=='requests';pageNotice.hidden=true;
+    windowHost.hidden=view==='map'&&!mission;
+    if(windowHost.hidden&&state.missions.length){
+      pageNotice.hidden=false;
+      pageNotice.textContent='This mission could not be found. Choose a saved mission to open its task map.';
+    }
     if(lastWorkspaceView!==view){
+      if(lastWorkspaceView){
+        if(pageView)revealPaperContent(view==='requests'?requestPage:readerPage);
+        else fadeInPanels(content);
+      }
       if(view==='conversation')windows.maximize('reader');
       else if(view==='experience')windows.maximize('map');
       else if(view==='map'||view==='sessions')windows.restore();

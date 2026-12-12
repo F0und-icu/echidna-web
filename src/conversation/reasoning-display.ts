@@ -6,8 +6,8 @@ let visible = localStorage.getItem(storageKey) !== 'false';
 document.documentElement.dataset.showReasoning = String(visible);
 
 export function showActivityReasoning(box: HTMLDetailsElement, hasReasoning: boolean) {
-  box.dataset.hasReasoning = String(hasReasoning);
-  if (hasReasoning && visible && !box.dataset.manualDisclosure) box.open = true;
+  if(box.dataset.hasReasoning!==String(hasReasoning))box.dataset.hasReasoning = String(hasReasoning);
+  if (hasReasoning && visible && !box.open && !box.dataset.manualDisclosure) box.open = true;
 }
 
 function updateButton(button: HTMLButtonElement) {
@@ -29,6 +29,7 @@ export function reasoningDisplayToggle(onError: OnError) {
       document.documentElement.dataset.showReasoning = String(visible);
       for (const control of document.querySelectorAll<HTMLButtonElement>('.reasoning-toggle')) updateButton(control);
       for (const activity of document.querySelectorAll<HTMLDetailsElement>('.chat-activity[data-has-reasoning=true]')) showActivityReasoning(activity, true);
+      for(const log of document.querySelectorAll('.conversation-log'))log.dispatchEvent(new Event('reasoning-visibility-change'));
     } catch (error) { onError(error instanceof Error ? error : new Error(String(error))); }
   };
   return button;

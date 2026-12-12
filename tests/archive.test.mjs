@@ -47,7 +47,7 @@ test('native prepared requests and ordered response observations survive reopeni
   db.observeRequest('alpha', second, request, 'run-1', 3);
   const responses=[{kind:'text_delta',text:'Observed '},{kind:'text_delta',text:'the input.'},
     {kind:'tool_call',call:{call_id:'call-1',name:'read',arguments:{path:'notes.md'}}}];
-  for(const response of responses)db.observeResponse('alpha',second,response);
+  db.observeResponses('alpha',second,responses);
   assert.throws(()=>db.observeRequest('alpha',second,request,'run-1',3),/already captured/);
   db.sample('alpha', second, 'completed');
   db.close();
@@ -69,7 +69,7 @@ test('requests, updates and usage foreign keys are isolated by session', async t
   const id = db.addRequest('alpha', 'primary', 'started', 't');
   assert.equal(db.request('beta', id), null);
   assert.throws(() => db.observeRequest('beta', id, request,'run',1), /Unknown/);
-  assert.throws(() => db.observeResponse('beta',id,{kind:'text_delta',text:'foreign'}), /FOREIGN KEY/);
+  assert.throws(() => db.observeResponses('beta',id,[{kind:'text_delta',text:'foreign'}]), /FOREIGN KEY/);
   assert.throws(() => db.sample('beta', id, 'rejected'), /Unknown request/);
   assert.throws(() => db.usage('beta', 'a', id, 't', 'primary', counts), /FOREIGN KEY/);
   assert.deepEqual(db.usages('beta'), []);
@@ -78,7 +78,7 @@ test('requests, updates and usage foreign keys are isolated by session', async t
   assert.equal(original.state, 'started');
   assert.deepEqual(original.responses,[]);
   db.observeRequest('alpha',id,request,'run',1);
-  db.observeResponse('alpha',id,{kind:'text_delta',text:'correct session'});
+  db.observeResponses('alpha',id,[{kind:'text_delta',text:'correct session'}]);
   assert.equal(db.request('alpha',id).responses.length,1,'failed transaction was rolled back');
 });
 

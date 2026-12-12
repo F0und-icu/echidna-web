@@ -1,10 +1,12 @@
 import {PanelCanvas} from './layout/canvas.js';
-import {icon} from './dom.js';
+import {expandFrom, fadeInPanels, icon, revealPaperContent} from './dom.js';
+import {setupQuickSwitch} from './layout/quick-switch.js';
 import {defaultLayout, loadLayout, storeLayout, type Layout} from './layout/preferences.js';
 import {installResizeHandles} from './layout/resize.js';
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const grid = byId("panel-grid");
+const main = document.querySelector("main")!;
 const panels = new Map([...grid.querySelectorAll<HTMLElement>("[data-panel]")].map(panel => [panel.dataset.panel!, panel] as const));
 const pages = new Map([...document.querySelectorAll<HTMLElement>("[data-workspace-page]")].map(page => [page.dataset.workspacePage!, page] as const));
 const names = [...panels.keys()];
@@ -78,7 +80,7 @@ function setDrawer(open: boolean) {
   if (open) document.body.classList.add("drawer-interacted");
   document.body.classList.toggle("sidebar-open", open);
   sidebar.inert = drawer.matches && !open;
-  document.querySelector("main")!.inert = open;
+  main.inert = open;
   byId("drawer-scrim").hidden = !open;
   byId("show-sidebar").setAttribute("aria-expanded", String(open));
   byId("collapse-sidebar").setAttribute("aria-expanded", String(drawer.matches ? open : !layout.collapsed));
@@ -117,7 +119,7 @@ function render() {
   collapseButton.setAttribute("aria-label", collapseLabel);
   collapseButton.setAttribute("aria-expanded", String(drawer.matches ? document.body.classList.contains("sidebar-open") : !layout.collapsed));
   collapseButton.querySelector("span")!.textContent = collapseLabel;
-  document.querySelectorAll<HTMLElement>("[data-view]").forEach(button => {
+  document.querySelectorAll<HTMLElement>(".workspace-nav > [data-view]").forEach(button => {
     if(button.dataset.missionView)return;
     if (button.dataset.view === (focusView || "overview")) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
@@ -153,7 +155,10 @@ function render() {
 }
 
 function view(id: string | null, origin?: HTMLElement, fromHistory = false, destination?: string) {
+  const changed = id !== focusView;
   const previousPage = pageFor(focusView), page = pageFor(id);
+  const opening=!focusView&&id&&!page?panels.get(id):undefined;
+  const originBox=opening?.getBoundingClientRect();
   const pathChanged = destination !== undefined && destination !== location.pathname + location.search;
   if (!fromHistory) {
     if (page !== previousPage || pathChanged) history.pushState({panel:id}, "", destination ?? "/" + (page ?? ""));
@@ -164,6 +169,11 @@ function view(id: string | null, origin?: HTMLElement, fromHistory = false, dest
   if (id) focusReturn = origin ?? null;
   focusView = id;
   render();
+  if(opening)expandFrom(opening,originBox!);
+  else if(changed&&!page)fadeInPanels(grid);
+  // Billing already animates the receipt while keeping its rows stationary.
+  else if(changed&&page==='missions')fadeInPanels(pages.get(page)!);
+  else if(changed&&page&&page!=='billing')revealPaperContent(pages.get(page)!);
   if (page !== previousPage || pathChanged) document.dispatchEvent(new Event("workspace-page-change"));
   const target = page || (previousPage && !id) ? byId("workspace-title") :
     id ? panels.get(id)!.querySelector<HTMLButtonElement>(".expand-panel")! : focusReturn;
@@ -181,7 +191,7 @@ for (const [id, panel] of panels) {
   const enabled = () => layout.editing && !focusView;
   move.addEventListener("keydown", event => { if (enabled()) canvas.keyboard(event, id, "move"); });
   head.addEventListener("pointerdown", event => {
-    if (enabled() && !(event.target instanceof Element && event.target.closest(".expand-panel"))) canvas.pointer(event, id, "move");
+    if (enabled() && !(event.target instanceof Element && event.target.closest("button:not(.move-panel)"))) canvas.pointer(event, id, "move");
   });
   const activate = () => { selectPanel(id); canvas.raise(id); };
   panel.addEventListener("pointerdown", activate, true);
@@ -199,11 +209,12 @@ for (const [id, panel] of panels) {
   checkbox.addEventListener("change", () => {
     layout.visible = checkbox.checked ? [...layout.visible, id] : layout.visible.filter(name => name !== id);
     render();
+    if(checkbox.checked)fadeInPanels(panel);
     saveLayout();
   });
   const caption = document.createElement("span");
   caption.textContent = title(id);
-  option.append(icon(id === "conversation" ? "persona" : id), checkbox, caption);
+  option.append(icon(id === "conversation" ? "chat" : id), checkbox, caption);
   byId("panel-options").append(option);
 }
 
@@ -223,7 +234,7 @@ byId("empty-add").addEventListener("click", () => {
   byId("panel-options").querySelector("input")!.focus();
 });
 byId("reset-layout").addEventListener("click", () => {
-  layout = { ...defaultLayout(names), collapsed: layout.collapsed };
+  layout = { ...defaultLayout(names), collapsed: layout.collapsed, editing: layout.editing };
   selected = names[0];
   setPicker(false);
   render();
@@ -248,8 +259,16 @@ byId("collapse-sidebar").addEventListener("click", () => {
     setDrawer(false);
     byId("show-sidebar").focus();
   } else {
+    const left=main.getBoundingClientRect().left;
     layout.collapsed = !layout.collapsed;
     render();
+    // Lay out the conversation once at its new width. Sliding the surface
+    // avoids wrapping text and resizing the task map on every frame.
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      const offset=left-byId('sidebar').getBoundingClientRect().right;
+      main.animate({translate:[offset+'px 0','0 0'],zIndex:['6','6']},
+        {duration:190,easing:'cubic-bezier(.2,.8,.2,1)'});
+    }
     saveLayout();
   }
 });
@@ -288,3 +307,4 @@ drawer.addEventListener("change", () => {
 });
 setDrawer(false);
 render();
+setupQuickSwitch();

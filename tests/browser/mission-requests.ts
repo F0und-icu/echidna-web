@@ -119,6 +119,7 @@ export async function requestRaceChecks(page:Page,screenshots?:string) {
     assert.doesNotMatch(await fixture.locator('.request-data').innerText(),/first captured prompt/);
     assert.match(await fixture.locator('.request-capture').innerText(),/Omitted: tools, reasoning settings/);
     await fixture.locator('summary').getByText('Future input',{exact:true}).click();
+    await fixture.locator('.request-data code').filter({hasText:'Opaque recorded content'}).waitFor();
     assert.match(await fixture.locator('.request-data').innerText(),/Opaque recorded content/,'unknown typed input remains inspectable');
     await fixture.getByRole('button',{name:'Copy',exact:true}).click();await fixture.getByRole('button',{name:'Copied',exact:true}).waitFor();
     assert.equal(await fixture.evaluate(()=>navigator.clipboard.readText()),sentBody('second'),'Sent copies every captured field');
@@ -182,16 +183,20 @@ export async function requestRaceChecks(page:Page,screenshots?:string) {
     await fixture.getByRole('button',{name:'Refresh requests',exact:true}).click();
     await fixture.locator('.request-response-status').filter({hasText:'Sample outcome unavailable:'}).waitFor();
     assert.doesNotMatch(await fixture.locator('.request-response-status').innerText(),/Waiting for response/);
+    const marker=()=>fixture.locator('.request-item code').evaluate(el=>getComputedStyle(el,'::before').backgroundColor);
+    const needsAttention=await marker();
     await fixture.evaluate(()=>(window as any).requestFixture.show({id:'denied',name:'Denied worker',commander:false},'denied'));
     await fixture.locator('.request-response-view summary').getByText('HTTP 401',{exact:true}).waitFor();
     await fixture.locator('.request-response-view').getByText('{"error":{"message":"Unauthorized","code":"token_expired"}}',{exact:true}).waitFor();
     assert.match(await fixture.locator('.request-response-status').innerText(),/Recorded sample state: interrupted/);
+    assert.equal(await marker(),needsAttention,'interrupted requests have an attention marker');
     await fixture.getByRole('button',{name:'Copy',exact:true}).click();await fixture.getByRole('button',{name:'Copied',exact:true}).waitFor();
     assert.equal(await fixture.evaluate(()=>navigator.clipboard.readText()),responseText(responses.get('denied')!));
     await fixture.evaluate(()=>(window as any).requestFixture.show({id:'rejected',name:'Rejected worker',commander:false},'rejected'));
     await fixture.locator('.request-response-view').getByText('Observed partial answer.',{exact:true}).waitFor();
     await fixture.locator('.request-response-view').getByText('Rejected completed item.',{exact:true}).waitFor();
     assert.match(await fixture.locator('.request-response-status').innerText(),/Recorded sample state: rejected/);
+    assert.equal(await marker(),needsAttention,'rejected requests have an attention marker');
     await fixture.evaluate(()=>(window as any).requestFixture.show({id:'legacy',name:'Legacy worker',commander:false},'legacy'));
     await fixture.getByRole('tab',{name:'Sent',exact:true}).click();
     await fixture.locator('.request-capture').filter({hasText:'Historical captured request body.'}).waitFor();
