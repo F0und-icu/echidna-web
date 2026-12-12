@@ -119,6 +119,7 @@ function controls() {
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
     sessionChange ? ['busy',sessionChange==='create'?'Creating session':'Restoring session'] :
     !state ? ['connecting', 'Connecting'] : !missionPage.hidden ? ['connected', 'Workspace connected'] : !state.connected ? ['offline', 'Disconnected'] :
+    state.ready&&state.recovery ? ['recovery',state.recovery==='resume'?'Turn stopped':'Context limit'] :
     state.ready ? ['connected', 'Connected'] : ['busy', conversation.selecting ? 'Selecting context' : 'Processing'];
   at('#connection-status').dataset.state = kind;
   const connection = at('#connection-label'), text = state?.demo ? 'Offline demo · ' + label : label;

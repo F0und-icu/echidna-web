@@ -220,6 +220,14 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     assert.ok(Number.parseInt(await zoom.innerText())>beforePinch,'pinch zooms on the canvas');
     await page.getByRole('button',{name:'Focus selection',exact:true}).tap();
     await screenshot(page,screenshots,'mission-shared-task-graph-mobile.png');
+    const main=fixture.workers.find(w=>w.commander)!;
+    fixture.workers=fixture.workers.map(w=>w===main?{...w,connected:true,ready:true,recovery:'context',recoveryRequired:true}:w);
+    idle.recovery='resume';
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await map.locator('.mission-map-node[data-kind=commander][data-state=recovery]').waitFor({state:'attached'});
+    await map.locator('.mission-pool-worker[data-state=recovery]').waitFor({state:'attached'});
+    delete idle.recovery;
+    fixture.workers=fixture.workers.map(w=>w.commander?main:w);
     assert.equal(mutations,0);assert.deepEqual(errors,[]);
   }finally{await context.close();}
   await largeGraphChecks(workspace,fixture,screenshots);

@@ -2,7 +2,7 @@
 
 [← 返回项目首页](../README.md)
 
-[启动](#startup) · [工作区](#workspace) · [Command Map](#command-map) · [配置与模型](#configuration) · [数据与接口](#data) · [本地验证](#development)
+[启动](#startup) · [工作区](#workspace) · [Command Map](#command-map) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
 
 Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请求、查看 token 用量和编辑 Core Memory。Web 端独立维护，通过已安装的 Echidna CLI 接入项目。
 
@@ -219,6 +219,12 @@ Messages do not expire automatically, and the durable queue history keeps its
 original order. The commander checks current facts before cancelling an obsolete
 automated message; it cannot discard your messages or cancel unfinished work just
 to make a Session removable.
+
+The Command map marks Sessions [awaiting recovery](#recovery) in amber. For a child that
+has entered context recovery, the commander can explicitly request a summary
+with `worker.send` and the exact message `/compact`. Resolve any unknown
+execution outcome first. A child's message to the commander retains its
+attribution and cannot trigger this action.
 
 The icon submenu under **Command map** opens Conversation, All sessions,
 Requests, Configuration, Instructions, Memory, Billing and Experience as separate
@@ -482,6 +488,20 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 选择任务上下文时，顶栏显示 **Selecting context**，对话输入框上方会显示流动进度条。选择结束后可在 **Activity** 查看结果。开启系统“减少动态效果”时，工作台使用静态指示条。
 
 ![实际会话中选择任务上下文时的进度提示](task-selection.gif)
+
+<a id="recovery"></a>
+
+### 会话停止或上下文超限
+
+新版 CLI 报告需要恢复时，Chat 和 Command Map 主会话会在草稿上方显示操作条。
+
+| 当前提示 | 操作 |
+| --- | --- |
+| **Turn stopped** | 点 **Resume**（`/resume`）重建模型会话。已停止的任务和工具不会自动重跑。 |
+| **Context limit reached** | 点 **Inspect**（`/context`）查看本地预算估算，再点 **Compact**（`/compact`）请求模型压缩早期历史。 |
+| **仍然超限** | 如果必须保留的输入和最新一批工具结果已经超过预算，选择服务明确支持更大窗口的配置。在 **Configuration** 点 **Reopen to apply** 重新打开原会话。 |
+
+点击操作条会保留草稿和附件。也可以单独输入命令，附件会留给下一条任务。恢复后手动发送新指令，已排队的消息会在 CLI 能接收时继续交付。上下文超限期间切换模型会先保存设置，重新打开会话后才生效。使用旧版 CLI 时，请按对话中的提示手动输入命令。
 
 <a id="data"></a>
 

@@ -4,7 +4,7 @@ import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
-import {node,icon,at,fadeInPanels,revealPaperContent,waitMark,loadingPreview} from '../dom.js';
+import {node,icon,at,fadeInPanels,revealPaperContent,waitMark,loadingPreview,readable} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
 import {modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
@@ -15,6 +15,7 @@ import {turnClock} from '../conversation/turn-clock.js';
 import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {setupAttachment} from '../conversation/attachment.js';
+import {acceptsDraft,setupRecovery} from '../conversation/recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from '../conversation/media-options.js';
 import {createMissionMap,mapContours,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
@@ -26,7 +27,7 @@ import {setupTaskBills} from '../usage/task-bill.js';
 import type {TaskUsage} from '../../shared/usage.js';
 import {setupMissionWindows} from './windows.js';
 import {createMissionRequests} from './requests.js';
-import {setupMissionSessionPicker} from './session-picker.js';
+import {setupMissionSessionPicker,workerStatus} from './session-picker.js';
 import {setupMissionPicker} from './mission-picker.js';
 import {sessionManagement} from '../session-management.js';
 
@@ -58,6 +59,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;
     stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
+  let updateComposer:((worker:WorkerView)=>void)|undefined;
   const sidebar=at('#mission-sessions'),drafts=new Map<string,string>();let treeExpanded=true;
   const configurationEditors=new Map<string,ReturnType<typeof createSessionConfiguration>>();
   let activeConfiguration:{editor:ReturnType<typeof createSessionConfiguration>;worker:string;session:string}|undefined;
@@ -187,16 +189,16 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     sessionTab='conversation';selectedReport=null;navigate('conversation',worker,session??null);
   }
   function renderSidebar(){
-    const revision=JSON.stringify([root.hidden,view,selectedWorker,selectedSession,treeExpanded,sidebarWorkers.map(w=>[w.id,w.name,w.session,w.sessions,w.sessionStates,w.connected,w.ready])]);
+    const revision=JSON.stringify([root.hidden,view,selectedWorker,selectedSession,treeExpanded,sidebarWorkers.map(w=>[w.id,w.name,w.session,w.sessions,w.sessionStates,workerStatus(w)])]);
     if(sidebar.dataset.revision===revision)return;sidebar.dataset.revision=revision;sidebar.replaceChildren();
     const commander=sidebarWorkers.find(w=>w.commander);if(!commander)return;
     const parent=node('div','mission-tree-parent'),children=node('div','mission-tree-children');children.hidden=!treeExpanded;
     const toggle=button(treeExpanded?'Collapse child Sessions':'Expand child Sessions',()=>{treeExpanded=!treeExpanded;renderSidebar();},'mission-tree-toggle');toggle.textContent=treeExpanded?'▾':'▸';toggle.setAttribute('aria-expanded',String(treeExpanded));
     const entry=(worker:SidebarWorker,session:string|null,child=false)=>{
-      const current=session===worker.session,status=current?(worker.connected?(worker.ready?'ready':'working'):'disconnected'):'history';
+      const current=session===worker.session,status=current?workerStatus(worker):'history';
       const link=button('',()=>['requests',...readerViews].includes(view)&&!root.hidden?navigate(view,worker.id,session??undefined):openSession(worker.id,session??undefined),'mission-tree-item');link.dataset.worker=worker.id;link.dataset.session=session??'';link.title=(session??'Not started')+' · '+worker.purpose;
       const dot=node('i'),words=node('span');dot.dataset.state=status;
-      words.append(node('strong','',child?worker.name:'Mission commander'),node('small','',child?'Session '+(worker.sessions.indexOf(session!)+1)+' · '+(current?'current':'history'):'Main conversation'));
+      words.append(node('strong','',child?worker.name:'Mission commander'),node('small','',status==='recovery'?'Recovery required':child?'Session '+(worker.sessions.indexOf(session!)+1)+' · '+(current?'current':'history'):'Main conversation'));
       link.append(dot,words);link.setAttribute('aria-label',(child?'Open child Session: '+worker.name+' · '+session:'Open main Session'));
       if(!root.hidden&&selectedWorker===worker.id&&(selectedSession??worker.session)===session)link.setAttribute('aria-current','page');return link;
     };
@@ -485,7 +487,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       ['New Session',async()=>{const origin={view,worker:selectedWorker,session:selectedSession,selection:mapSelection};await command({action:'worker.open',worker:worker.id,new_session:true});
         if(!root.hidden&&view===origin.view&&selectedWorker===origin.worker&&selectedSession===origin.session&&mapSelection===origin.selection)navigate(view,worker.id,null);}],
     ];
-    if(worker.recoveryRequired)actions.push(['Resume after stop',()=>command({action:'worker.send',worker:worker.id,text:'/resume'})]);
+    if(worker.recoveryRequired&&worker.recovery!=='context')actions.push(['Resume after stop',()=>command({action:'worker.send',worker:worker.id,text:'/resume'})]);
     for(const [title,run] of actions)controls.append(button(title,async()=>{dialog.close();await run();}));
     dialog.replaceChildren(heading,controls);dialog.showModal();
   }
@@ -500,7 +502,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const id=link.dataset.missionView!;link.href=(id==='map'?'/missions':'/missions/'+id)+(query.size?'?'+query:'');
       if(id===view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
     }
-    const revision=JSON.stringify([mission,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,w.connected,w.ready]),windows.maximized,
+    const revision=JSON.stringify([mission,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,workerStatus(w)]),windows.maximized,
       ['map','reader','activity','overview'].map(id=>windows.isVisible(id))]);
     if(headerKey===revision)return;headerKey=revision;
     const briefOpen=header.querySelector<HTMLDetailsElement>('.mission-brief')?.open??false;
@@ -578,7 +580,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const tasks=state!.items.filter(i=>i.mission===mission.id),attempts=state!.attempts.filter(a=>tasks.some(i=>i.id===a.item));
     const accepted=tasks.filter(i=>i.state==='accepted').length,commander=state!.workers.find(w=>w.id===mission.commander)!;
     const commandCard=node('div','mission-command-card'),identity=node('div');
-    identity.append(node('span','mission-kicker','COMMANDER'),node('h3','',commander.name),node('p','',commander.ready?'Ready · persistent identity':commander.connected?'Working on the mission':'Session available to reopen'));
+    const status=workerStatus(commander);
+    const message={ready:'Ready · persistent identity',working:'Working on the mission',recovery:'Recovery required',disconnected:'Session available to reopen'};
+    identity.append(node('span','mission-kicker','COMMANDER'),node('h3','',commander.name),node('p','',message[status]));
     const controls=node('div','mission-actions');controls.append(button('Message commander',()=>openSession(commander.id)),button('Models',()=>configure(commander)),
       button('Open Session',()=>navigate('sessions',commander.id,null)));
     commandCard.append(icon('phases'),identity,controls);
@@ -611,6 +615,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   function leaveSessionDetail(){
     picker.close();
+    updateComposer=undefined;
     for(const audio of detail.querySelectorAll('audio'))audio.pause();
     for(const cached of transcripts.values())if(detail.contains(cached.element))cached.top=cached.element.scrollTop;
   }
@@ -688,7 +693,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       sessionTab='conversation';selectedReport=null;navigate('sessions',worker.id,session??null);
     }
     for(const worker of state!.workers){const card=node('section','mission-worker');
-      const top=node('header');top.append(node('h3','',worker.name),badge(worker.connected?(worker.ready?'ready':'working'):'disconnected'));
+      const top=node('header');top.append(node('h3','',worker.name),badge(workerStatus(worker)));
       card.append(top,node('p','',worker.purpose),node('small','',worker.id+' · '+worker.sessions.length+' Sessions'));
       const choose=button(worker.session?'Current Session':'View identity',()=>chooseSession(worker));card.append(choose);
       for(const session of [...worker.sessions].reverse().filter(id=>worker.sessionStates[id]==='active')){const link=button(short(session),()=>chooseSession(worker,session),'mission-session-link');link.title=session;card.append(link);}surface.append(card);
@@ -743,12 +748,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const tabs=node('nav','mission-session-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Session content');
       const conversation=node('section','mission-session-conversation'),results=node('section','mission-session-results');
       conversation.setAttribute('role','tabpanel');conversation.id='mission-conversation-panel';results.setAttribute('role','tabpanel');results.id='mission-results-panel';
-      for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(worker,session);});tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
+      for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(state!.workers.find(row=>row.id===worker.id)!,session);});tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
       const readError=node('div','mission-session-read-error');readError.hidden=true;readError.setAttribute('role','alert');
       conversation.append(readError,reader.stage);
       if(worker.commander&&session===worker.session){
         const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),note=node('p','mission-composer-note'),error=node('p','mission-form-error');
-        input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';input.oninput=()=>drafts.set(draftKey,input.value);send.type='submit';
+        input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';send.type='submit';
         send.title='Send (⌘ Enter / Ctrl Enter)';
         send.setAttribute('aria-keyshortcuts','Meta+Enter Control+Enter');
         input.onkeydown=event=>{
@@ -762,11 +767,25 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         options.append(reasoningDisplayToggle(onError));
         mediaButtons(options,(button,role)=>{void picker.open(button,worker.id,role).catch(onError);});
         row.append(input,send);composer.append(row,options,note,error);
-        const attachment=setupAttachment(composer,{key:()=>session,disabled:()=>send.disabled,
+        let sending=false,current=worker;
+        const attachment=setupAttachment(composer,{key:()=>session,disabled:()=>sending,
           audio:()=>!!state!.workers.find(row=>row.id===worker.id)?.settings?.media?.transcription.provider,changed:()=>{},error:onError});
-        composer.onsubmit=async event=>{event.preventDefault();if(!input.value.trim())return;send.disabled=true;error.textContent='';const text=input.value;
+        const recovery=setupRecovery(composer,text=>{
+          reader.element.scrollTop=reader.element.scrollHeight;
+          return command({action:'worker.send',worker:worker.id,text});
+        },onError);
+        const updateSend=()=>{
+          send.disabled=sending||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
+        };
+        input.oninput=()=>{drafts.set(draftKey,input.value);updateSend();};
+        updateComposer=next=>{
+          current=next;
+          recovery(current.recovery,current.ready,reader.element);
+          updateSend();
+        };
+        composer.onsubmit=async event=>{event.preventDefault();if(send.disabled||!input.value.trim())return;sending=send.disabled=true;error.textContent='';const text=input.value;
           try{
-            const file=attachment.file(session!);
+            const file=current.recovery?undefined:attachment.file(session!);
             if(file){const form=new FormData();form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
               await api('/api/missions/message?'+new URLSearchParams({worker:worker.id}),'POST',form);attachment.clear(session!);await refresh();}
             else await command({action:'worker.send',worker:worker.id,text});
@@ -778,7 +797,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
           }catch(cause){
             if(detailKey===key)at('.mission-chat-composer .mission-form-error',detail).textContent=cause instanceof Error?cause.message:String(cause);
             else onError(cause);
-          }finally{send.disabled=false;}
+          }finally{sending=false;updateSend();}
         };
         conversation.append(composer);
       }else conversation.append(node('p','mission-output-hint',worker.commander?'Viewing a saved Session. Select the current Session to continue the main conversation.':'Viewing a child Session. Send new instructions through the main conversation.'));
@@ -830,8 +849,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   function syncSessionView(worker:WorkerView,session:string|null){
     const current=session===worker.session,status=detail.querySelector<HTMLElement>('.mission-session-status')!;
+    updateComposer?.(worker);
     const stored=session&&worker.sessionStates[session];
-    status.textContent=stored&&stored!=='active'?label(stored):!current?'Saved history':worker.connected?(worker.ready?'Ready':'Working'):'Disconnected';status.dataset.state=current&&worker.connected?(worker.ready?'ready':'working'):'history';
+    const phase=workerStatus(worker);
+    status.textContent=stored&&stored!=='active'?label(stored):!current?'Saved history':phase==='recovery'?'Recovery required':readable(phase);
+    status.dataset.state=current&&worker.connected?phase:'history';
     detail.querySelector('.mission-history-picker')!.append(sessionPicker.button);
     sessionPicker.update(state!.workers,worker.id,session);
     const conversation=detail.querySelector<HTMLElement>('.mission-session-conversation')!,results=detail.querySelector<HTMLElement>('.mission-session-results')!;

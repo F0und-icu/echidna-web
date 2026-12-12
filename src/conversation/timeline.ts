@@ -183,7 +183,7 @@ export function updateSelectionProgress(element: HTMLElement, {messages, session
     current.provider_role === 'task selection' && current.state === 'started');
 }
 
-const atLatest=(log:HTMLElement)=>log.scrollHeight-log.clientHeight-log.scrollTop<56;
+export const atLatest=(log:HTMLElement)=>log.scrollHeight-log.clientHeight-log.scrollTop<56;
 
 export function restoreTranscriptScroll(log:HTMLElement,top:number) {
   log.scrollTop=top;

@@ -35,6 +35,32 @@ async function fixture(t) {
 
 const message=(id,worker,kind,text,state='queued')=>({id,worker,kind,text,state,created:'2026-11-30T00:00:00Z'});
 
+test('only the managing commander can request compaction for a blocked child',async t=>{
+  const f=await fixture(t);
+  for(const {runtime} of f.control.connections.values())runtime.recovery='context';
+  await f.command({action:'worker.send',worker:'commander',actor:'child',text:'/compact'});
+  await f.command({action:'worker.send',worker:'child',actor:'commander',text:'/compact'});
+  f.idle('commander','child');await f.control.pump();
+  assert.deepEqual(f.deliveries,[{worker:'child',text:'/compact'}]);
+  const [note]=f.control.store.read().inbox;
+  assert.match(note.text,/agent message from child/);
+  assert.equal(note.state,'queued');
+});
+
+test('a context recovery prompt holds queued work until explicit compaction finishes',async t=>{
+  const f=await fixture(t);
+  const runtime=f.control.connections.get('commander').runtime;
+  runtime.recovery='context';runtime.lastTurn=null;
+  f.seed([message('draft','commander','operator','Keep this task.'),
+    message('inspect','commander','operator','/context'),message('compact','commander','operator','/compact')]);
+  for(let i=0;i<3;i++){f.idle('commander');await f.control.pump();}
+  assert.deepEqual(f.deliveries.map(row=>row.text),['/context','/compact']);
+  assert.equal(f.control.store.read().inbox[0].state,'queued');
+  runtime.recovery=undefined;
+  await f.control.pump();
+  assert.deepEqual(f.deliveries.map(row=>row.text),['/context','/compact','Keep this task.']);
+});
+
 test('queued audio retains its filename extension and bytes until the commander input boundary',async t=>{
   const f=await fixture(t),source=join(f.directory,'upload.WAV'),bytes=Buffer.from('RIFF\0\0\0\0WAVEfmt fixture');
   await writeFile(source,bytes);

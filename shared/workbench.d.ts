@@ -3,6 +3,7 @@ import type {ComposerSelection, ComposerSettings, ConfigurationUpdate, VisionSel
 import type {ModelResponse,RequestCapture,MediaOperationCapture} from './model-observation.js';
 
 export type SessionStatus = 'active' | 'archived' | 'deleting' | 'deleted';
+export type InputRecovery = 'resume' | 'context';
 export interface SessionSummary { id: string; title: string; updated: string | null; status: SessionStatus }
 export interface RequestSummary { id: string; role: string; state: string; time: string; detail_revision: number }
 export interface RequestDetail extends RequestSummary {
@@ -29,6 +30,7 @@ export interface AgentReload {
 export interface WorkspaceState {
   timings?:TimingPoint[];
   project: string; session: string | null; connected: boolean; ready: boolean;
+  recovery?: InputRecovery;
   composer: ComposerSelection | null;
   vision: VisionSelection | null;
   media?:MediaSettings;

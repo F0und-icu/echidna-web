@@ -224,6 +224,28 @@ test('a queued update is rejected when its Turn stops and same-session navigatio
   assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
 });
 
+test('context recovery saves the next model for explicit reopen without a rejected live reload',options,async t=>{
+  let requests=0;
+  const {workbench,ready}=await fixture(t,(wire,n)=>{
+    requests++;
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    return [{type:'response.failed',response:{id:'capacity',error:{code:'context_length_exceeded',message:'Context full.'}}}];
+  });
+  const runtime=workbench.runtime,session=runtime.session;
+  await workbench.send(session,'Review the notes.');await ready();
+  assert.equal(runtime.recovery,'resume');
+  await workbench.send(session,'/resume');await ready();
+  assert.equal(runtime.recovery,'context');
+  const settings=await workbench.composer(session);
+  const saved=await workbench.composer(session,{revision:settings.revision,resourcesRevision:settings.resourcesRevision,
+    provider:settings.provider,model:'fixture-alternate',effort:'high'});
+  assert.equal(saved.update.status,'pending_reopen');
+  assert.equal(saved.applied.current.model,'fixture-text');
+  await workbench.switch(session,true,saved.revision);
+  assert.equal(runtime.state().composer.model,'fixture-alternate');
+  assert.equal(requests,2,'reopening does not replay the stopped task');
+});
+
 test('an external edit invalidates a queued revision without silently applying or retrying it',options,async t=>{
   const entered=Promise.withResolvers(),release=Promise.withResolvers();t.after(()=>release.resolve());
   const {workbench,until}=await fixture(t,async(wire,n)=>{if(n===1){entered.resolve();await release.promise;}return demoEvents(wire,n);});

@@ -57,10 +57,12 @@ if(mode!=='legacy'){
   for(const [index,item] of transcript.entries())emit('resume_history_item',{session_id:'one',index:mode==='wrong-order'?index+1:index,item});
   if(mode!=='incomplete')emit('resume_history_end',{session_id:'one',count:mode==='wrong-count'?transcript.length+1:transcript.length});
 }
-prompt();
+if(mode==='limited')emit('input',{mode:'task',recovery:'context'});
+else prompt();
 let pasted=null;
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
   fs.appendFileSync('received',line+'\\n');
+  if(line==='/compact'){prompt();return;}
   if(line==='/agent'){
     emit('message',{text:JSON.stringify({session_id:'one',agent_id:'writer',definition_digest:'fixture-digest',memory:'project',source:{kind:'builtin',template:'technical_writing'},research_enabled:false,...(mode==='legacy'?{}:{host_context:true})})});prompt();return;
   }
@@ -81,6 +83,19 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   return {root,workbench,runtime:workbench.runtime,open:()=>workbench.switch('one'),
     lines:async name=>{try{return (await readFile(join(root,name),'utf8')).trimEnd().split('\n');}catch(error){if(error.code==='ENOENT')return [];throw error;}}};
 }
+
+test('context recovery holds tasks and probes the binding only after compaction',{timeout:10000},async t=>{
+  const f=await fixture(t,'limited');await f.open();
+  assert.equal(f.workbench.state().recovery,'context');
+  await assert.rejects(f.workbench.send('one','Unsaved draft'),/compact the Session/);
+  await assert.rejects(f.workbench.closeIdle(),/explicitly recover/);
+  assert.deepEqual(await f.lines('received'),[]);
+  await f.workbench.send('one','/compact');
+  for(let i=0;i<100&&!f.runtime.ready;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(f.runtime.agentId,'writer');
+  assert.equal(f.workbench.state().recovery,undefined);
+  assert.deepEqual(await f.lines('received'),['/compact','/agent']);
+});
 
 for(const mode of ['stream','legacy'])test('restore '+mode+' keeps complete history and startup observations',{timeout:10000},async t=>{
   const f=await fixture(t,mode);await f.open();

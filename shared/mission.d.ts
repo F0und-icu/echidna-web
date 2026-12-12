@@ -1,5 +1,5 @@
 import type {ComposerSettings} from './composer.js';
-import type {SessionStatus,Usage} from './workbench.js';
+import type {InputRecovery,SessionStatus,Usage} from './workbench.js';
 
 export type WorkState = 'queued' | 'running' | 'awaiting_report' | 'review' | 'accepted' | 'failed' | 'cancelled' | 'unknown';
 export interface Mission {
@@ -55,8 +55,9 @@ export interface MissionData {
 export interface WorkerView extends Worker {
   sessionStates:Record<string,SessionStatus>;
   connected:boolean; ready:boolean; recoveryRequired:boolean; activity:string; activityTime:string|null; settings:ComposerSettings | null;
+  recovery?:InputRecovery;
 }
-export type SidebarWorker=Pick<WorkerView,'id'|'name'|'purpose'|'commander'|'session'|'sessions'|'sessionStates'|'connected'|'ready'>;
+export type SidebarWorker=Pick<WorkerView,'id'|'name'|'purpose'|'commander'|'session'|'sessions'|'sessionStates'|'connected'|'ready'|'recovery'>;
 export interface MissionSidebar { workers:SidebarWorker[] }
 export interface MissionSnapshot extends Omit<MissionData, 'workers'> {
   workers:WorkerView[]; revision:number; events:MissionEvent[]; sourceProject:string; controlCommand:string[]; defaults:ComposerSettings;

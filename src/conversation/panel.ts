@@ -8,6 +8,7 @@ import {at, icon, node, revealPaperContent, waitMark} from '../dom.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 import {setupAttachment} from './attachment.js';
+import {acceptsDraft,setupRecovery} from './recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
 import type {ModelRole} from './model-options.js';
 
@@ -27,6 +28,13 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     </div>
     <button type="submit" aria-label="Send message" title="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></form>`;
   const composer = at<HTMLFormElement>('form', conversation);
+  const recovery=setupRecovery(composer,async text=>{
+    const session=state!.session;
+    view.transcript.scrollTop=view.transcript.scrollHeight;
+    busy(true);
+    try { await api('/api/message','POST',{session,text});await refresh(); }
+    finally { busy(false); }
+  },showError);
   const timing=turnClock();
   at('#conversation-title').after(timing.button);
   const restoreNotice=node('div','conversation-restore panel-hint');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
@@ -120,7 +128,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     event.preventDefault();
     if (send.disabled) return;
     const id = state!.session!, text = input.value;
-    const image = attachment.file(id);
+    // Recovery prompts accept only controls. Keep a draft attachment for the next task.
+    const image = state!.recovery ? undefined : attachment.file(id);
     let body: FormData | {text:string; session:string} = {text, session: id};
     if (image) {
       if (text.trimStart().startsWith('/')) {
@@ -140,7 +149,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     try {
       await api('/api/message', 'POST', body);
       inputDrafts.delete(id);
-      attachment.clear(id);
+      if(image)attachment.clear(id);
       if (state?.session === id) {
         input.value = '';
         resizeDraft();
@@ -159,7 +168,9 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   function controls() {
     input.disabled = !online || !state?.session || !state.connected || acting || previewSession!==null;
     attachment.render();
-    send.disabled = input.disabled || !state?.ready || !input.value.trim();
+    const mode=online&&previewSession===null&&state?.connected?state.recovery:undefined;
+    recovery(mode,!input.disabled&&!!state?.ready,view.transcript);
+    send.disabled = input.disabled || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value);
     model.disabled = vision.disabled = input.disabled;
     for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=input.disabled;
     options.hidden=previewSession!==null||!state?.composer;

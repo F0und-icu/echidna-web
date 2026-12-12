@@ -1,5 +1,9 @@
-import type {WorkerView} from '../../shared/mission.js';
-import {icon, node} from '../dom.js';
+import type {SidebarWorker,WorkerView} from '../../shared/mission.js';
+import {icon, node,readable} from '../dom.js';
+
+export function workerStatus(worker:SidebarWorker){
+  return !worker.connected?'disconnected':!worker.ready?'working':worker.recovery?'recovery':'ready';
+}
 
 export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:string,session:string|null)=>void,onManage?:()=>void) {
   const button=node('button','mission-session-trigger'),panel=node('div','mission-session-picker');
@@ -47,7 +51,7 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
   document.addEventListener('scroll',event=>{if(!(event.target instanceof Node&&panel.contains(event.target)))position();},true);
 
   function update(workers:WorkerView[],workerId:string,session:string|null) {
-    const next=JSON.stringify([workers.map(worker=>[worker.id,worker.name,worker.commander,worker.session,worker.sessions,worker.sessionStates,worker.connected,worker.ready]),workerId,session]);
+    const next=JSON.stringify([workers.map(worker=>[worker.id,worker.name,worker.commander,worker.session,worker.sessions,worker.sessionStates,workerStatus(worker)]),workerId,session]);
     if(next===revision)return;
     revision=next;
     const nextSelection=JSON.stringify([workerId,session]),changed=selection!==nextSelection;selection=nextSelection;
@@ -69,7 +73,8 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
       item.dataset.worker=worker.id;item.dataset.session=value??'';item.dataset.current=String(current);
       item.dataset.pickerKey=JSON.stringify([worker.id,value]);
       if(worker.id===workerId&&value===session)item.setAttribute('aria-current','true');
-      const state=!current?'History':!value?'Not started':!worker.connected?'Disconnected':worker.ready?'Ready':'Running';
+      const status=workerStatus(worker);
+      const state=!current?'History':!value?'Not started':status==='working'?'Running':readable(status);
       item.dataset.state=state.toLowerCase().replaceAll(' ','-');
       const words=node('span','mission-session-words'),badge=node('span','mission-session-state',state);
       words.append(node('strong','',current?worker.name:number(worker,value)),

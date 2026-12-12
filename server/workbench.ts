@@ -19,7 +19,7 @@ import {withModelContext} from './settings/model-context.js';
 import {agentContext} from './settings/agent-context.js';
 import {ConfigurationFile} from './storage/configuration.js';
 import {GuidanceFiles} from './storage/guidance.js';
-import {ModelReloadRejected,Runtime} from './cli/runtime.js';
+import {ModelReloadRejected,needsRecovery,Runtime} from './cli/runtime.js';
 import type {HistoryCache} from './cli/history-cache.js';
 import type {SessionLifecycleInput} from './storage/session-lifecycle.js';
 import type {ProjectFiles} from './storage/project-files.js';
@@ -139,6 +139,12 @@ export class Workbench {
       this.queuedComposer=null;
       return;
     }
+    // The CLI refuses /model reload at a context prompt. Preserve the edit for reopen.
+    if(this.runtime.recovery==='context'){
+      request.state={...request.state,status:'pending_reopen',message:'Settings saved. Reopen this Session to apply them during context recovery.'};
+      this.queuedComposer=null;
+      return;
+    }
     if(this.runtime.ready&&!this.runtime.turnInProgress)return request;
   }
 
@@ -194,7 +200,7 @@ export class Workbench {
   private readyAgentReload() {
     const request=this.reloadRequest;
     if(!request||request.state.status!=='queued')return;
-    if(request.state.session!==this.runtime.session||!this.runtime.acceptingCommands||this.runtime.lastTurn==='cancelled'||this.runtime.lastTurn==='stopped'||
+    if(request.state.session!==this.runtime.session||!this.runtime.acceptingCommands||needsRecovery(this.runtime)||
         (this.runtime.ready&&this.runtime.turnInProgress)) {
       request.state={...request.state,status:'cancelled',message:'Queued Agent reload cancelled: the Session changed, disconnected, or the Turn did not complete normally. Request a new reload after explicit recovery.'};
       return;
@@ -276,7 +282,7 @@ export class Workbench {
   }
 
   private checkRelease() {
-    if(this.runtime.lastTurn==='stopped'||this.runtime.lastTurn==='cancelled')throw new Conflict('The last Turn did not complete normally. Inspect and explicitly recover the Session before releasing its connection.');
+    if(needsRecovery(this.runtime))throw new Conflict('The last Turn did not complete normally. Inspect and explicitly recover the Session before releasing its connection.');
     if(this.runtime.active) {
       if(!this.runtime.ready||this.runtime.turnInProgress)throw new Conflict('Wait for the running Session to finish before releasing it.');
       const session=this.runtime.session!,configuration=this.configurationState(session,this.runtime.configuration.read().revision);
@@ -489,8 +495,6 @@ export class Workbench {
           throw new Conflict('Task was not sent because the Agent reload '+
             (reload.status==='rejected'?'was rejected: ':reload.status==='cancelled'?'was cancelled: ':'could not be confirmed: ')+reload.message);
         }
-      }
-      if(!text.trimStart().startsWith('/')) {
         await this.applyConfiguration();
         const state=this.configurationState(session,this.runtime.configuration.read().revision);
         const request=this.configurationRequest;
@@ -498,8 +502,9 @@ export class Workbench {
           (request?.session===session&&['failed','rejected'].includes(request.state.status))) {
           throw new Conflict('Task was not sent because the saved configuration is not applied. '+state.message);
         }
-      }
-      if(!text.trimStart().startsWith('/')) {
+        if(this.runtime.recovery)throw new Conflict(this.runtime.recovery==='resume'
+          ? 'Resume the stopped Session before sending a new task.'
+          : 'Inspect the context budget or compact the Session before sending a new task.');
         const settings=await this.composer(session),applied=parseConfig(this.runtime.appliedConfiguration.bytes);
         const profile=configTable(configTable(applied.agent_profiles)[String(applied.active_agent_profile)]),providers=configTable(applied.providers);
         const current=providerSelection(applied,configTable(providers[String(profile.primary)]));

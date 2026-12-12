@@ -168,6 +168,7 @@
 .mission-pool-worker:hover,.mission-pool-worker[aria-pressed=true] { background:var(--sage-soft); }
 .mission-pool-worker>.icon { width:30px; height:30px; padding:6px; background:#e4f3ed; color:var(--sage); border-radius:50%; }
 .mission-pool-worker:is([data-state=working],[data-state=waking])>.icon { color:var(--map-ochre); background:#fff1d6; }
+.mission-pool-worker[data-state=recovery]>.icon,.mission-badge[data-state=recovery] { color:#895016; background:#ffedd1; }
 .mission-pool-worker[data-state=review]>.icon { color:var(--map-blue); background:#ebf2ff; }
 .mission-pool-worker>span { min-width:0; }
 .mission-pool-worker strong,.mission-pool-worker small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -202,6 +203,8 @@
 .mission-map-node { cursor:pointer; outline:none; --node-fill:white; --node-stroke:#a7bbb5; --status:#526d68; }
 .mission-node-shape { fill:var(--node-fill); stroke:var(--node-stroke); stroke-width:1.5; filter:drop-shadow(0 4px 6px #173c3315); }
 .mission-map-node[data-kind=commander] { --node-fill:#12594e; --node-stroke:#0e483e; }
+.mission-map-node[data-kind=commander][data-state=recovery] { --node-fill:#945713; --node-stroke:#683e13; }
+.mission-map-node[data-state=recovery] .mission-command-orbit { stroke:#b87826; }
 .mission-map-node[data-kind=report] { --node-fill:#f8fbff; --node-stroke:#66849a; }
 .mission-map-node[data-kind=memory] { --node-fill:#f2eef5; --node-stroke:#846e94; }
 .mission-map-node[data-phase=ready] { --node-fill:#fff; --node-stroke:#499d87; --status:var(--map-tide); }
@@ -249,7 +252,7 @@
 }
 .mission-minimap.is-covered { display:none; }
 .mission-minimap :is(rect,circle):not(.mission-map-window) { fill:#76a59a; }
-.mission-minimap [data-state=running]:not(.mission-map-window) { fill:#bf7927; }
+.mission-minimap :is([data-state=running],[data-state=recovery]):not(.mission-map-window) { fill:#bf7927; }
 .mission-minimap .is-selected:not(.mission-map-window) { fill:#0b473b; stroke:var(--sage); stroke-width:12; }
 .mission-map-window { fill:#14675712; stroke:var(--sage); stroke-width:1.5; vector-effect:non-scaling-stroke; cursor:grab; }
 .mission-minimap:active .mission-map-window { cursor:grabbing; }
@@ -432,6 +435,7 @@
 .mission-history-picker { display:flex; align-items:center; min-width:0; }
 .mission-history-picker .mission-session-trigger { padding:4px 7px; }
 .mission-session-status { flex:none; }
+.mission-tree-item i[data-state=recovery] { background:#ba7629; border-color:#ba7629; box-shadow:0 0 0 3px #ba76291c; }
 .mission-session-bar { display:flex; align-items:center; justify-content:space-between; gap:6px; flex:none; border-bottom:1px solid var(--line); }
 .mission-session-quick { display:flex; align-items:center; gap:3px; flex:none; }
 @container session-reader (max-width:385px) {

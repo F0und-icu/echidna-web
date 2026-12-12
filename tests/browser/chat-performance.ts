@@ -149,6 +149,35 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     assert.equal(await page.locator('#show-sidebar').getAttribute('aria-expanded'),'false');
     await page.locator('#sidebar').waitFor({state:'hidden'});
     await screenshot(page,screenshots,'chat-restoring-mobile.png');mobile();await ready('B');
+    const controls:string[]=[],bar=page.locator('#conversation-content .input-recovery');
+    const draft=page.locator('#message-text'),submit=page.getByRole('button',{name:'Send message',exact:true});
+    await page.route('**/api/message',async route=>{
+      const {text}=route.request().postDataJSON();controls.push(text);
+      interim={recovery:text==='/compact'?undefined:'context'};revision++;
+      await route.fulfill({json:{}});
+    });
+    await draft.fill('Keep this draft');
+    const png=await page.screenshot({clip:{x:0,y:0,width:2,height:2}});
+    await page.locator('#image-file').setInputFiles({name:'field-note.png',mimeType:'image/png',buffer:png});
+    const preview=page.locator('#conversation-content .image-draft img');
+    await preview.waitFor();const source=await preview.getAttribute('src');
+    interim={recovery:'resume'};revision++;await refresh();await bar.waitFor();
+    await page.locator('#connection-status[data-state=recovery]').waitFor();
+    await draft.press('Enter');assert.ok(await submit.isDisabled());
+    await bar.getByRole('button',{name:'Resume'}).click();
+    await bar.getByRole('button',{name:'Compact'}).waitFor();
+    assert.equal(await draft.inputValue(),'Keep this draft');
+    await draft.fill('/context');await draft.press('Enter');
+    await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('#message-text')!.value==='');
+    await draft.fill('Keep this draft');
+    await bar.getByRole('button',{name:'Compact'}).click();
+    await bar.waitFor({state:'hidden'});
+    await page.locator('#connection-status[data-state=connected]').waitFor();
+    assert.deepEqual(controls,['/resume','/context','/compact']);
+    assert.equal(await draft.inputValue(),'Keep this draft');
+    assert.equal(await preview.getAttribute('src'),source);
+    assert.ok(await preview.isVisible());
+    assert.ok(await submit.isEnabled());
     assert.deepEqual(errors,[]);
     console.log('Standalone Chat: retained Markdown, four-view eviction, drafts/scroll, truthful restore state, late reads, failure/retry, deletion and mobile navigation pass.');
   } finally {for(const release of releases)release();await page.close();}

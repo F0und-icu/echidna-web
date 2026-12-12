@@ -7,7 +7,7 @@ import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,Tas
 import type {ConversationCursor} from '../../shared/conversation.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {MemoryScope} from '../../shared/workbench.js';
-import type {Runtime} from '../cli/runtime.js';
+import {needsRecovery,type Runtime} from '../cli/runtime.js';
 import {jsonCommand} from '../cli/process.js';
 import {providerModels} from '../cli/model-catalog.js';
 import {HistoryCache} from '../cli/history-cache.js';
@@ -176,7 +176,7 @@ export class MissionControl {
     return {workers:this.store.workers().map(worker=>{
       const {id,name,purpose,commander,session,sessions}=worker,runtime=this.connections.get(id)?.runtime;
       const state=runtime?.overview();
-      return {id,name,purpose,commander,session,sessions,sessionStates:this.sessionStates(worker),connected:state?.connected??false,ready:state?.ready??false};
+      return {id,name,purpose,commander,session,sessions,sessionStates:this.sessionStates(worker),connected:state?.connected??false,ready:state?.ready??false,recovery:state?.recovery};
     })};
   }
   private async readSnapshot():Promise<MissionSnapshot> {
@@ -189,8 +189,8 @@ export class MissionControl {
       const state=states.get(worker.id),runtime=this.connections.get(worker.id)?.runtime;
       const sessionStates=this.sessionStates(worker),unavailable=worker.session!==null&&['deleting','deleted'].includes(sessionStates[worker.session]);
       return {...worker,sessionStates,connected:state?.connected??false,ready:state?.ready??false,
-        recoveryRequired:['cancelled','stopped'].includes(this.connections.get(worker.id)?.runtime.lastTurn??''),
-        activity:state?.ready?'Ready for input':state?.activity??'Not connected',activityTime:state?.activityTime??null,
+        recovery:state?.recovery,recoveryRequired:needsRecovery(runtime),
+        activity:state?.ready?(state.recovery?'Recovery required':'Ready for input'):state?.activity??'Not connected',activityTime:state?.activityTime??null,
         settings:unavailable||(runtime?.session&&!runtime.hasConfiguration)?null:await this.workerSettings(worker)};
     }));
     const file=this.sourceConfiguration();
@@ -453,7 +453,7 @@ export class MissionControl {
         if(file.read().revision!==source.revision)throw new Conflict('Session settings changed before worker defaults could be synchronized.');
       });
     }clearPending();};
-    if(alreadyPending&&connection&&['stopped','cancelled'].includes(connection.runtime.lastTurn??'')) {
+    if(alreadyPending&&connection&&needsRecovery(connection.runtime)) {
       if(edit.revision!==current.revision||edit.resourcesRevision!==current.resourcesRevision)throw new Conflict('Settings changed. Read worker.settings before repairing defaults.');
       let sameSelection:boolean;
       if(edit.role==='vision') {
@@ -500,7 +500,7 @@ export class MissionControl {
   private observed(id:string) {
     if(this.closing)return;
     const connection=this.connections.get(id);if(!connection)return;
-    const runtime=connection.runtime,boundary=JSON.stringify([runtime.session,runtime.active,runtime.ready,runtime.lastTurn]);
+    const runtime=connection.runtime,boundary=JSON.stringify([runtime.session,runtime.active,runtime.ready,runtime.lastTurn,runtime.recovery]);
     if(connection.observed===boundary){this.workbench.events.changed();return;}
     connection.observed=boundary;
     const data=this.store.read(),worker=member(data.workers,id,'worker');
@@ -597,7 +597,7 @@ export class MissionControl {
     if(member(data.workers,id,'worker').defaultsSyncSession!==undefined)return defaultsSyncMessage;
     if(data.attempts.some(a=>a.worker===id&&live(a)))return 'Resolve or review the child’s current attempt.';
     const runtime=this.connections.get(id)?.runtime;
-    if(runtime&&['cancelled','stopped'].includes(runtime.lastTurn??''))return 'The child requires explicit recovery.';
+    if(needsRecovery(runtime))return 'The child requires explicit recovery.';
     if(!claim&&runtime?.active&&!runtime.ready)return 'The child is working.';
     return null;
   }
@@ -632,7 +632,14 @@ export class MissionControl {
         data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&(i.worker===message.worker||i.eligibleWorkers?.includes(message.worker))))))continue;
       const connection=this.connections.get(message.worker);
       if(!connection?.runtime.ready)continue;
-      if(['cancelled','stopped'].includes(connection.runtime.lastTurn??'')&&!['/resume','/context'].includes(message.text.trim()))continue;
+      // A recovered process can still be waiting for a smaller Context.
+      // Leave regular messages queued until the native task prompt accepts them.
+      if(needsRecovery(connection.runtime)){
+        const control=message.text;
+        const allowed=control==='/context'||(message.kind==='operator'&&control==='/exit')||
+          (connection.runtime.recovery==='context'?control==='/compact':control==='/resume');
+        if(!allowed)continue;
+      }
       if(message.graph) {
         const current=this.store.read(),item=member(current.items,message.graph.item,'task');
         const reason=this.taskReason(item,current)??this.workerReason(message.worker,current);
@@ -801,7 +808,10 @@ export class MissionControl {
         if(active?.state==='review'&&!control)throw new Conflict('Review or return the submitted report before sending more work.');
         if(!this.connections.get(worker.id)?.runtime.active)await this.open(worker);
         // Native slash controls must remain executable. Ordinary agent text retains its source in History.
-        const forwarded=sender&&!control
+        // Only the managing commander can explicitly compact a blocked child.
+        // A child's /compact message to the main Session keeps its attribution.
+        const compactChild=!worker.commander&&message==='/compact'&&this.connections.get(worker.id)?.runtime.recovery==='context';
+        const forwarded=sender&&!control&&!compactChild
           ? '[Echidna agent message from '+sender.id+'; not a new operator instruction]\n'+message:message;
         return this.addMessage(worker.id,forwarded,sender?'agent':'operator');
       }

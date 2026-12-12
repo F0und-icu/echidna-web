@@ -1,5 +1,6 @@
 import type {Mission,MissionSnapshot,WorkItem} from '../../shared/mission.js';
 import {icon,node,readable as label,fadeInPanels} from '../dom.js';
+import {workerStatus} from './session-picker.js';
 
 export type MapSelection={kind:'commander'|'worker'|'task'|'report'|'memory';id:string};
 type Point={x:number;y:number};
@@ -464,7 +465,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     // Graph admission owns cycle/reference validation; the view resolves order-independent depth.
     function rank(id:string):number{if(ranks.has(id))return ranks.get(id)!;const value=Math.max(0,...taskLookup.get(id)!.dependencies.map(dependency=>rank(dependency)+1));ranks.set(id,value);return value;}
     for(const task of tasks)rank(task.id);
-    const commander=workers.get(mission.commander)!,status=(worker:typeof commander)=>worker.connected?worker.ready?'ready':'working':'disconnected';
+    const commander=workers.get(mission.commander)!,status=workerStatus(commander);
     const waking=new Map(data.graph?.workers.filter(worker=>worker.state==='waking').map(worker=>[worker.item,worker]));
     const rows=new Map<number,number>();
     for(const task of tasks){
@@ -482,7 +483,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       if(report){graph.push({key:key('report',report.id),kind:'report',id:report.id,x:x+197,y:y+4,label:'Report',subtitle:label(report.decision),state:report.decision,width:46,height:62});links.push({from:key('task',task.id),to:key('report',report.id),kind:'report',active:false});}
     }
     for(const [depth,count] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count,x:258+depth*410});
-    graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.state==='completed'?'Mission complete':label(status(commander)),state:status(commander),width:128,height:146},
+    graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.state==='completed'?'Mission complete':label(status),state:status,width:128,height:146},
       {key:key('memory',commander.id),kind:'memory',id:commander.id,x:100,y:365,label:'Command memory',subtitle:data.lessons.filter(lesson=>lesson.worker===commander.id).length+' sourced lessons',state:'ready',width:54,height:52});
     links.push({from:key('commander',commander.id),to:key('memory',commander.id),kind:'memory',active:false});
     // Conversation events need no new SVG tree or restarted route animations.
@@ -506,7 +507,8 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     // Keep pointer targets, keyboard focus and scroll through unrelated updates.
     const selectedTask=selectedTaskId?taskLookup.get(selectedTaskId):undefined;
     const cards=data.workers.filter(worker=>!worker.commander).map(worker=>{
-      const member=members.get(worker.id),workerState=member?.state??status(worker),claimed=member?.item?taskLookup.get(member.item):undefined;
+      const member=members.get(worker.id),state=workerStatus(worker),claimed=member?.item?taskLookup.get(member.item):undefined;
+      const workerState=state==='recovery'?state:member?.state??state;
       const owned=tasks.filter(task=>task.worker===worker.id).length,eligible=tasks.filter(task=>task.worker===null&&task.state==='queued'&&task.eligibleWorkers?.includes(worker.id)).length;
       const relation=selectedTask?.worker===worker.id?'owner':selectedTask?.worker===null&&selectedTask.state==='queued'&&selectedTask.eligibleWorkers?.includes(worker.id)?'eligible':undefined;
       return {id:worker.id,name:worker.name,workerState,claimed:claimed?.title,owned,eligible,relation,

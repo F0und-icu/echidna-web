@@ -17,6 +17,7 @@ import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifec
 import type {ProjectFiles} from '../storage/project-files.js';
 import type {AgentSource} from '../../shared/guidance.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
+import type {InputRecovery} from '../../shared/workbench.js';
 import {createChatDefinition} from '../storage/guidance.js';
 import type {Attachment} from '../http/image-upload.js';
 import type {MediaOperation,MediaOperationCapture,ModelResponse} from '../../shared/model-observation.js';
@@ -32,6 +33,10 @@ export class WorkspaceClosing extends Conflict {
 }
 
 export class ModelReloadRejected extends Conflict {}
+
+// Older CLI builds only expose the final turn state. A newer prompt can also
+// require a smaller context after /resume has cleared that state.
+export const needsRecovery=(runtime?:Runtime)=>!!runtime?.recovery||runtime?.lastTurn==='cancelled'||runtime?.lastTurn==='stopped';
 
 export class Runtime {
   readonly binary: string;
@@ -49,6 +54,7 @@ export class Runtime {
   researchEnabled: boolean | null = null;
   effectiveScope: 'project' | 'agent' | 'none' | null = null;
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
+  recovery?: InputRecovery;
   turnInProgress = false;
   private known = new Set<string>();
   private display = new TurnDisplay();
@@ -129,6 +135,7 @@ export class Runtime {
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
     const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
+      recovery:this.recovery,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       media:applied?.media,
       sessions, messages:this.display.messages, timings:this.display.timings, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session),mediaUsage:this.archive.mediaUsage(this.session)};
@@ -136,6 +143,7 @@ export class Runtime {
 
   overview() {
     return {session:this.session,connected:this.active&&!this.broken,ready:this.ready,
+      recovery:this.recovery,
       activity:this.display.activity?.text,activityTime:this.display.activity?.time};
   }
 
@@ -311,11 +319,15 @@ export class Runtime {
     });
   }
 
-  private async input(mode: string) {
+  private async input(mode: string, recovery: unknown) {
     if (this.closing) return;
     if (mode === 'paste' || mode === 'task') this.paste?.resolve(mode === 'paste');
     this.inputReady = false;
     if (mode !== 'task') return;
+    if(recovery!==undefined && recovery!=='resume' && recovery!=='context')throw new Error('Invalid Echidna input recovery state.');
+    this.recovery=recovery;
+    // A recovery prompt accepts commands but cannot answer a binding probe.
+    if(recovery && this.binding==='needed')this.bindingUnavailable();
     if(this.restoring) {
       const restore=this.restoring;
       if(restore.items!==null&&!restore.complete)throw new Error('Echidna did not finish the restored transcript.');
@@ -370,6 +382,15 @@ export class Runtime {
     }
   }
 
+  private bindingUnavailable() {
+    this.agentId = this.effectiveScope = null;
+    this.agentSource = this.researchEnabled = null;
+    this.releaseSupported = false;
+    this.hostSupported = false;
+    this.binding = 'unavailable';
+    if (this.inheritAgent) this.bindConfiguration(this.session!, this.inheritAgent);
+  }
+
   private message(text: string) {
     if(this.agentReload&&this.binding==='needed') {
       const message=text.replace(/\n+$/, '');
@@ -384,14 +405,8 @@ export class Runtime {
     }
     if (this.image) this.imageReply = text.replace(/\n+$/, '');
     else if ((this.binding === 'waiting' || this.binding === 'needed') && refusals.has(text.replace(/\n$/, ''))) {
-      this.agentId = this.effectiveScope = null;
-      this.agentSource = this.researchEnabled = null;
-      this.releaseSupported = false;
-      this.hostSupported = false;
-      this.binding = 'unavailable';
-      // Native recovery can refuse /agent. An older session then inherits the operator's
-      // selected defaults, as it does for model settings with no prior Web snapshot.
-      if (this.inheritAgent) this.bindConfiguration(this.session!, this.inheritAgent);
+      // Older binaries signal this by refusing /agent.
+      this.bindingUnavailable();
       this.display.system(text);
     } else if (this.binding === 'waiting') {
       const record = parseRecord(text);
@@ -473,7 +488,7 @@ export class Runtime {
         this.archive.session(id);
         break;
       }
-      case 'input': await this.input(stringField(row, 'mode')); break;
+      case 'input': await this.input(stringField(row, 'mode'),row.recovery); break;
       case 'resume_history_start': {
         const restore=this.restoring;
         if(!restore||row.session_id!==this.session||row.session_id!==restore.session||restore.items!==null)throw new Error('Unexpected restored transcript start.');
@@ -673,6 +688,7 @@ export class Runtime {
     if (status !== 0) this.display.system('Echidna exited with status ' + status + '.', 'error');
     this.display.disconnect();
     this.inputReady = false;
+    this.recovery = undefined;
     this.effectiveScope = null;
     this.paste?.resolve(false);
     this.image?.resolve(null);
