@@ -116,7 +116,9 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 **[快速切换](quick-switch.png)**　点击顶栏的放大镜，或按 ⌘K / Ctrl+K。选择 **Pages** 查找页面，选择 **Chats** 查找对话，选择 **Map** 直达任务地图下的页面和主、子会话。可以输入多个词匹配标题或 Session ID。按 ↑ / ↓ 选择、Enter 打开、Esc 取消。用键盘打开 Conversation 后可以直接续写草稿，打开 Requests 后可以直接筛选。
 
-工作台保留前台和最近三个空闲 Chat 的连接。回到最近阅读的对话时，标题栏的 **Preview** 表示正在核对最新内容，确认后才能发送。桌面端会自动聚焦输入框，可以直接续写草稿。较久没看的会话会重新从本地历史恢复。正在运行、需要恢复或有后台进程的会话会保留连接。修改了要求重新打开的配置后，下一次进入该空闲会话会加载新配置。
+工作台保留前台和最近三个空闲 Chat 的连接。回到最近阅读的对话时，先显示上次的阅读位置，再补上后台新增的内容。较久没看的会话会从本地历史恢复，若已有与当前数据和 CLI 版本匹配的历史，工作台会先展示它。正在运行、需要恢复或有后台进程的会话会保留连接。修改了要求重新打开的配置后，下一次进入该空闲会话会加载新配置。
+
+在对话页切换时，可以立即续写目标会话的草稿。标题栏的 **Preview** 表示正在核对内容，确认后才能发送。等待期间还可以继续点选其他对话。每条对话的草稿各自保留，当前恢复完成后只打开最后选中的会话。从账单等页面首次打开未缓存的会话时，恢复成功后才会离开原页面。
 
 **阅读与输入**　新布局默认进入阅读模式。点 **Edit layout** 后可以移动、缩放面板，已有布局沿用本地设置。向上翻阅对话时，可用 **Jump to latest** 回到底部。回复旁的复制按钮保留原始 Markdown，代码块有独立的复制按钮。Chat 中 Enter 发送、Shift+Enter 换行。Command Map 主控中 Enter 换行、⌘Enter / Ctrl+Enter 发送。
 
@@ -467,7 +469,9 @@ Write your task, then use **Text model** and **Vision model** below the message 
 
 Model updates keep the current CLI process and conversation open. At an idle boundary, the CLI validates and applies the new model configuration without exporting or replaying the Session history. The next model request uses a fresh ProviderSession; old provider continuation IDs are not transferred. A rejected update leaves the running model intact and the saved configuration visibly pending.
 
-Model catalogs are reused for five minutes while the shared configuration is unchanged. Connections load independently, so a slow catalog does not block available choices. **Refresh models** fetches a fresh catalog. The CLI checks catalog selections against a fresh provider response. Manually entered IDs use the connection’s explicit capabilities. Media selections use their own capability mapping.
+The picker reuses the server's model catalogs for five minutes while the shared configuration is unchanged. Connections load independently. **Refresh models** requests fresh listings. For text and vision, selecting an advertised model and effort can reuse the listing you just opened. The CLI validates the resulting configuration before saving it. Manually entered IDs use the connection’s explicit capabilities. Media selections use their own capability mapping.
+
+You can keep typing in Chat or the Command Map composer while a model change is saving. You can also switch Chats. The running model stays visible until the CLI confirms the change. If the current turn is still running, **Update queued** means it will apply at the next idle boundary.
 
 A dedicated vision model requires declared text, image and streaming support. JSON mode is optional: when it is not declared, the vision request uses the same explicit JSON instructions and strict result validation without sending an unsupported format parameter. **Automatic** uses only the chosen text and vision connections; select a dedicated provider explicitly before expecting it to receive images.
 

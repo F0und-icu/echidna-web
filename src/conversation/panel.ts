@@ -1,10 +1,10 @@
 import type {WorkspaceState} from '../../shared/workbench.js';
 import type {ComposerSettings} from '../../shared/composer.js';
-import type {ChildListReply, OutputReply} from '../../shared/conversation.js';
+import type {ChildListReply, Message, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, restoreTranscriptScroll, transcriptStage, updateSelectionProgress} from './timeline.js';
 import {turnClock} from './turn-clock.js';
 import {api} from '../api.js';
-import {at, icon, node, revealPaperContent, waitMark} from '../dom.js';
+import {at, icon, loadingPreview, node, revealPaperContent, waitMark} from '../dom.js';
 import {setupModelPicker} from './model-picker.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
@@ -53,17 +53,28 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     finally{busy(false);}
   };
   const inputDrafts = new Map<string, string>();
-  const attachment=setupAttachment(composer,{key:()=>previewSession??state?.session??null,disabled:()=>input.disabled,
+  const attachment=setupAttachment(composer,{key:()=>previewSession??state?.session??null,disabled:()=>input.disabled||previewSession!==null,
     audio:()=>!!state?.media?.transcription.provider,changed:controls,error:showError});
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
   options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
-  const picker=setupModelPicker(conversation,busy,refresh,showError,{
-    id:'model-picker',read:session=>api<ComposerSettings>('/api/composer?'+new URLSearchParams({session})),
+  const savingModels=new Set<string>();
+  // This fixed popover has its own layout. Keeping it outside the workspace
+  // prevents focusing its search field from laying out the whole panel grid.
+  const picker=setupModelPicker(document.body,(saving,session)=>{
+    if(saving)savingModels.add(session);else savingModels.delete(session);
+    if(state?.session===session)controls();
+  },refresh,showError,{
+    id:'model-picker',read:(session,catalogs)=>api<ComposerSettings>('/api/composer?'+new URLSearchParams({session,...(catalogs?{catalogs}:{})})),
     models:(session,provider,refresh)=>api('/api/models?'+new URLSearchParams({session,provider,...(refresh?{refresh:'true'}:{})})),
-    save:(session,edit)=>api('/api/composer','PUT',{session,...edit}),
+    save:async(session,edit)=>{
+      const saved=await api<ComposerSettings>('/api/composer','PUT',{session,...edit});
+      if(!previewSession&&state?.session===session&&state.configurationUpdate?.revision===edit.revision
+        &&saved.update.status==='applied'&&saved.applied)
+        renderModelLabels(options,saved.applied.current,saved.applied.vision,saved.update,true);
+    },
   });
   mediaButtons(options,(button,role)=>{void openPicker(button,role);});
   for (const button of [model, vision]) button.onclick = event => {event.preventDefault();void openPicker(button,button===model?'text':'vision');};
@@ -81,7 +92,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,...(child==null?{}:{child:String(child)})})),
     });
     const saved={session,transcript,stage,render,scrollTop:0,source:undefined as ConversationSource|undefined};
-    transcript.onscroll=()=>{if(transcript.checkVisibility())saved.scrollTop=transcript.scrollTop;};
+    transcript.onscroll=()=>{if(saved===view&&!conversation.closest('[hidden]'))saved.scrollTop=transcript.scrollTop;};
     return saved;
   }
   const emptyView=createView(null),views=new Map<string,ReturnType<typeof createView>>();
@@ -90,21 +101,21 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
   function showView(next:ReturnType<typeof createView>) {
     if(view!==next) {
-      if(view.transcript.checkVisibility())view.scrollTop=view.transcript.scrollTop;
+      if(!conversation.closest('[hidden]'))view.scrollTop=view.transcript.scrollTop;
       pause();
       view.stage.replaceWith(next.stage);view=next;
-      restoreTranscriptScroll(view.transcript,view.scrollTop);
+      if(view.scrollTop)restoreTranscriptScroll(view.transcript,view.scrollTop);
       if(!view.source)revealPaperContent(view.stage);
       input.value=view.session?inputDrafts.get(view.session)||'':'';
       resizeDraft();
     }
-    if(next.session) {
+    if(next.session&&(next.source||!previewSession)) {
       views.delete(next.session);views.set(next.session,next);
       while(views.size>4)views.delete(views.keys().next().value!);
     }
   }
   function visibility() {
-    if(!conversation.checkVisibility())pause();
+    if(!conversation.checkVisibility()){pause();picker.close();}
     else view.transcript.scrollTop=view.scrollTop;
   }
   new MutationObserver(visibility)
@@ -118,7 +129,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     if(input.value)input.style.height=input.scrollHeight+'px';
   }
   input.oninput = () => {
-    inputDrafts.set(state!.session!, input.value);
+    inputDrafts.set(previewSession??state!.session!, input.value);
     resizeDraft();
     controls();
   };
@@ -170,23 +181,39 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
 
 
   function controls() {
-    input.disabled = !online || !state?.session || !state.connected || acting || previewSession!==null;
+    // A preview owns only the target's local draft. Sending, attachments
+    // and model changes still need the selected driver's acknowledgement.
+    input.disabled = !online || (previewSession===null&&(!state?.session || !state.connected || acting));
+    const saving=!!state?.session&&savingModels.has(state.session);
+    if(options.ariaBusy!==String(saving))options.ariaBusy=String(saving);
     attachment.render();
     const mode=online&&previewSession===null&&state?.connected?state.recovery:undefined;
     recovery(mode,!input.disabled&&!!state?.ready,view.transcript);
-    send.disabled = input.disabled || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value);
+    send.disabled = previewSession!==null || input.disabled || saving || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value);
     send.hidden=!!state?.turnInProgress&&state.connected&&!state.ready&&previewSession===null;
     stop.hidden=!send.hidden;
     stop.disabled=input.disabled;
-    model.disabled = vision.disabled = input.disabled;
-    for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=input.disabled;
-    options.hidden=previewSession!==null||!state?.composer;
-    input.placeholder = previewSession!==null?'Restoring session…':!state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
+    model.disabled = vision.disabled = input.disabled || saving || previewSession!==null;
+    for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=model.disabled;
+    options.hidden=!state?.composer;
+    options.toggleAttribute('data-preview',previewSession!==null);
+    input.placeholder = previewSession!==null?'Write a draft while this session opens…':!state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
       ? 'Session disconnected' : attachment.file(state.session) ? 'Ask about this attachment…' : 'Message Echidna…';
     if (!online) selectionProgress.hidden = true;
   }
   function pruneViews(next:WorkspaceState) {
     for(const id of views.keys())if(!next.sessions.some(row=>row.id===id&&row.status==='active'))views.delete(id);
+  }
+  async function readPreview(session:string,target:ReturnType<typeof createView>) {
+    try {
+      const preview=await api<{session:string;messages:Message[]|null}>('/api/session/preview?'+new URLSearchParams({session}));
+      if(view!==target||previewSession!==session||!preview.messages?.length)return;
+      if(preview.session!==session)throw new Error('The saved preview belongs to a different Session.');
+      target.render(preview.messages,{session,connected:false,ready:false,switched:true});
+      restoreNotice.hidden=false;
+    } catch(error) {
+      if(view===target&&previewSession===session)showError(error);
+    }
   }
   let currentSource:ConversationSource;
   function update(next: WorkspaceState, switched: boolean, live: boolean, source:ConversationSource) {
@@ -194,9 +221,9 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       state = next;
       currentSource=source;
       pruneViews(next);
-      if(previewSession!==null&&views.has(previewSession))return;
+      if(previewSession!==null&&next.sessions.some(row=>row.id===previewSession&&row.status==='active'))return;
       previewSession=null;restoreNotice.hidden=true;
-      showView(next.session?views.get(next.session)??createView(next.session):emptyView);
+      showView(next.session===view.session?view:next.session?views.get(next.session)??createView(next.session):emptyView);
       view.source=source;
       timing.update(next.timings);
       options.hidden = !next.composer;
@@ -213,17 +240,23 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     cachedSource:(session:string)=>views.get(session)?.source,
     restorePreview(session:string|null) {
       if(session===null) {
-        if(previewSession===null)return false;
+        if(previewSession===null)return;
         previewSession=null;restoreNotice.hidden=true;
         if(state)update(state,false,online,currentSource);
-        return false;
+        return;
       }
-      const cached=views.get(session);if(!cached)return false;
-      previewSession=session;picker.close();showView(cached);timing.update(undefined);
+      const cached=views.get(session);
+      previewSession=session;picker.close();
+      const next=cached??createView(session);
+      if(!cached){
+        const title=state?.sessions.find(row=>row.id===session)?.title||session;
+        next.transcript.append(loadingPreview('Restoring “'+title+'” · You can write a draft now.'));
+        void readPreview(session,next);
+      }
+      showView(next);timing.update(undefined);
       restoreNotice.textContent='Preview · '+session;
       restoreNotice.title='Restoring session · '+session+'. Showing the last viewed conversation.';
-      restoreNotice.hidden=false;selectionProgress.hidden=true;controls();
-      return true;
+      restoreNotice.hidden=!cached;selectionProgress.hidden=true;
     },
     selection(next: WorkspaceState, live: boolean) { pruneViews(next);if(previewSession===null)updateSelectionProgress(selectionProgress, next, live); },
     availability(live: boolean, locked: boolean) { online = live; acting = locked; controls(); },

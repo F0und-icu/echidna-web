@@ -57,6 +57,14 @@ export class HistoryCache {
     return structuredClone((await this.view(session,config)).messages) as Message[];
   }
 
+  // A cold switch is already starting native Resume. A cache miss here
+  // must never launch a second replay via session export.
+  preview(session:string):Message[]|null {
+    const version=this.sourceVersion(session);
+    const stored=this.withArchive?.(archive=>archive.transcript(session,version));
+    return stored===undefined?null:historyFromExport({transcript:stored});
+  }
+
   /** Immutable display projection for HTTP readers; mutable TurnDisplay uses read(). */
   async view(session:string,config:string):Promise<{version:string;messages:readonly Message[]}> {
     let version:string;

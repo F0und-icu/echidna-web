@@ -55,6 +55,7 @@ export function displayTitle(text: string) {
 export class Archive {
   readonly directory: string;
   private readonly db: DatabaseSync;
+  private readonly reportWrites = new Map<string,number>();
   private lastMicros = 0;
   private observations = false;
   private lifecycleTable = false;
@@ -156,6 +157,7 @@ export class Archive {
       this.db.prepare('DELETE FROM sessions WHERE id=?').run(id);
       this.setStatus(id,'deleted');
       this.db.exec('COMMIT;');
+      this.reportsChanged(id);
     } catch(error) {this.db.exec('ROLLBACK;');throw error;}
   }
 
@@ -180,6 +182,7 @@ export class Archive {
   addRequest(session: string, role: string, state: string, time: string): string {
     const id = randomUUID().replaceAll('-', '');
     this.db.prepare('INSERT INTO requests (session, id, role, state, time) VALUES (?, ?, ?, ?, ?)').run(session, id, role, state, time);
+    this.reportsChanged(session);
     return id;
   }
 
@@ -189,6 +192,7 @@ export class Archive {
     const row=this.db.prepare(`UPDATE requests SET body=?, model=?, capture=?, detail_revision=detail_revision+1
       WHERE session=? AND id=? AND capture IS NULL`).run(JSON.stringify({model:request.model,...content}),request.model,JSON.stringify(capture),session,id);
     if(row.changes!==1)throw new Error('Unknown or already captured request in this Session.');
+    this.reportsChanged(session);
   }
 
   observeResponses(session:string,id:string,events:ModelResponse[]) {
@@ -198,12 +202,14 @@ export class Archive {
       for(const event of events)insert.run(session,id,JSON.stringify(event));
       this.db.prepare('UPDATE requests SET detail_revision=detail_revision+? WHERE session=? AND id=?').run(events.length,session,id);
       this.db.exec('COMMIT;');
+      this.reportsChanged(session);
     } catch(error){this.db.exec('ROLLBACK;');throw error;}
   }
 
   sample(session: string, id: string, state: string) {
     const row = this.db.prepare('UPDATE requests SET state = ? WHERE session = ? AND id = ?').run(state, session, id);
     if (row.changes !== 1) throw new Error('Unknown request in this session.');
+    this.reportsChanged(session);
   }
 
   mediaOperation(session:string,call:string,operation:MediaOperation,phase:MediaOperationCapture['phase'],details:Record<string,unknown>,time:string) {
@@ -223,6 +229,7 @@ export class Archive {
       ON CONFLICT(session,id) DO UPDATE SET state=excluded.state, detail_revision=detail_revision+1,
       body=excluded.body,model=excluded.model,operation=excluded.operation`).run(session,id,operation,phase,time,
         capture.request===null?null:JSON.stringify(capture.request),capture.request?.model as string??null,JSON.stringify(capture));
+    this.reportsChanged(session);
   }
 
   restoreMedia(session:string,transcript:unknown[]) {
@@ -253,6 +260,19 @@ export class Archive {
       .map(row=>({id:String(row.id),time:String(row.time),capture:JSON.parse(String(row.operation)) as MediaOperationCapture}));
   }
 
+  private reportsChanged(session:string) {
+    this.reportWrites.set(session,(this.reportWrites.get(session)??0)+1);
+  }
+
+  // Local writes identify their Session. SQLite's data_version covers
+  // commits from other connections, where the writer's Session is unknown.
+  reportVersion(session:string|null) {
+    if(session===null)return '';
+    this.assertReadable(session);
+    const row=this.db.prepare('PRAGMA data_version').get()!;
+    return (this.reportWrites.get(session)??0)+':'+row.data_version;
+  }
+
   requests(session: string | null): RequestSummary[] {
     if(session!==null)this.assertReadable(session);
     return this.db.prepare('SELECT id, role, state, time, detail_revision FROM requests WHERE session = ? ORDER BY rowid')
@@ -277,6 +297,7 @@ export class Archive {
       time = excluded.time, role = excluded.role, model = coalesce(usages.model, excluded.model),
       counts = excluded.counts`).run(session, auditId, requestId, time, role,
         JSON.stringify({input_tokens, output_tokens, cached_input_tokens, reasoning_output_tokens}), model);
+    this.reportsChanged(session);
   }
 
   usages(session: string | null): Usage[] {

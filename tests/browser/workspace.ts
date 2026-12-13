@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
 import type {MemoryDoc, RequestDetail} from '../../shared/workbench.js';
 import {responseText} from '../../src/requests/prompt.ts';
-import {openDetails, ready, state, submit, waitText} from './support.ts';
+import {openDetails, ready, releaseCheckTool, state, submit, waitText} from './support.ts';
 
 export async function requestChecks(page: Page) {
   const inspector=page.locator('[data-panel=requests]');
@@ -30,9 +30,9 @@ export async function requestChecks(page: Page) {
   assert.match(transcript, /Summarize the field notes\./);
   assert.match(transcript, /The next review is on Friday\./);
   assert.doesNotMatch(transcript, /read_file|\[request budget\]|response\.output_text\.delta/);
-  const reader = page.locator('.tool-record').filter({has:page.getByText('read_file', {exact:true})}).first();
-  const activity = reader.locator('xpath=ancestor::details[contains(@class,"chat-activity")]');
-  await openDetails(activity, true);
+  const activity = page.locator('#conversation-content .chat-activity').filter({hasText:'1 tool call'}).last();
+  await activity.locator(':scope > summary').click();
+  const reader = activity.locator('.tool-record').filter({has:page.getByText('read_file', {exact:true})}).first();
   await openDetails(reader, true);
   await reader.locator('.tool-result-text').waitFor();
   assert.match(await reader.innerText(), /field-notes\.md/);
@@ -195,6 +195,7 @@ export async function memoryChecks(page: Page) {
   await ready(page);
   await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
-  assert.equal(await page.locator('.subcommand').count(),2);
+  const tool=await releaseCheckTool(page);
+  assert.equal(await tool.locator('.subcommand').count(),2);
   await page.locator('#overview-link').click();
 }

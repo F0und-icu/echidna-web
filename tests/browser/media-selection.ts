@@ -53,10 +53,11 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       });
       await page.route('**/api/models?*',catalog);await page.route('**/api/missions/models?*',catalog);
       await page.route('**/api/missions',route=>route.fulfill({json:fixture}));
+      await page.route('**/api/missions/composer?*',route=>route.fulfill({json:doc}));
       await page.route(url=>url.pathname==='/api/missions/inspect',route=>route.fulfill({json:{worker:'main',session:doc.session,messages:[]}}));
       await page.route('**/api/missions/command',async route=>{
         const command=route.request().postDataJSON();assert.equal(command.worker,'main');
-        if(command.action==='worker.configure')await save(command.selection);else assert.equal(command.action,'worker.settings');
+        assert.equal(command.action,'worker.configure');await save(command.selection);
         await route.fulfill({json:doc});
       });
       await page.goto(entrance==='chat'?'/':'/missions/conversation?worker=main');await ready(page);

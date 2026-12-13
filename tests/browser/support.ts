@@ -37,6 +37,16 @@ export async function openDetails(target: Locator, open: boolean) {
   await target.evaluate((el, value) => { (el as HTMLDetailsElement).open = value; }, open);
 }
 
+// The demo's two release checks precede its JSON reply. On a cold restore
+// their tool cards are only created when the reader opens that activity.
+export async function releaseCheckTool(page: Page) {
+  const activity = page.locator('#conversation-content .chat-activity:has(+ .chat-entry.assistant .chat-code-block)').first();
+  await openDetails(activity, true);
+  const tool = activity.locator('.tool-record').filter({has:page.getByText('run_commands', {exact:true})}).first();
+  await tool.waitFor({state:'attached'});
+  return tool;
+}
+
 export async function submit(page: Page, text: string) {
   await page.locator('#message-text').fill(text);
   await page.locator('.composer [type=submit]').click();

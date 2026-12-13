@@ -8,10 +8,10 @@ import type {ComposerSelection,VisionSelection,MediaSettings} from '../../shared
 import {mediaSettings} from '../settings/media.js';
 import {ConfigurationFile} from './configuration.js';
 import {directoryChildren,directoryFlags,hasCode,ProjectFiles,removeDirectoryChild,unlinkChild} from './project-files.js';
-import {BadRequest} from '../errors.js';
+import {BadRequest,Conflict} from '../errors.js';
 
 export interface ConfigSnapshot {bytes:Buffer; origin:string; archived:boolean}
-export interface RunningConfiguration {config:string;selections:ReadonlyMap<string,ComposerSelection>;vision:VisionSelection|null;media:MediaSettings;close():void}
+export interface RunningConfiguration {config:string;startupAgent?:string;selections:ReadonlyMap<string,ComposerSelection>;vision:VisionSelection|null;media:MediaSettings;close():void}
 
 export function withAgentSource(snapshot: ConfigSnapshot, manifest: string | null): ConfigSnapshot {
   const config = parseConfig(snapshot.bytes);
@@ -72,9 +72,18 @@ export class SessionConfigurations {
     };
   }
 
-  prepare(snapshot:ConfigSnapshot):RunningConfiguration {
+  prepare(snapshot:ConfigSnapshot,reload?:{applied:ConfigSnapshot;running:RunningConfiguration}):RunningConfiguration {
     const config=parseConfig(snapshot.bytes),active=config.active_agent_profile;
     if(typeof active!=='string')throw new Error('Session configuration requires an active model profile.');
+    if(reload) {
+      // Resume and /agent use can bind a different Agent from the CLI's
+      // startup file. Keep that binding on disk. Only stage the original
+      // launch path for /model reload, which cannot change either source.
+      if(snapshot.origin!==reload.applied.origin||config.agent_definition!==parseConfig(reload.applied.bytes).agent_definition)
+        throw new Conflict('Changing the Agent definition requires reopening the Session.');
+      if(reload.running.startupAgent===undefined)delete config.agent_definition;
+      else config.agent_definition=reload.running.startupAgent;
+    }
     const profile=configTable(configTable(config.agent_profiles)[active]),providers=configTable(config.providers);
     const selections=new Map<string,ComposerSelection>();
     for(const role of profile.vision===undefined?['primary']:['primary','vision']){
@@ -83,10 +92,12 @@ export class SessionConfigurations {
     }
     const vision=profile.vision_mode===undefined?null:configuredVision(config,profile).selection;
     rebasePaths(config,snapshot.origin);
+    const startupAgent=config.agent_definition;
+    if(startupAgent!==undefined&&typeof startupAgent!=='string')throw new BadRequest('Expected an Agent definition path.');
     const directory=mkdtempSync(join(this.root,'.running-')),path=join(directory,'settings.toml');
     try {writeFileSync(path,stringify(config),{mode:0o600});}
     catch(error){rmSync(directory,{recursive:true,force:true});throw error;}
-    return {config:path,selections,vision,media:mediaSettings(config,profile),close:()=>rmSync(directory,{recursive:true,force:true})};
+    return {config:path,startupAgent,selections,vision,media:mediaSettings(config,profile),close:()=>rmSync(directory,{recursive:true,force:true})};
   }
 
   // New session IDs are assigned by the CLI. Publish the exact bytes it started with and their

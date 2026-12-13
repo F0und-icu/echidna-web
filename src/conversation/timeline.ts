@@ -123,26 +123,36 @@ function activityCard() {
 function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline | undefined, onError: OnError, onReadOutput?: ReadOutput, onListChildren?: ListChildren,mediaSource?:MediaSource) {
   let calls = 0, samples = 0, problem = false, latest = '';
   const list = box.lastElementChild!;
+  const hasReasoning = group.items.some(item => item.role === 'summary' || item.role === 'reasoning');
+  showActivityReasoning(box, hasReasoning);
+  // A restored activity can contain hundreds of calls. Keep its heading
+  // current, then build the list on first open using the latest frames.
+  const deferred=!box.open&&!list.childElementCount;
+  box.ontoggle=deferred?()=>{
+    if(box.open)updateActivity(box,group,undefined,onError,onReadOutput,onListChildren,mediaSource);
+  }:null;
   group.items.forEach((item, i) => {
-    const previous = old?.items[i], existing = list.children[i];
+    const existing = list.children[i], previous = existing ? old?.items[i] : undefined;
     let view: HTMLElement;
     if (item.role === 'tool') {
       calls++;
       problem ||= item.frames.some(m => attention.has(m.state || ''));
       latest = (item.name || 'Tool') + ' · ' + frameState(item.frames[item.frames.length - 1]);
+      if(deferred)return;
       if (existing && previous?.role === 'tool' && previous.name === item.name && previous.frames[0].call_id === item.frames[0].call_id) {
         if(previous.frames.length===item.frames.length&&item.frames.every((frame,index)=>frame===previous.frames[index]))return;
-        updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren,mediaSource);
+        updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren);
         return;
       }
       const detail = el('details', 'tool-record');
-      updateTool(detail, item, undefined, onReadOutput, onListChildren,mediaSource);
+      updateTool(detail, item, undefined, onReadOutput, onListChildren);
       view = detail;
     } else {
       const sample = item.role === 'activity' && item.kind === 'sample';
       if (sample) samples++;
       problem ||= attention.has(item.state || '');
       latest = item.role === 'summary' ? 'Reasoning summary' : item.role === 'reasoning' ? 'Model reasoning' : item.text;
+      if(deferred)return;
       if (sameEvent(previous, item)) return;
       if (item.role === 'summary' || item.role === 'reasoning') {
         if (existing && previous?.role === item.role) {
@@ -166,9 +176,7 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
   const summary = box.querySelector('.activity-count')!;
   let count = [samples ? samples + (samples === 1 ? ' model request' : ' model requests') : '',
     calls ? calls + (calls === 1 ? ' tool call' : ' tool calls') : ''].filter(Boolean).join(' · ');
-  const hasReasoning = group.items.some(item => item.role === 'summary' || item.role === 'reasoning');
   if (hasReasoning) count = [count, 'Thinking'].filter(Boolean).join(' · ');
-  showActivityReasoning(box, hasReasoning);
   const status = problem ? [count, 'Needs attention'].filter(Boolean).join(' · ') : group.live ? latest : count || latest;
   if(summary.textContent!==status)summary.textContent=status;
   box.classList.toggle('is-live',!!group.live);
@@ -229,9 +237,11 @@ export function transcriptStage(log:HTMLElement) {
 
 export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren,mediaSource,presentInput}: Options) {
   let previous: Row[] = [];
+  let rendered:Message[]|undefined, wasLive=false;
   let inputIndex=-1, inputRow=-1;
   return (messages: Message[], {switched, ready, connected, session}: SessionView & {switched: boolean}) => {
-    if (!switched&&!messages.length&&transcript.firstElementChild?.classList.contains('empty-conversation')) return;
+    const live=connected&&!ready;
+    if(!switched&&rendered===messages&&wasLive===live)return;
     const pinned = atLatest(transcript);
     if (switched || !previous.length) {
       transcript.replaceChildren();
@@ -241,7 +251,7 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
     // A user input resets all projection state, including open tool groups.
     const retained=inputRow>=0 && previous[inputRow]!==undefined && messages[inputIndex]===previous[inputRow];
     const first=retained?inputRow:0;
-    const rows=project(messages,retained?inputIndex:0,previous.slice(0,first),connected&&!ready);
+    const rows=project(messages,retained?inputIndex:0,previous.slice(0,first),live);
     inputIndex=messages.findLastIndex(item=>item.role==='user');
     inputRow=rows.findLastIndex(item=>item.role==='user');
     if (!rows.length) {
@@ -253,7 +263,7 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
         const item=rows[i];
         const old = previous[i], existing = transcript.children[i];
         if (item.role === 'timeline') {
-          item.live = connected && !ready && i > inputRow;
+          item.live = live && i > inputRow;
           const reuse = old?.role === 'timeline';
           const card = reuse ? existing as HTMLDetailsElement : activityCard();
           updateActivity(card, item, reuse ? old : undefined, onError, onReadOutput, onListChildren,mediaSource);
@@ -298,5 +308,7 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
     }
     if (switched || pinned) transcript.scrollTop = transcript.scrollHeight;
     previous = rows;
+    rendered=messages;
+    wasLive=live;
   };
 }

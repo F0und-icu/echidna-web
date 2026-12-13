@@ -108,11 +108,20 @@ test('API-key catalogs enforce advertised efforts, import actual metadata and pr
   assert.equal(current.providers[0].catalog,true);
   const select=(model,effort)=>composerSettings(file,'session-a',current.revision,
     {revision:current.revision,resourcesRevision:current.resourcesRevision,provider:'primary',model,effort},runtime,resources);
+  const available=models.splice(0);
   current=await select('fixture-text','high');
+  current=await select('id-only',null);
+  current=await select('fixture-text','high');
+  models.push(...available);
   const rich=parse(file.read().text),mapping=rich.capability_mappings[rich.providers.primary.capability_mapping];
   assert.equal(mapping.context_window,1048576);assert.equal(mapping.image_input,true);assert.equal(mapping.reasoning_effort,'high');
   assert.equal(rich.providers.primary.codex_subscription,undefined,'API-key selection never invents a subscription variant');
   assert.deepEqual(rich.capability_mappings.fixture,parse(source).capability_mappings.fixture);
+  models[0].context_window=500000;
+  await providerModels(runtime,resources,'primary',{refresh:true});
+  current=await select('fixture-text','high');
+  const refreshed=parse(file.read().text);
+  assert.equal(refreshed.capability_mappings[refreshed.providers.primary.capability_mapping].context_window,500000);
   const before=file.read();
   await assert.rejects(select('fixture-text','medium'),/could not select/);
   assert.deepEqual(file.read(),before,'an unsupported advertised effort never publishes');

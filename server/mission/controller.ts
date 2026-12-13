@@ -9,7 +9,7 @@ import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {MemoryScope} from '../../shared/workbench.js';
 import {needsRecovery,type Runtime} from '../cli/runtime.js';
 import {jsonCommand} from '../cli/process.js';
-import {providerModels} from '../cli/model-catalog.js';
+import {providerModels,withCachedCatalogs} from '../cli/model-catalog.js';
 import {HistoryCache} from '../cli/history-cache.js';
 import {Archive} from '../storage/archive.js';
 import {ConfigurationFile} from '../storage/configuration.js';
@@ -158,8 +158,9 @@ export class MissionControl {
     return new SessionConfigurations(join(this.root,'workers',worker.id,'display'),worker.config,
       this.workbench.runtime.binary,worker.project).selected(worker.session).file;
   }
-  async settings(id:string) {
-    return this.workerSettings(this.worker(id));
+  async settings(id:string,catalogs?:string) {
+    const worker=this.worker(id),settings=await this.workerSettings(worker);
+    return withCachedCatalogs({binary:this.workbench.runtime.binary,project:worker.project},this.sourceConfiguration(),settings,catalogs);
   }
   private async workerSettings(worker:Worker) {
     if(worker.session!==null)this.withArchive(worker,archive=>archive.assertReadable(worker.session!));

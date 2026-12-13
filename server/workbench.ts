@@ -8,7 +8,7 @@ import {CommandOutput} from './storage/command-output.js';
 import {TaskLedger} from './storage/task-usage.js';
 import {BadRequest, Conflict, errorMessage} from './errors.js';
 import {subscriptionCommand, subscriptionLogout} from './cli/subscription.js';
-import {providerModels} from './cli/model-catalog.js';
+import {clearModelCatalogs,providerModels} from './cli/model-catalog.js';
 import {testMcp} from './cli/mcp-test.js';
 import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from './settings/subscription.js';
 import {WorkspaceEvents} from './http/events.js';
@@ -42,6 +42,7 @@ export class Workbench {
   private configurationRequest: {session:string;state:ConfigurationUpdate} | null = null;
   private pendingDefaults: {session:string;message:string} | null = null;
   private applyingConfiguration = false;
+  private savingSelection = false;
   private control: Promise<unknown> = Promise.resolve();
   agentReloadUrl: string | null = null;
   private reloadRequest?: {state:AgentReload};
@@ -66,7 +67,7 @@ export class Workbench {
   chatStatus():NonNullable<SessionSummary['background']> {
     const runtime=this.runtime;
     if(!runtime.acceptingCommands)return 'disconnected';
-    if(!runtime.ready||runtime.turnInProgress)return 'running';
+    if(this.savingSelection||!runtime.ready||runtime.turnInProgress)return 'running';
     if(runtime.lastTurn==='cancelled'&&!runtime.recovery)return 'cancelled';
     if(needsRecovery(runtime))return 'attention';
     // Saved reopen-only settings survive an ordinary switch without a live process.
@@ -394,6 +395,7 @@ export class Workbench {
       if (signingIn.has(this.sharedResources)) throw new Conflict('Wait for subscription sign-in to finish.');
       if (doc.revision !== revision) throw new Conflict('The settings changed. Refresh before signing out.');
       const outcome = await subscriptionLogout(this.runtime.binary,this.runtime.project,doc.path,provider,signal);
+      clearModelCatalogs();
       this.events.changed();
       return {outcome};
     });
@@ -411,6 +413,7 @@ export class Workbench {
     try {
       const status = await authorizeSubscription(this.runtime.binary,this.runtime.project,this.resourceArchive,file.origin,
         config,input.provider,signal,authorize);
+      clearModelCatalogs();
       if (changed) await this.exclusive(async () => {
         if (signal.aborted) throw new Conflict('Subscription request interrupted.');
         if (this.runtime.session !== session || file.read().revision !== current.revision) {
@@ -450,7 +453,14 @@ export class Workbench {
       const update=this.configurationState(session,selection.revision),pending=update.status==='queued'||update.status==='applying';
       return {...selection,queued:pending,pendingReopen:update.status==='pending_reopen',applied:this.appliedConfiguration(),update};
     };
-    return edit ? this.exclusive(readOrEdit) : readOrEdit();
+    if(!edit)return readOrEdit();
+    return this.exclusive(async()=>{
+      // Catalog validation and doctor can still be pending when the user
+      // moves to another Chat. Keep this driver until its edit settles.
+      this.savingSelection=true;
+      try {return await readOrEdit();}
+      finally {this.savingSelection=false;if(this.background)this.events.changed();}
+    });
   }
 
   synchronizeWorkerDefaults(id:string,revision:string,synchronize:()=>Promise<void>) {

@@ -7,6 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {BadRequest, errorMessage} from '../errors.js';
 import {configurationRoutes,payload} from './configuration-routes.js';
 import {composerEdit} from '../settings/composer.js';
+import {withCachedCatalogs} from '../cli/model-catalog.js';
 import {uploadLimit, withImage} from './image-upload.js';
 import {ChatSessions} from '../chat-sessions.js';
 import type {Workbench} from '../workbench.js';
@@ -93,7 +94,10 @@ export function application(workbench: Workbench) {
     try{await chats.close();}finally{await workbench.mediaFiles.close();}
   });
   app.post('/api/session/lifecycle',request=>chats.manage(sessionLifecycleInput(payload(request.body))));
-  app.get<Query>('/api/composer', async request => chats.current.composer(first(request.query.session)));
+  app.get<Query>('/api/composer', async request => {
+    const chat=chats.current,settings=await chat.composer(first(request.query.session));
+    return withCachedCatalogs(chat.runtime,chat.sharedResources,settings,first(request.query.catalogs));
+  });
   app.put('/api/composer', async request => {
     const input=payload(request.body);
     return chats.current.composer(input.session,composerEdit(input));
@@ -143,6 +147,13 @@ export function application(workbench: Workbench) {
     // server.close() reaps sockets already idle at shutdown. A pending CLI reply
     // can leave its socket idle later, with an entire keep-alive interval left.
     if (closing) app.server.closeIdleConnections();
+  });
+  app.get<Query>('/api/session/preview',async request=>{
+    const session=first(request.query.session);
+    if(!session||!workbench.runtime.history.sessions.has(session))throw new BadRequest('Unknown Session.');
+    workbench.archive.assertReadable(session);
+    if(workbench.archive.status(session)!=='active')throw new BadRequest('Restore this archived Session before opening it.');
+    return {session,messages:workbench.runtime.history.preview(session)};
   });
   app.post('/api/session', async request => {
     const input=payload(request.body),{id,reopen,revision}=input,cursor=conversationRead(input);

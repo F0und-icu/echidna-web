@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type {CDPSession, Page} from 'playwright-core';
-import {openDetails, waitText} from './support.ts';
+import {openDetails, releaseCheckTool, waitText} from './support.ts';
 
 type Sizes = Record<string, [number, number]>;
 const panel = (id:string) => '[data-panel="' + id + '"]';
@@ -238,9 +238,9 @@ export async function mobileLayout(page: Page, cdp: CDPSession) {
   await page.locator('[data-view=memory]').click();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
   await page.locator('#return-overview').click();
-  const child = page.locator('.subcommand').last();
-  await openDetails(child.locator('xpath=ancestor::details[contains(@class,"chat-activity")]'), true);
-  await openDetails(child.locator('xpath=ancestor::details[contains(@class,"tool-record")]'), true);
+  const tool = await releaseCheckTool(page);
+  await openDetails(tool, true);
+  const child = tool.locator('.subcommand').last();
   await openDetails(child, true);
   await waitText(child.locator('.stream-text'), 'Review reminder');
   assert.ok(await fits(), 'expanded command fits the mobile panel');

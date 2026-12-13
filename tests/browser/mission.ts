@@ -333,13 +333,12 @@ export async function missionChecks(page:Page,screenshots?:string) {
   let idOnlyCatalog=false,refreshedCatalog=false,releaseCatalog!:()=>void;
   const slowCatalog=new Promise<void>(resolve=>{releaseCatalog=resolve;});
   const catalogBoundary=async(route:import('playwright-core').Route)=>{
-    const command=route.request().postDataJSON();
-    if(command.action==='worker.settings') {
-      const response=await route.fetch(),settings:ComposerSettings=await response.json();
-      settings.current.effort='medium';
-      settings.providers.push({id:'mission-unavailable',model:'unavailable-model',effort:null,catalog:true});
-      await route.fulfill({json:settings});
-    } else await route.fallback();
+    assert.equal(route.request().method(),'GET');
+    const response=await route.fetch(),settings:ComposerSettings=await response.json();
+    settings.current.effort='medium';
+    settings.providers.push({id:'mission-unavailable',model:'unavailable-model',effort:null,catalog:true});
+    if(idOnlyCatalog)delete settings.catalogs;
+    await route.fulfill({json:settings});
   };
   const modelsBoundary=async(route:import('playwright-core').Route)=>{
     const query=new URL(route.request().url()).searchParams;
@@ -352,7 +351,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
       await route.fulfill({json:models.map(({slug,display_name})=>({slug,display_name}))});
     } else await route.fallback();
   };
-  await page.route('**/api/missions/command',catalogBoundary);
+  await page.route('**/api/missions/composer?*',catalogBoundary);
   await page.route('**/api/missions/models?*',modelsBoundary);
   try {
     await textButton.click();
@@ -375,17 +374,25 @@ export async function missionChecks(page:Page,screenshots?:string) {
     assert.ok(await modelPicker.getByRole('button',{name:'Medium',exact:true,pressed:true}).isDisabled());
     assert.ok(await modelPicker.getByRole('button',{name:'Provider default',exact:true}).isEnabled());
     await page.keyboard.press('Escape');
-  } finally {releaseCatalog();await page.unroute('**/api/missions/command',catalogBoundary);await page.unroute('**/api/missions/models?*',modelsBoundary);}
+  } finally {releaseCatalog();await page.unroute('**/api/missions/composer?*',catalogBoundary);await page.unroute('**/api/missions/models?*',modelsBoundary);}
+  const reopened=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/composer');
   await textButton.click();
+  const cached:ComposerSettings=await (await reopened).json();
+  assert.ok(cached.catalogs?.[cached.provider]?.some(row=>row.slug===cached.current.model),'the reopened picker receives the worker’s own catalog with its settings');
   await modelPicker.getByRole('heading',{name:'Reasoning effort',exact:true}).waitFor();
   assert.equal(await modelPicker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),1);
   assert.deepEqual(await modelPicker.getByRole('group',{name:'Reasoning effort',exact:true}).getByRole('button').allTextContents(),['Provider default','Low','High','Max']);
   assert.equal(await modelPicker.getByRole('button',{name:/^(Apply|Cancel)$/}).count(),0);
   const effort=await modelPicker.getByRole('button',{name:'Low',exact:true}).getAttribute('aria-pressed')==='true'?'High':'Low';
-  const [changed]=await Promise.all([
-    page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/command'&&r.request().postDataJSON().action==='worker.configure'),
-    modelPicker.getByRole('button',{name:effort,exact:true}).click(),
-  ]);
+  const pendingSelection=await holdCommand('worker.configure');
+  const changedResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/command'&&r.request().postDataJSON().action==='worker.configure');
+  await modelPicker.getByRole('button',{name:effort,exact:true}).click();
+  await pendingSelection.ready;
+  await input.fill('Continue editing during a model save.');
+  assert.ok(await composer.locator('[type=submit]').isDisabled(),'drafts can change while sending waits for the model acknowledgement');
+  await input.fill('Keep this main Session draft.');
+  await pendingSelection.finish();
+  const changed=await changedResponse;
   assert.ok(changed.ok(),await changed.text());
   const selection:ComposerSettings=await changed.json();
   assert.equal(selection.current.effort,effort.toLowerCase());
@@ -398,8 +405,8 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.keyboard.press('Escape');
   await visionPicker.waitFor({state:'hidden'});
   assert.equal(await visionButton.getAttribute('aria-expanded'),'false');
-  await page.route('**/api/missions/command',async route=>{
-    assert.equal(route.request().postDataJSON().action,'worker.settings');
+  await page.route('**/api/missions/composer?*',async route=>{
+    assert.equal(new URL(route.request().url()).searchParams.get('catalogs'),'vision');
     const response=await route.fetch(),settings:ComposerSettings=await response.json();
     settings.vision={mode:'disabled',route:'disabled',model:null,provider:null,current:null,primaryImage:false,providers:[]};
     await route.fulfill({json:settings});

@@ -22,7 +22,7 @@ export class ChatSessions {
   // A native Agent may call its own reload URL after the operator has moved on.
   reloadOwner(id:unknown) { return this.parked(id)??this.current; }
 
-  state(cursor?:ConversationCursor|null) {
+  state(cursor?:ConversationCursor|null,display=cursor===undefined?undefined:this.current.runtime.conversation(cursor)) {
     const state=this.current.state();
     state.revision=this.root.events.revision;
     for(const chat of this.background) {
@@ -30,7 +30,11 @@ export class ChatSessions {
       const status=chat.chatStatus();
       if(row&&(status!=='done'||chat.background==='task'))row.background=status;
     }
-    return cursor===undefined?state:{...state,...this.current.runtime.conversation(cursor)};
+    if(cursor?.reports&&cursor.reports===state.reportRevision) {
+      const {requests,usage,mediaUsage,...rest}=state;
+      return {...rest,...display,reportsUnchanged:true};
+    }
+    return display?{...state,...display}:state;
   }
 
   private exclusive<T>(action:()=>Promise<T>) {
@@ -102,7 +106,7 @@ export class ChatSessions {
         this.background.add(previous);
       }
       this.root.events.changed();
-      return display?{...this.state(),...display}:{ok:true};
+      return display?this.state(cursor,display):{ok:true};
     });
   }
 

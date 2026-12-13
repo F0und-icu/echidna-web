@@ -42,6 +42,8 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
   app.get('/api/missions',request=>service(request).snapshot());
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/graph',request=>service(request).graph(optionalText(request.query.mission,'a mission ID')));
   app.get('/api/missions/sidebar',request=>service(request).sidebar());
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/composer',request=>service(request).settings(
+    text(request.query.worker,'a worker ID'),optionalText(request.query.catalogs,'a catalog role')));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID'),
     optionalText(request.query.worker,'a worker ID'),catalogRefresh(request.query.refresh)));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/memory',request=>service(request).memory(text(request.query.worker,'a worker ID'),

@@ -78,10 +78,10 @@ export class MediaFiles {
   }
 
   private async artifact(binary:string,project:string,config:string,session:string,id:string) {
-    const ref=mediaReference(await jsonCommand(binary,project,config,['session','media',session,id,'--metadata']));
     const root=await this.root(),temporary=await mkdtemp(join(root,'native-')),path=join(temporary,'media');
     try {
-      await jsonCommand(binary,project,config,['session','media',session,id,'--output',path]);
+      // --output also returns the reference. A separate metadata read would replay the Session twice.
+      const ref=mediaReference(await jsonCommand(binary,project,config,['session','media',session,id,'--output',path]));
       return await this.snapshot(createReadStream(path),ref.name??id,{hash:ref.blob_id,bytes:ref.size_bytes,type:ref.media_type});
     } finally {await rm(temporary,{recursive:true,force:true});}
   }

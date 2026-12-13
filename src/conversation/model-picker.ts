@@ -4,8 +4,8 @@ import {catalogFrames,modelOptions,readModelCatalogs,type ModelRole,type Catalog
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {mediaLabels} from './media-options.js';
 
-export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => void, refresh: () => Promise<void>, showError: (error:unknown) => void,
-    source: {id:string; read:(target:string)=>Promise<ComposerSettings>; models:(target:string,provider:string,refresh:boolean)=>Promise<CatalogModel[]>; save:(target:string,edit:ComposerEdit)=>Promise<unknown>; configure?:(target:string)=>void}) {
+export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:string) => void, refresh: () => Promise<void>, showError: (error:unknown) => void,
+    source: {id:string; read:(target:string,catalogs?:'text'|'vision'|'media')=>Promise<ComposerSettings>; models:(target:string,provider:string,refresh:boolean)=>Promise<CatalogModel[]>; save:(target:string,edit:ComposerEdit)=>Promise<unknown>; configure?:(target:string)=>void}) {
   const panel = node('div', 'composer-picker'), title = node('h3'), fields = node('div', 'picker-fields'), status = node('p');
   const header=node('div','picker-heading'),reload=node('button','picker-refresh');
   reload.type='button';reload.title='Refresh models';reload.setAttribute('aria-label','Refresh models');reload.append(icon('refresh'));
@@ -59,7 +59,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     reload.onclick=()=>{void populate(button,target,role,true);};
     status.replaceChildren(waitMark(),'Reading model settings…');
     try {
-      const doc = await source.read(target);
+      const doc = await source.read(target,force?undefined:role==='text'||role==='vision'?role:'media');
       if (request !== load) return;
       let catalogs:CatalogRead,saving=false;
       reload.disabled=false;
@@ -85,9 +85,10 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
         const mediaFocus=control instanceof HTMLElement?control.dataset.mediaFocus:undefined;
         let failure:string|undefined;
         saving=true;reload.disabled=true;
+        if(control instanceof HTMLButtonElement&&fields.contains(control))control.ariaBusy='true';
         fields.inert = true;
         status.replaceChildren(waitMark(),'Saving model settings…');
-        busy(true);
+        busy(true,target);
         try {
           await source.save(target,edit);
           if (request === load) close();
@@ -96,13 +97,13 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           else showError(error);
         } finally {
           await refresh();
-          busy(false);
+          busy(false,target);
           if (request === load) {
             saving=false;reload.disabled=false;render(catalogs);
             if(failure)status.textContent=failure;
             if(mediaFocus)fields.querySelector<HTMLElement>('[data-media-focus="'+CSS.escape(mediaFocus)+'"]')?.focus({preventScroll:true});
             else if (control instanceof HTMLElement) control.focus({preventScroll:true});
-          } else if (button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
+          } else if (anchor===button && button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
         }
       }
       await readModelCatalogs(doc,role,provider=>source.models(target,provider,force),catalogFrames(render));
@@ -110,7 +111,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
       if (request === load) {reload.disabled=false;status.textContent = error instanceof Error ? error.message : String(error);}
     }
   }
-  return {close, async open(button: HTMLButtonElement, target: string, role: ModelRole) {
+  return {close(){close();anchor=undefined;}, async open(button: HTMLButtonElement, target: string, role: ModelRole) {
     if (panel.matches(':popover-open')) {
       close();
       if (anchor === button) return;

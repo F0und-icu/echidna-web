@@ -94,10 +94,14 @@ test('native restored transcripts are cached only across an unchanged observed s
   const cache=()=>new HistoryCache(join(f.project,'cli'),f.project,read=>read(archive));
   try {
     const current=cache(),version=current.sourceVersion('one');
+    assert.equal(current.preview('one'),null);
     const transcript=[{kind:'text',role:'assistant',text:'Restored native result'}];
     current.remember('one',version,transcript);
+    assert.equal(cache().preview('one')[0].text,'Restored native result');
     assert.equal((await cache().read('one',f.config))[0].text,'Restored native result');assert.equal(f.count(),0);
     f.append('one');current.remember('one',version,transcript);
+    assert.equal(current.preview('one'),null);
+    assert.equal(f.count(),0,'a missing or stale preview never launches session export');
     assert.equal((await cache().read('one',f.config))[0].text,'one');assert.equal(f.count(),1);
   } finally {archive.close();}
 });

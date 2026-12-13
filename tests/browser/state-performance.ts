@@ -58,7 +58,12 @@ export async function statePerformanceChecks(page:Page) {
   const update=await response.json();
   assert.equal(update.conversation.total,complete.messages.length);
   assert.ok(update.messages.length<complete.messages.length,'ordinary refresh retains the already displayed history');
-  assert.deepEqual(update.requests,complete.requests);assert.deepEqual(update.usage,complete.usage);
+  assert.equal(new URL(response.url()).searchParams.get('reports'),complete.reportRevision);
+  assert.equal(update.reportRevision,complete.reportRevision);
+  assert.ok(update.reportsUnchanged);
+  assert.ok(!('requests' in update)&&!('usage' in update)&&!('mediaUsage' in update));
+  assert.equal(await page.locator('#requests-content .request-item').count(),complete.requests.length,
+    'the browser retains the verified request list across a report delta');
   await streamingDomChecks(page);
 
   const requests:string[]=[];

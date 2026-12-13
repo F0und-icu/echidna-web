@@ -177,8 +177,10 @@ select:disabled { opacity:.65; }
 .recent-session:is([data-background=running],[data-background=jobs])::before { border-color:var(--sage); background:var(--sage); }
 .recent-session[data-background=done] small { background:var(--panel); }
 .recent-session:is([data-background=disconnected],[data-background=attention]) small { color:var(--walnut); background:#faf0e5; }
+.recent-session[aria-busy=true] { color:var(--accent-hover); background:var(--sage-soft); }
+.recent-session[aria-busy=true]::before { border-color:var(--sage); box-shadow:0 0 0 3px #14675722; }
 @media (prefers-reduced-motion: no-preference) {
-  .recent-session[data-background=running]::before { animation: chat-pulse 1.8s ease-out infinite; }
+  .recent-session:is([data-background=running],[aria-busy=true])::before { animation: chat-pulse 1.8s ease-out infinite; }
   @keyframes chat-pulse { from { box-shadow:0 0 0 0 #14675755; } to { box-shadow:0 0 0 5px transparent; } }
 }
 .sidebar-foot { margin: auto .25rem 0; padding-top: .45rem; border-top: 1px solid var(--edge); }

@@ -52,7 +52,7 @@ export function renderMedia(target:HTMLElement, references:readonly (MediaRefere
     if(kind==='image')card.append(imagePreview(url,name));
     else {
       const status=node('span','media-load-status');status.setAttribute('role','status');status.hidden=true;
-      const audio=node('audio');audio.controls=true;audio.preload='metadata';audio.src=url;
+      const audio=node('audio');audio.controls=true;audio.preload='none';audio.src=url;
       audio.setAttribute('aria-label',name);card.append(audio,status);
       audio.onerror=()=>{status.hidden=false;status.textContent='This audio could not be played. Download the original audio.';};
     }

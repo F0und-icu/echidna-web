@@ -68,6 +68,10 @@ test('actual Native Session exports restore successful and failed media operatio
   const results=exported.transcript.filter(item=>item.kind==='tool_result'&&item.result.tool_name==='generate_image').map(item=>item.result);
   assert.equal(results.length,2);assert.equal(requests.length,2);
   assert.deepEqual(results.map(result=>result.status),['succeeded','failed']);
+  const image=results[0].output.media[0];
+  const file=await bench.mediaFiles.read(binary,demo.project,demo.config,session,'artifact:'+image.artifact_id);
+  assert.equal(file.hash,image.blob_id);
+  assert.deepEqual(await readFile(file.path),png);
   restored=new Archive(join(demo.root,'restored','display.sqlite3'));
   restored.session(session);restored.restoreMedia(session,exported.transcript);
   assert.equal(restored.requests(session).length,2,'both actual durable ToolResults rebuild their Requests records');

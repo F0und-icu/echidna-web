@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
 import test from 'node:test';
+import {Runtime} from '../dist/server/cli/runtime.js';
+import {ChatSessions} from '../dist/server/chat-sessions.js';
+import {Archive} from '../dist/server/storage/archive.js';
 import {TurnDisplay} from '../dist/server/cli/turn-display.js';
 import {conversationRead} from '../dist/server/http/conversation-query.js';
 import {application} from '../dist/server/http/routes.js';
@@ -74,6 +80,41 @@ test('delta query validates cursor boundaries and the legacy API remains opt-in'
     {messages:'delta',cursor:'generation',after:'1.5'},{messages:'delta',cursor:'generation',after:'9007199254740992'}]) {
     assert.throws(()=>conversationRead(query),error=>error.statusCode===400);
   }
+});
+
+test('report deltas follow the selected Session, local observations and commits by other connections',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'echidna-reports-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const path=join(root,'display','display.sqlite3'),archive=new Archive(path),peer=new Archive(path);
+  t.after(()=>{peer.close();archive.close();});
+  const runtime=new Runtime(process.execPath,root,process.execPath,archive,()=>{});
+  const chats=new ChatSessions({runtime,state:()=>runtime.state(),events:{revision:1}});
+  const source=new ConversationSource(),now=new Date().toISOString();
+  const delta=()=>wire(chats.state(cursor(source)));
+  archive.session('A');archive.session('B');runtime.session='A';
+  const id=archive.addRequest('A','main','started',now);
+  const first=source.workspace(delta());
+  assert.equal(first.requests[0].id,id);
+  archive.addRequest('B','main','completed',now);
+  const same=delta();
+  assert.ok(same.reportsUnchanged);
+  assert.ok(!('requests' in same)&&!('usage' in same)&&!('mediaUsage' in same));
+  assert.strictEqual(source.workspace(same).requests,first.requests);
+  assert.throws(()=>new ConversationSource().workspace(same),/retained reports/);
+  assert.throws(()=>source.workspace({...same,session:'B'}),/retained reports/);
+  archive.observeResponses('A',id,[{type:'response.completed'}]);
+  assert.equal(source.workspace(delta()).requests[0].detail_revision,1);
+  archive.sample('A',id,'completed');
+  assert.equal(source.workspace(delta()).requests[0].state,'completed');
+  peer.usage('A','audit',id,now,'main',{input_tokens:12,output_tokens:5});
+  assert.equal(source.workspace(delta()).usage[0].output_tokens,5);
+  assert.ok(delta().reportsUnchanged);
+  assert.equal(chats.state().usage[0].output_tokens,5,'legacy readers always receive complete reports');
+  runtime.session='B';
+  assert.notEqual(delta().requests[0].id,id);
+  runtime.session='A';source.workspace(delta());
+  archive.setStatus('A','deleting');
+  assert.throws(delta,/deletion is incomplete/);
 });
 
 test('long completed history is not serialized again during a streaming response',()=>{

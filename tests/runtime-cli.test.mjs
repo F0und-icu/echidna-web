@@ -103,13 +103,29 @@ test('CLI-created and pre-Web sessions retain the native definition and receive 
   // Another Web archive has never seen this native session and can only inherit the startup
   // model settings. The CLI still knows the exact Agent that was attached to the session.
   const unseen = new Archive(join(demo.root,'unseen','view.sqlite'));
-  const fresh = new Runtime(binary,demo.project,demo.config,unseen,() => {});
+  const workbench = new Workbench(binary,demo.project,demo.config,unseen,true);
+  const fresh = workbench.runtime;
   try {
     await fresh.discover();
     await fresh.switch(second);
     const recovered = parse(fresh.configuration.read().text);
     assert.equal(recovered.agent_definition,join(runtime.project,'other','agent.toml'));
     assert.equal(recovered.providers.primary.model,'fixture-text');
+    const source=fresh.agentSource;
+    for(const model of ['fixture-alternate','fixture-text']) {
+      const {revision,resourcesRevision}=await workbench.composer(second);
+      const saved=await workbench.composer(second,{revision,resourcesRevision,provider:'primary',model,effort:null});
+      assert.equal(saved.update.status,'applied');
+      assert.equal(saved.applied.current.model,model);
+      assert.deepEqual(fresh.agentSource,source);
+      assert.equal(parse(fresh.configuration.read().text).agent_definition,recovered.agent_definition);
+      assert.equal(fresh.session,second);
+      assert.deepEqual(fresh.state().requests,[]);
+    }
+    const doc=fresh.configuration.read();
+    writeFileSync(doc.path,doc.text.replace(recovered.agent_definition,join(runtime.project,'different','agent.toml')));
+    await assert.rejects(fresh.reloadModels(second,fresh.configuration.read().revision),/Agent/);
+    assert.equal(fresh.appliedRevision,doc.revision);
   } finally { await fresh.close(); unseen.close(); }
 });
 

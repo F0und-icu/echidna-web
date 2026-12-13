@@ -2,7 +2,6 @@ import { toolPayload } from './tool-payload.js';
 import {node as el} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
 import { commandOutput } from './command-output.js';
-import type {MediaSource} from './media.js';
 import type { ToolFrame, Message } from '../../shared/conversation.js';
 import type { ActivityItem, FrameElement, ListChildren, ReadOutput, Row, ToolElement, ToolRecord } from './types.js';
 
@@ -125,7 +124,7 @@ function retainedChildren(node: HTMLDetailsElement, callId: string, onListChildr
   };
 }
 
-export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren,mediaSource?:MediaSource) {
+export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
   const last = tool.frames[tool.frames.length - 1];
   const failedChild = tool.frames.some(m => ['checkpointed', 'child_result'].includes(m.stage) && m.state === 'failed');
   const warn = failedChild || attention.has(last.state || '');
@@ -133,21 +132,37 @@ export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord 
     node.className = 'tool-record';
     const summary = el('summary', 'tool-head');
     summary.append(el('code', 'tool-name', tool.name || 'Tool'), badge('', ''));
-    node.append(summary, el('div', 'tool-frames'));
+    node.append(summary);
     const callId = tool.frames[0].call_id;
     if (tool.name === 'run_commands') {
+      node.append(el('div', 'tool-frames'));
       if (callId && onListChildren) node.syncChildren = retainedChildren(node, callId, onListChildren, onReadOutput);
       const records = el('details', 'batch-records');
       records.append(el('summary', '', 'Batch details'), el('div', 'batch-frames'));
       node.append(records);
-    } else if (tool.name === 'run_command') {
-      node.ontoggle = () => { if (node.open) node.querySelector<FrameElement>('.command-result')?.loadOutput?.(); };
     }
   }
   const state = node.querySelector<HTMLElement>(':scope > summary .tool-state')!;
   state.textContent = frameState(last) + (failedChild && last.stage !== 'checkpointed' ? ' · child failed' : '');
   state.dataset.state = failedChild ? 'partial_failure' : last.state || last.stage;
   state.classList.toggle('attention', warn);
+  // A collapsed tool needs only its summary. Until first expansion replace
+  // the handler with the latest frames, including results received in flight.
+  if (node.childElementCount === 1) {
+    node.ontoggle = () => {
+      if (!node.open) return;
+      node.ontoggle = tool.name === 'run_command' ? () => {
+        if (node.open) void node.querySelector<FrameElement>('.command-result')?.loadOutput?.();
+      } : null;
+      node.append(el('div', 'tool-frames'));
+      renderFrames(node, tool, undefined, onReadOutput);
+    };
+    return;
+  }
+  renderFrames(node, tool, old, onReadOutput);
+}
+
+function renderFrames(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, onReadOutput?: ReadOutput) {
   const body = node.children[1];
   const batchRecords = tool.name === 'run_commands' ? node.querySelector('.batch-frames') : null;
   let bodyIndex = 0, batchIndex = 0;

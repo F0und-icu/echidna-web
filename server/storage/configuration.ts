@@ -1,12 +1,15 @@
 import {spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {closeSync, constants, fchmodSync, fstatSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
+import {closeSync, constants, fchmodSync, fstatSync, fsync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
+import {promisify} from 'node:util';
 import {stringify} from 'smol-toml';
 import type {ConfigDocument, ConfigInfo} from '../../shared/configuration.js';
 import {parseConfig, rebasePaths} from '../config.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
+
+const flush=promisify(fsync);
 
 export class ConfigurationFile {
   constructor(private readonly path: string, private readonly binary: string, private readonly project: string,
@@ -69,14 +72,18 @@ export class ConfigurationFile {
           writeFileSync(nativeFd, stringify(config));
         }
         const child = spawn(this.binary, ['--config', native, 'doctor'], {cwd:this.project, stdio:'ignore'});
-        const [code, signal] = await once(child, 'close');
+        // Doctor reads the completed candidate while it is flushed. Keep
+        // both files open until both operations settle, including on error.
+        const [doctor, synced]=await Promise.allSettled([once(child,'close'),flush(fd)]);
+        if(doctor.status==='rejected')throw doctor.reason;
+        const [code, signal] = doctor.value;
         if (signal) throw new Error('Echidna doctor was interrupted by ' + signal + '.');
         if (code !== 0) throw new BadRequest('Echidna doctor rejected the configuration. Check its fields and references.');
+        if(synced.status==='rejected')throw synced.reason;
       } finally {
         if (nativeFd !== undefined) { closeSync(nativeFd); unlinkSync(native); }
       }
 
-      fsyncSync(fd);
       // Recheck after doctor, then publish without yielding to another request.
       const mode = this.currentMode(revision);
       beforeCommit?.();

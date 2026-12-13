@@ -26,6 +26,7 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     requests:[],usage:[],messages:messages.get(active)!,...interim});
   let nextSwitch:{wait:Promise<void>;release:()=>void;reject:boolean;failRead:boolean}|undefined;
   let nextRead:{wait:Promise<void>;release:()=>void}|undefined;
+  let savedPreview:Promise<Message[]>|undefined;
   const releases:(()=>void)[]=[];
   function hold(reject=false,failRead=false) {
     let release!:()=>void;const wait=new Promise<void>(resolve=>{release=resolve;});
@@ -45,6 +46,10 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     await page.evaluate(async()=>{await new Promise(requestAnimationFrame);await new Promise(requestAnimationFrame);});
   }
   try {
+    await page.route(url=>url.pathname==='/api/session/preview',async route=>{
+      const id=new URL(route.request().url()).searchParams.get('session');
+      await route.fulfill({json:{session:id,messages:savedPreview?await savedPreview:null}});
+    });
     await page.route(stateEndpoint,async route=>{
       const snapshot=body(),pending=nextRead;nextRead=undefined;
       if(pending)await pending.wait;
@@ -67,6 +72,8 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     });
     await page.goto('/');await ready('A');
     const audio=transcript().locator('audio');
+    assert.equal(await audio.getAttribute('preload'),'none');
+    assert.deepEqual(audioQueries,[],'opening a Chat does not export audio until playback');
     await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();
       (window as unknown as {playing:HTMLAudioElement}).playing=element;});
     await page.locator('#message-text').fill('Draft A');
@@ -80,13 +87,22 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     assert.equal(await transcript().getAttribute('data-session'),session('A'));
     assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {chatRow:Element}).chatRow),true,'cached Markdown DOM is retained');
     assert.equal(await page.locator('#message-text').inputValue(),'Draft A');
-    assert.ok(await page.locator('#message-text').isDisabled());
+    const warmDraft=page.locator('#message-text');
+    assert.ok(await warmDraft.isEnabled());
+    if(await page.evaluate(()=>matchMedia('(pointer:fine)').matches))
+      assert.ok(await warmDraft.evaluate(el=>el===document.activeElement));
+    await warmDraft.fill('Draft A while restoring');
+    await warmDraft.press('Enter');
     assert.ok(await page.getByRole('button',{name:'Send message',exact:true}).isDisabled());
     assert.ok(await page.getByRole('button',{name:'Text model',exact:true}).isHidden());
     assert.equal(await page.locator('#session-label').textContent(),session('B'),'the runtime identity remains authoritative during preview');
     assert.ok(Math.abs(await transcript().evaluate(log=>log.scrollTop)-280)<2,'returning restores the previous scroll');
     await screenshot(page,screenshots,'chat-restoring-desktop.png');
+    assert.equal(await transcript().locator('.tool-record').count(),0,'collapsed activity does not build hidden tool cards');
+    await waitText(transcript().locator('.activity-count'),'1 tool call');
     await openDetails(transcript().locator('.chat-activity'),true);
+    await transcript().locator('.tool-record').waitFor({state:'attached'});
+    assert.equal(await transcript().locator('.tool-frames').count(),0,'closed tools retain summaries without materializing their payloads');
     await openDetails(transcript().locator('.tool-record'),true);
     await waitText(transcript().locator('.stream-text'),'Scoped output');
     assert.deepEqual(outputQueries,[session('A')],'lazy cached output reads target the viewed Session, not the still-connected runtime');
@@ -97,6 +113,7 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
       assert.equal(await transcript().locator('.chat-entry').count(),1201,'intermediate restore frames do not clear the cached transcript');
     }
     finish();await ready('A');assert.ok(await notice.isHidden());
+    assert.equal(await warmDraft.inputValue(),'Draft A while restoring');
     await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();});
     await page.locator('.workspace-nav [data-view=requests]').click();
     await page.waitForFunction(()=>(window as unknown as {playing:HTMLAudioElement}).playing.paused);
@@ -110,8 +127,28 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     const reject=hold(true);await recent('B').click();await notice.waitFor();reject();
     await page.locator('.client-error').filter({hasText:'Held Session restore rejected.'}).waitFor();await ready('A');
     assert.equal(await transcript().getAttribute('data-session'),session('A'),'failed restoration returns to the actual Session');
-    assert.equal(await page.locator('#message-text').inputValue(),'Draft A');
+    assert.equal(await page.locator('#message-text').inputValue(),'Draft A while restoring');
     const postCount=posts.length;await select('B');assert.equal(posts.length,postCount+1,'retry is an explicit single mutation');
+
+    // Only the first and most recent choices should cross the native boundary.
+    const slow=hold(),beforeSequence=posts.length;
+    await recent('C').click();
+    await transcript().locator('.loading-preview').filter({hasText:'Fixture C'}).waitFor();
+    await warmDraft.fill('Draft C');
+    await recent('D').click();await warmDraft.fill('Draft D');
+    await recent('B').click();
+    await waitText(notice,session('B'));
+    assert.equal(await warmDraft.inputValue(),'Draft B');
+    assert.equal(await recent('B').getAttribute('aria-busy'),'true');
+    assert.ok(await page.getByRole('button',{name:'Send message',exact:true}).isDisabled());
+    assert.deepEqual(posts.slice(beforeSequence),[session('C')]);
+    slow();await ready('B');
+    assert.deepEqual(posts.slice(beforeSequence),[session('C'),session('B')]);
+    assert.equal(await recent('B').getAttribute('aria-busy'),null);
+    assert.equal(await warmDraft.inputValue(),'Draft B');
+    await select('D');assert.equal(await warmDraft.inputValue(),'Draft D');
+    await select('C');assert.equal(await warmDraft.inputValue(),'Draft C');
+    await select('B');
 
     // A late read captured before the switch is followed by a new authoritative read.
     let releaseRead!:()=>void;const wait=new Promise<void>(resolve=>{releaseRead=resolve;});
@@ -141,8 +178,19 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     const fourth=hold();await recent('B').click();await notice.waitFor();
     assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {retained:Element}).retained),true);
     fourth();await ready('B');
+    let showSaved!:(messages:Message[])=>void;
+    savedPreview=new Promise(resolve=>{showSaved=resolve;});releases.push(()=>showSaved([]));
     const evicted=hold();await recent('A').click();assert.ok(await notice.isHidden(),'the fifth view evicts the oldest of four retained Sessions');
+    await transcript().locator('.loading-preview').filter({hasText:'Fixture A'}).waitFor();
+    await page.locator('#message-text').fill('Written during cold restore');
+    assert.ok(await page.getByRole('button',{name:'Send message',exact:true}).isDisabled());
+    assert.ok(await page.getByRole('button',{name:'Text model',exact:true}).isHidden());
+    showSaved([{role:'assistant',text:'Last saved answer',time:null,state:null}]);
+    await notice.waitFor();savedPreview=undefined;await waitText(transcript(),'Last saved answer');
+    assert.equal(await page.locator('#session-label').textContent(),session('B'));
+    assert.ok(await page.getByRole('button',{name:'Send message',exact:true}).isDisabled());
     evicted();await ready('A');
+    assert.equal(await page.locator('#message-text').inputValue(),'Written during cold restore');
     assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {oldest:Element}).oldest),false);
 
     await page.setViewportSize({width:390,height:844});

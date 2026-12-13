@@ -52,10 +52,10 @@ export async function configurationStatusChecks(workspace:Page) {
     const main=snapshot.workers.find(worker=>worker.commander)!,child=snapshot.workers.find(worker=>!worker.commander&&worker.session)!;
     main.settings={...saved,session:main.session!};child.settings={...saved,session:child.session!};
     await page.route('**/api/missions',route=>route.fulfill({json:snapshot}));
-    await page.route('**/api/missions/command',route=>{
-      const request=route.request().postDataJSON();
-      assert.equal(request.action,'worker.settings','status presentation never mutates the worker');
-      return route.fulfill({json:snapshot.workers.find(worker=>worker.id===request.worker)!.settings});
+    await page.route('**/api/missions/composer?*',route=>{
+      const request=route.request(),id=new URL(request.url()).searchParams.get('worker');
+      assert.equal(request.method(),'GET','status presentation never mutates the worker');
+      return route.fulfill({json:snapshot.workers.find(worker=>worker.id===id)!.settings});
     });
     await page.goto('/missions/conversation?'+new URLSearchParams({worker:main.id,session:main.session!}));
     const mainControls=page.locator('.mission-model-controls');

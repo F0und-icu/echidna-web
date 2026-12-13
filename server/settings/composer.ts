@@ -6,7 +6,7 @@ import {BadRequest, Conflict} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {savePatchedConfig} from './index.js';
 import {tableAt, visionModes} from './schema.js';
-import {hasModelCatalog,selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
+import {hasModelCatalog,listedModel,selectCatalogModel,type CatalogRuntime} from '../cli/model-catalog.js';
 import {applyMediaSelection,isMediaRole,mediaRoles,mediaSettings} from './media.js';
 
 export function providerSelection(config: TomlTable, provider: TomlTable): ComposerSelection | null {
@@ -202,12 +202,25 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       if(BigInt(previousMapping.version as number|bigint)>BigInt(mapping.version as number|bigint))mapping.version=previousMapping.version;
     }
     all[selected.id]=provider;
-    forkProviderMapping(selected.id,provider,mappings,mapping);
+    const imported=forkProviderMapping(selected.id,provider,mappings,mapping);
     const importedName=String(provider.capability_mapping);
     if(useCatalog) {
       if(!native)throw new Error('Catalog selection requires the native configuration runtime.');
-      await selectCatalogModel(native,file,config,selected.id,model,nextEffort);
-      if(provider.capability_mapping!==importedName)delete mappings[importedName];
+      const choice=await listedModel(native,resources,resourceDocument.revision,selected.id,model,nextEffort);
+      if(choice) {
+        // Mirror the native capability import on the newly forked mapping.
+        // Doctor validates the complete candidate before it is published.
+        if(choice.context_window!==undefined)imported.context_window=choice.context_window;
+        if(choice.input_modalities!==undefined) {
+          imported.text_input=choice.input_modalities.includes('text');
+          imported.image_input=choice.input_modalities.includes('image');
+        }
+        if(choice.supports_reasoning_summary_parameter!==undefined)
+          configTable(provider.codex_subscription).supports_reasoning_summary_parameter=choice.supports_reasoning_summary_parameter;
+      } else {
+        await selectCatalogModel(native,file,config,selected.id,model,nextEffort);
+        if(provider.capability_mapping!==importedName)delete mappings[importedName];
+      }
     }
     // A fresh catalog may update capabilities, but unchanged semantics do not need a new runtime generation.
     if(previous&&previousMapping&&isDeepStrictEqual(providerMeaning(provider,configTable(mappings[String(provider.capability_mapping)])),

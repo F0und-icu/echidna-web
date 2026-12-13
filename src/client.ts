@@ -1,4 +1,4 @@
-import type {MemoryDoc, WorkspaceState} from '../shared/workbench.js';
+import type {MemoryDoc, WorkspaceState, WorkspaceUpdate} from '../shared/workbench.js';
 import type {ConversationUpdate} from '../shared/conversation.js';
 import {api} from './api.js';
 import {at, icon, node, waitMark, loadingPreview} from './dom.js';
@@ -29,7 +29,9 @@ function showError(error: unknown, connection = false) {
 }
 
 let state: WorkspaceState | undefined, realtime = false, stateFailed = false, acting = false;
-let sessionChange: 'create' | 'restore' | null = null;
+type SessionChange = {id:string|null; preview:boolean};
+let sessionChange: SessionChange | null = null;
+let switchingRevision: number | undefined;
 let conversationSource=new ConversationSource();
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
 const sessionManager=sessionManagement(document.body,async()=>{
@@ -111,10 +113,14 @@ function controls() {
       preview.hidden=stateFailed;
   }
   start.disabled = !online || acting;
-  for (const btn of recent.querySelectorAll('button')) btn.disabled = start.disabled;
+  for (const btn of recent.querySelectorAll('button')) {
+    btn.disabled = !online || (acting&&!sessionChange?.id);
+    const pending=btn.dataset.id===sessionChange?.id?'true':null;
+    if(btn.ariaBusy!==pending)btn.ariaBusy=pending;
+  }
   conversation.availability(online, acting);
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
-    sessionChange ? ['busy',sessionChange==='create'?'Creating session':'Restoring session'] :
+    sessionChange ? ['busy',sessionChange.id===null?'Creating session':'Restoring session'] :
     !state ? ['connecting', 'Connecting'] : !missionPage.hidden ? ['connected', 'Workspace connected'] : !state.connected ? ['offline', 'Disconnected'] :
     state.ready&&state.recovery ? ['recovery',state.recovery==='resume'?'Turn stopped':'Context limit'] :
     state.ready ? ['connected', 'Connected'] : ['busy', conversation.selecting ? 'Selecting context' : 'Processing'];
@@ -127,34 +133,57 @@ function setBusy(value:boolean) {
   if (value) errorBar.hidden = true;
   controls();
 }
-async function selectChat(id: string | null) {
+function focusDraft() {
+  // Keep touch keyboards closed until the user taps the input.
+  if (matchMedia('(pointer:fine)').matches) at('#message-text').focus({preventScroll:true});
+}
+async function requestChat(id: string | null) {
   const query=id===null?undefined:conversation.cachedSource(id)?.query();
-  sessionChange=id===null?'create':'restore';
-  setBusy(true);
   try {
-    // Start the switch before laying out the saved transcript. On a return
-    // visit the server can acknowledge the switch and its exact suffix at once.
-    const request=api<WorkspaceState&ConversationUpdate>('/api/session','POST',
+    const result=await api<WorkspaceUpdate&ConversationUpdate>('/api/session','POST',
       {id,...(query?Object.fromEntries(query):{messages:'delta'})});
-    const preview=id!==null&&conversation.restorePreview(id);
-    if(preview)showConversation();
-    const result=await request;
     // A concurrent tab may already have changed the selection. Serialize a
     // fresh read behind any in-flight one instead of overwriting its state.
     if(!pendingRead&&state!.revision<=result.revision)receive(result);
     else await refresh();
-    if (stateFailed || !state?.session || state.session!==result.session) return false;
-    if (!preview) showConversation();
-    return true;
+    return !stateFailed&&!!state?.session&&state.session===result.session;
   } catch (error) { await refresh();showError(error,stateFailed);return false; }
-  finally { sessionChange=null;conversation.restorePreview(null);setBusy(false); }
+}
+function previewChat(change:SessionChange) {
+  // Keep a full page (e.g. Billing) in place if there is no retained view
+  // to show. A failed cold open must not take the reader away from it.
+  change.preview=change.id!==null&&(!workspacePanels.hidden||!!conversation.cachedSource(change.id));
+  conversation.restorePreview(change.preview?change.id:null);
+  setBusy(true);
+  if(change.preview){showConversation();focusDraft();}
 }
 async function changeSession(id: string | null) {
-  if (acting) return;
-  if (id!==null && state?.connected && state.session===id) showConversation();
-  else if (!await selectChat(id)) return;
-  // Continue the draft directly on desktop without opening a touch keyboard.
-  if (matchMedia('(pointer:fine)').matches) at('#message-text').focus({preventScroll:true});
+  if (acting) {
+    if(id&&sessionChange?.id&&sessionChange.id!==id) {
+      sessionChange.id=id;
+      previewChat(sessionChange);
+    }
+    return;
+  }
+  if (id!==null && state?.connected && state.session===id) {showConversation();focusDraft();return;}
+  const change=sessionChange={id,preview:false};
+  let selected:boolean;
+  try {
+    // Start I/O before layout. While Resume runs, keep only the latest
+    // requested destination. Never overlap or repeat a switch mutation.
+    const request=requestChat(id);
+    previewChat(change);
+    selected=await request;
+    while(!stateFailed&&change.id!==id) {
+      id=change.id;
+      selected=await requestChat(id);
+    }
+  } finally {
+    sessionChange=null;conversation.restorePreview(null);setBusy(false);
+    if(switchingRevision!==undefined&&state&&switchingRevision>state.revision)void refresh();
+    switchingRevision=undefined;
+  }
+  if(selected&&!change.preview){showConversation();focusDraft();}
 }
 start.onclick = () => changeSession(null);
 recent.onclick = event => {
@@ -196,7 +225,7 @@ setInterval(() => {
 }, 60000);
 
 function rowsChanged<T>(previous: T[], next:T[], keys:(keyof T)[]) {
-  return previous.length !== next.length || next.some((row, i) => keys.some(key => row[key] !== previous[i][key]));
+  return previous!==next&&(previous.length !== next.length || next.some((row, i) => keys.some(key => row[key] !== previous[i][key])));
 }
 let lastPanelState: WorkspaceState | undefined, lastRequests:WorkspaceState|undefined, lastMemory:WorkspaceState|undefined;
 const memoryPanel=at('[data-panel=memory]'),requestPanel=at('[data-panel=requests]');
@@ -261,10 +290,10 @@ function applyState(next: WorkspaceState) {
   if (bill === 'daily' && old && (usageChanged||rowsChanged(old.sessions,next.sessions,['id','status','background']))) void daily?.refresh();
 }
 
-function receive(response:WorkspaceState&ConversationUpdate) {
+function receive(response:WorkspaceUpdate&ConversationUpdate) {
   if(response.session!==state?.session)
     conversationSource=(response.session&&conversation.cachedSource(response.session))||new ConversationSource();
-  const next={...response,messages:conversationSource.apply(response)};
+  const next=conversationSource.workspace(response);
   if (stateFailed && !retryRead.hidden) errorBar.hidden = true;
   stateFailed = false;
   if (!state || state.revision !== next.revision) applyState(next);
@@ -280,7 +309,7 @@ function refresh(): Promise<void> {
     try {
       while (needsRefresh&&!document.hidden) {
         needsRefresh = false;
-        receive(await api<WorkspaceState&ConversationUpdate>('/api/state?'+conversationSource.query()));
+        receive(await api<WorkspaceUpdate&ConversationUpdate>('/api/state?'+conversationSource.query()));
         controls();
       }
     } catch (error) { stateFailed = true; controls(); showError(error, true); }
@@ -292,7 +321,11 @@ const events = new EventSource('/api/events');
 events.onopen = () => { realtime = true; controls(); void refresh(); };
 events.onerror = () => { realtime = false; controls(); };
 events.addEventListener('change', event=>{
-  if(stateFailed||Number((event as MessageEvent).data)!==state?.revision)void refresh();
+  const revision=Number((event as MessageEvent).data);
+  // The switch returns the selected Session's suffix. An event read with
+  // the outgoing cursor would transfer the entire incoming transcript.
+  if(sessionChange)switchingRevision=revision;
+  else if(stateFailed||revision!==state?.revision)void refresh();
 });
 window.addEventListener('online', refresh);
 document.addEventListener('visibilitychange', () => {

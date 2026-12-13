@@ -192,6 +192,46 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await page.keyboard.press('Escape');
     await modelPicker.waitFor({state:'hidden'});
     await page.locator('[data-panel=conversation]').getByRole('button', {name:'Restore overview'}).waitFor();
+
+    // Hold the reply after the real offline CLI confirmed the edit. A late
+    // completion must not steal the next Chat's focus, draft or model label.
+    await page.setViewportSize({width:1440,height:900});
+    const visit=async(id:string)=>{
+      await page.locator(`.recent-session[data-id="${id}"]`).click();
+      await page.waitForFunction(expected=>document.querySelector('#session-label')!.textContent===expected,id);
+      await ready(page);
+    };
+    await visit(session);
+    await modelButton.click();
+    let release!:()=>void,received!:()=>void;
+    const hold=new Promise<void>(resolve=>{release=resolve;});
+    const acknowledged=new Promise<void>(resolve=>{received=resolve;});
+    await page.route('**/api/composer',async route=>{
+      const response=await route.fetch();received();await hold;
+      await route.fulfill({response});
+    },{times:1});
+    const reply=page.waitForResponse(r=>r.request().method()==='PUT'&&r.url().endsWith('/api/composer'));
+    try {
+      await modelPicker.getByRole('button',{name:'Low',exact:true}).click();
+      await acknowledged;
+      assert.ok(await message.isEnabled());
+      await message.fill('Draft during model change');
+      assert.ok(await composer.getByRole('button',{name:'Send message'}).isDisabled());
+      await visit(original.session);
+      await message.fill('Other Chat draft');
+      assert.ok(await composer.getByRole('button',{name:'Send message'}).isEnabled());
+    } finally {release();}
+    const confirmed=await reply;
+    assert.ok(confirmed.ok(),await confirmed.text());
+    assert.equal((await confirmed.json()).applied.current.effort,'low');
+    await page.waitForFunction(()=>document.activeElement===document.querySelector('#message-text'));
+    assert.equal(await message.inputValue(),'Other Chat draft');
+    assert.equal(await modelButton.locator('.composer-option-label').innerText(),original.composer!.model);
+    await visit(session);
+    assert.equal(await message.inputValue(),'Draft during model change');
+    assert.equal(await modelButton.locator('.composer-option-label').innerText(),modelId);
+    assert.equal(await modelButton.locator('.composer-option-detail').innerText(),'Low');
+    assert.ok(await composer.getByRole('button',{name:'Send message'}).isEnabled());
   } finally {
     await page.close();
     await resources.restore();

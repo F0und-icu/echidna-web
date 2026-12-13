@@ -60,9 +60,9 @@ if(at>=0){fs.writeFileSync(args[at+1],Buffer.from(${JSON.stringify(png.toString(
 console.log(JSON.stringify(ref));`,{mode:0o700});
   const read=session=>store.read(binary,root,'unused',session,'artifact:'+ref.artifact_id);
   const [one,two]=await Promise.all([read('one'),read('one')]);assert.equal(one.path,two.path);
-  assert.equal((await readFile(join(root,'calls'),'utf8')).trim().split('\n').length,2,'one metadata and one byte export');
+  assert.equal((await readFile(join(root,'calls'),'utf8')).trim().split('\n').length,1,'one native export returns the reference and bytes');
   await assert.rejects(read('wrong-session'),/not in this Session/);
-  await read('one');assert.equal((await readFile(join(root,'calls'),'utf8')).trim().split('\n').length,3);
+  await read('one');assert.equal((await readFile(join(root,'calls'),'utf8')).trim().split('\n').length,2);
   await assert.rejects(read('bad-bytes'),/do not match the Artifact/);
 });
 

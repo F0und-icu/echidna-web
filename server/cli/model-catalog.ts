@@ -3,7 +3,8 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {promisify} from 'node:util';
 import {stringify,type TomlTable} from 'smol-toml';
-import type {CatalogModel} from '../../shared/model-catalog.js';
+import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
+import type {ComposerSettings} from '../../shared/composer.js';
 import {configTable,parseConfig,rebasePaths} from '../config.js';
 import {BadRequest} from '../errors.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
@@ -12,6 +13,13 @@ const run=promisify(execFile);
 export interface CatalogRuntime {binary:string;project:string}
 const catalogTtl=5*60*1000;
 const catalogs=new Map<string,{result:Promise<CatalogModel[]>;expires:number|null}>();
+
+function catalogKey(runtime:CatalogRuntime,file:ConfigurationFile,revision:string,provider:string) {
+  return JSON.stringify([runtime.binary,runtime.project,file.origin,revision,provider]);
+}
+
+// A subscription grant can change without a TOML edit.
+export function clearModelCatalogs() { catalogs.clear(); }
 
 export function catalogRefresh(value:unknown):boolean {
   if(value===undefined||value==='false')return false;
@@ -66,7 +74,7 @@ export async function providerModels(runtime:CatalogRuntime,file:ConfigurationFi
   if(!Object.hasOwn(configTable(config.providers),provider))throw new BadRequest('Choose a saved provider.');
   const now=Date.now();
   for(const [key,entry] of catalogs)if(entry.expires!==null&&entry.expires<=now)catalogs.delete(key);
-  const key=JSON.stringify([runtime.binary,runtime.project,file.origin,document.revision,provider]),cached=catalogs.get(key);
+  const key=catalogKey(runtime,file,document.revision,provider),cached=catalogs.get(key);
   if(cached&&(!refresh||cached.expires===null))return cached.result;
   const entry:{result:Promise<CatalogModel[]>;expires:number|null}={expires:null,
     result:stagedCommand(runtime,file,config,['models','--provider',provider]).then(({stdout})=>{
@@ -74,6 +82,36 @@ export async function providerModels(runtime:CatalogRuntime,file:ConfigurationFi
     }).catch(error=>{if(catalogs.get(key)===entry)catalogs.delete(key);throw error;})};
   catalogs.set(key,entry);
   return entry.result;
+}
+
+/** A menu read must never wait on another provider's in-flight discovery. */
+function cachedModels(runtime:CatalogRuntime,file:ConfigurationFile,revision:string,provider:string) {
+  const entry=catalogs.get(catalogKey(runtime,file,revision,provider));
+  if(entry?.expires && entry.expires>Date.now())return entry.result;
+}
+
+export async function withCachedCatalogs(runtime:CatalogRuntime,file:ConfigurationFile,settings:ComposerSettings,scope?:string):Promise<ComposerSettings> {
+  if(scope===undefined)return settings;
+  const providers=scope==='text'?settings.providers:scope==='media'?settings.media!.providers:
+    scope==='vision'?[...settings.vision.providers,...settings.providers.filter(row=>row.id===settings.provider)]:null;
+  if(!providers)throw new BadRequest('Choose text, vision or media catalogs.');
+  const catalogs:ModelCatalogs=Object.create(null);
+  for(const provider of providers) {
+    if(!provider.catalog||provider.retained)continue;
+    const models=cachedModels(runtime,file,settings.resourcesRevision,provider.id);
+    if(models)catalogs[provider.id]=await models;
+  }
+  return {...settings,catalogs};
+}
+
+/** Reuse only the server's completed native catalog for this exact shared
+ * revision. No browser-provided metadata enters the configuration. */
+export async function listedModel(runtime:CatalogRuntime,file:ConfigurationFile,revision:string,provider:string,model:string,effort:string|null) {
+  const choice=(await cachedModels(runtime,file,revision,provider))?.find(row=>row.slug===model);
+  // The CLI distinguishes omitted effort support from an explicitly empty
+  // list. Leave unadvertised choices to that authoritative check.
+  if(effort!==null&&!choice?.supported_reasoning_levels?.some(level=>level.effort===effort))return;
+  return choice;
 }
 
 export async function selectCatalogModel(runtime:CatalogRuntime,file:ConfigurationFile,config:TomlTable,provider:string,model:string,effort:string|null) {

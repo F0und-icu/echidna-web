@@ -43,6 +43,9 @@ const short=(value:string)=>value.length>28?value.slice(0,16)+'…'+value.slice(
 const count=(value:number)=>new Intl.NumberFormat(undefined,{notation:value>=10000?'compact':'standard'}).format(value);
 const missionModels=(provider:string,worker?:string,refresh=false)=>api<CatalogModel[]>('/api/missions/models?'
   +new URLSearchParams({provider,...(worker?{worker}:{}),...(refresh?{refresh:'true'}:{})}));
+const missionSettings=(worker:string,catalogs?:'text'|'vision'|'media')=>api<ComposerSettings>('/api/missions/composer?'
+  +new URLSearchParams({worker,...(catalogs?{catalogs}:{})}));
+const postCommand=(body:Record<string,unknown>)=>api('/api/missions/command','POST',{operation_id:crypto.randomUUID(),...body});
 
 function field(name:string,title:string,multiline=false,value='',required=true) {
   const wrap=node('label','mission-field'),input=multiline?node('textarea'):node('input');
@@ -59,7 +62,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;
     stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
-  let updateComposer:((worker:WorkerView)=>void)|undefined;
+  let savingModel=false,updateComposer:((worker?:WorkerView)=>void)|undefined;
   const sidebar=at('#mission-sessions'),drafts=new Map<string,string>();let treeExpanded=true;
   const configurationEditors=new Map<string,ReturnType<typeof createSessionConfiguration>>();
   let activeConfiguration:{editor:ReturnType<typeof createSessionConfiguration>;worker:string;session:string}|undefined;
@@ -121,10 +124,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(root.hidden){for(const audio of detail.querySelectorAll('audio'))audio.pause();requests.hide();readerPage.hidden=true;return;}
     syncLocation();if(state){render();renderSidebar();}
   });
-  const picker=setupModelPicker(root,value=>{const composer=detail.querySelector<HTMLElement>('.mission-chat-composer');if(composer)composer.inert=value;},refresh,onError,{
-    id:'mission-model-picker',read:async worker=>await command({action:'worker.settings',worker}) as ComposerSettings,
+  const picker=setupModelPicker(root,value=>{savingModel=value;updateComposer?.();},refresh,onError,{
+    id:'mission-model-picker',read:missionSettings,
     models:(worker,provider,refresh)=>missionModels(provider,worker,refresh),
-    save:(worker,selection)=>command({action:'worker.configure',worker,selection}),
+    // The picker refreshes once after the save, including rejected changes.
+    save:(worker,selection)=>postCommand({action:'worker.configure',worker,selection}),
     configure:id=>{const worker=state!.workers.find(worker=>worker.id===id)!;fullConfiguration(worker,worker.session!);},
   });
   let missionDraft:ComposerSettings,missionModelWorker:string|undefined,manualModel:true|undefined;
@@ -248,8 +252,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
   }
   async function command(body:Record<string,unknown>) {
-    const result=await api('/api/missions/command','POST',{operation_id:crypto.randomUUID(),...body});
-    await refresh();return result;
+    await postCommand(body);
+    await refresh();
   }
   function form(title:string,fields:Node[],submit:(get:(name:string)=>string)=>Promise<void>,caption='Save') {
     dialog.classList.remove('mission-dialog-reader','mission-dialog-configuration','mission-dialog-billing');
@@ -419,7 +423,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   }
   async function configuration(worker:WorkerView,session:string|null) {
     const result=await readDialog(worker.name+' · Configuration',()=>Promise.all([
-      command({action:'worker.settings',worker:worker.id}) as Promise<ComposerSettings>,
+      missionSettings(worker.id),
       api<GuidanceCatalog>('/api/missions/guidance?worker='+encodeURIComponent(worker.id)),
     ]));
     if(!result)return;const [settings,catalog]=result.value,dialog=result.surface;
@@ -536,7 +540,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const actions=node('div','mission-actions mission-header-actions');
     actions.append(missionChooser.button);
     const create=button('',newMission,'mission-primary');create.append(icon('plus'),node('span','','New mission'));actions.append(create);
-    if(mission&&mission.state!=='completed')actions.append(button(mission.state==='paused'?'Resume dispatch':'Pause dispatch',()=>command({action:'mission.'+(mission.state==='paused'?'resume':'pause'),mission:mission.id}).then(()=>{})));
+    if(mission&&mission.state!=='completed')actions.append(button(mission.state==='paused'?'Resume dispatch':'Pause dispatch',()=>command({action:'mission.'+(mission.state==='paused'?'resume':'pause'),mission:mission.id})));
     header.append(title,actions);
     missionChooser.update(state!.missions,mission?.id??null);
     toolbar.replaceChildren();const tabs=node('nav','mission-tabs');tabs.setAttribute('aria-label','Command workspace views');
@@ -794,12 +798,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
           return command({action:'worker.send',worker:worker.id,text});
         },onError);
         const updateSend=()=>{
-          send.disabled=sending||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
+          send.disabled=sending||savingModel||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
         };
         input.oninput=()=>{drafts.set(draftKey,input.value);updateSend();};
-        updateComposer=next=>{
+        updateComposer=(next=current)=>{
           current=next;
-          recovery(current.recovery,current.ready,reader.element);
+          options.inert=savingModel;
+          recovery(current.recovery,current.ready&&!savingModel,reader.element);
           updateSend();
         };
         composer.onsubmit=async event=>{event.preventDefault();if(send.disabled||!input.value.trim())return;sending=send.disabled=true;error.textContent='';const text=input.value;

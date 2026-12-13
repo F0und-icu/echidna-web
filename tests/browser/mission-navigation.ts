@@ -25,8 +25,9 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
   const sessionPicker=page.locator('.mission-context-bar').getByRole('button',{name:'Session history',exact:true});
   const tree=(worker:WorkerView,session:string)=>page.locator(`.mission-tree-item[data-worker="${worker.id}"][data-session="${session}"]`);
 
-  async function ready(section:Section,worker:WorkerView,session:string) {
-    await nav.locator(`[data-mission-view=${section}][aria-current=page]`).waitFor();
+  async function ready(section:Section,worker:WorkerView,session:string,drawerClosed=false) {
+    // Mobile navigation closes the drawer. Its selection survives the exit animation.
+    await nav.locator(`[data-mission-view=${section}][aria-current=page]`).waitFor({state:drawerClosed?'attached':'visible'});
     await identities.locator(`button[data-worker="${worker.id}"][aria-pressed=true]`).waitFor();
     await page.locator(`.mission-context-bar [aria-label="Session history"][data-worker="${worker.id}"][data-session="${session}"]`).waitFor();
     if(section==='requests')await page.locator('.mission-requests-identity').filter({hasText:session}).waitFor();
@@ -40,7 +41,7 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
     assert.equal(new URL(page.url()).pathname,'/missions/'+section);
     assert.equal(new URL(page.url()).searchParams.get('worker'),worker.id);
     assert.equal(await nav.locator('[aria-current=page]').count(),1,'only the selected Command subpage is current');
-    assert.equal(await page.getByRole('link',{name:'Command map',exact:true}).getAttribute('aria-current'),'page');
+    assert.equal(await page.locator('.workspace-nav > a[data-view=missions]').getAttribute('aria-current'),'page');
     assert.equal(await page.locator('#overview-link').getAttribute('aria-current'),null);
     assert.equal(await sessionPicker.getAttribute('data-worker'),worker.id);assert.equal(await sessionPicker.getAttribute('data-session'),session);
     assert.equal(await page.locator('.mission-context-bar select').count(),0,'Session navigation uses visible identity buttons and the icon tree');
@@ -149,7 +150,8 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
       await page.getByRole('button',{name:'Open sidebar',exact:true}).click();
       const link=nav.locator(`[data-mission-view=${section}]`);await link.scrollIntoViewIfNeeded();
       const box=(await link.boundingBox())!;assert.ok(box.x>=0&&box.x+box.width<=390,'the mobile Command subpage link is reachable');
-      await link.click();await ready(section,commander,commander.session!);
+      await link.click();await ready(section,commander,commander.session!,true);
+      await nav.waitFor({state:'hidden'});
       assert.equal(await page.getByRole('button',{name:'Open sidebar',exact:true}).getAttribute('aria-expanded'),'false');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'the Command subpage fits the mobile viewport');
     }

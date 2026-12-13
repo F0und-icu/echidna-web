@@ -50,6 +50,9 @@ export async function memoryNotesChecks(workspace:Page,screenshots?:string) {
     return {ready,async finish(){release();await finished;await painted(page);releasePending=undefined;}};
   }
   await page.route(stateEndpoint,route=>route.fulfill({json:current}));
+  await page.route('**/api/session/preview?*',route=>route.fulfill({json:{
+    session:new URL(route.request().url()).searchParams.get('session'),messages:null,
+  }}));
   await page.route('**/api/session',async route=>{
     const id=route.request().postDataJSON().id;
     assert.ok(current.sessions.some(session=>session.id===id));

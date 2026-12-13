@@ -11,5 +11,7 @@ export function conversationRead(query:Record<string,unknown>):ConversationCurso
   if(typeof id!=='string'||!id||typeof after!=='string'||!/^\d+$/.test(after)||!Number.isSafeInteger(Number(after))) {
     throw new BadRequest('Expected a conversation cursor and nonnegative integer prefix.');
   }
-  return {id,after:Number(after)};
+  const reports=first(query.reports);
+  if(reports!==undefined&&typeof reports!=='string')throw new BadRequest('Expected a report revision.');
+  return {id,after:Number(after),...(reports?{reports}:{})};
 }

@@ -96,6 +96,14 @@ test('mission shares available resources and keeps each Session selection with i
   const commander=await f.send({action:'worker.settings',worker:'commander'});
   assert.deepEqual(commander.current,{model:'fixture-text',effort:null});
   assert.deepEqual(commander.providers,selected.providers,'the same available presets serve both entrances');
+  const menu='/api/missions/composer?worker=commander';
+  assert.deepEqual(await f.get(menu),commander);
+  await f.get(menu+'&catalogs=unknown',400);
+  const listing=await f.get('/api/missions/models?worker=commander&provider='+encodeURIComponent(commander.provider));
+  const warm=await f.get(menu+'&catalogs=text');
+  assert.deepEqual(warm.catalogs[commander.provider],listing);
+  assert.equal((await f.get('/api/composer?session='+session+'&catalogs=text')).catalogs[commander.provider],undefined,
+    'opening the commander catalog does not seed another project');
   await f.send({action:'worker.create',actor:'commander',id:'incomplete',name:'Incomplete',purpose:'Review.'},400);
   assert.equal((await f.board()).workers.some(w=>w.id==='incomplete'),false);
   const specialist=await f.send({action:'worker.create',actor:'commander',id:'specialist',name:'Specialist',purpose:'Review the assigned evidence.',persona:'Use concise source-linked reviews.',methods:'Read sources, run focused checks, then submit a sourced report.'});

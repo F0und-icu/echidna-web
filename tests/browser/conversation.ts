@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type {Locator, Page} from 'playwright-core';
 import type {ActivityMessage, Message, OutputStream, ToolFrame} from '../../shared/conversation.js';
 import type {ReadOutput} from '../../src/conversation/types.js';
-import {openDetails, ready, screenshot, state, submit, waitText} from './support.ts';
+import {openDetails, ready, releaseCheckTool, screenshot, state, submit, waitText} from './support.ts';
 
 type Renderer = typeof import('../../src/conversation/timeline.js');
 const timelinePath = '/assets/conversation/timeline.js';
@@ -184,9 +184,7 @@ export async function selectionChecks(page: Page) {
 }
 
 export async function commandOutputChecks(page: Page) {
-  const tool = page.locator('.tool-record').filter({has:page.locator('.tool-name', {hasText:/^run_commands$/})}).first();
-  const activity = tool.locator('xpath=ancestor::details[contains(@class,"chat-activity")]');
-  if (!await isOpen(activity)) await activity.locator(':scope > summary').click();
+  const tool = await releaseCheckTool(page);
   if (!await isOpen(tool)) await tool.locator(':scope > summary').click();
   const children = tool.locator('.subcommand');
   assert.equal(await children.count(), 2);
@@ -246,7 +244,9 @@ export async function outputStateChecks(page: Page) {
       ...(index === 3 && {result:{exit_code:0, stdout:'Saved observation\n', stderr:'', truncated:false}}),
     }));
     frames.push({role:'tool', stage:'recorded', time:null, state:'succeeded', name:'run_command', call_id:'single', text:'{}'});
-    render(frames, {session:'test', switched:true, ready:true, connected:true});
+    // An unopened group can receive the rest of its commands before the first click.
+    render(frames.slice(0,1), {session:'test', switched:true, ready:false, connected:true});
+    render(frames, {session:'test', switched:false, ready:true, connected:true});
   }, timelinePath);
   const log = page.locator('#output-test');
   try {

@@ -47,8 +47,9 @@ export async function readModelCatalogs(doc:ComposerSettings,role:ModelRole,read
   const primary=doc.providers.filter(p=>p.id===doc.provider);
   const providers=role==='text'?doc.providers:role==='vision'?[...doc.vision.providers,...primary]:
     doc.media?.providers??[];
-  const ids=[...new Set(providers.filter(p=>p.catalog&&!p.retained).map(p=>p.id))];
-  const state:CatalogRead={catalogs:Object.create(null),errors:Object.create(null),pending:new Set(ids)};
+  const catalogs:ModelCatalogs=Object.assign(Object.create(null),doc.catalogs);
+  const ids=[...new Set(providers.filter(p=>p.catalog&&!p.retained&&!Object.hasOwn(catalogs,p.id)).map(p=>p.id))];
+  const state:CatalogRead={catalogs,errors:Object.create(null),pending:new Set(ids)};
   changed?.(state);
   await Promise.all(ids.map(async id=>{
     try{state.catalogs[id]=await read(id);}

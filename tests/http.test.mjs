@@ -67,7 +67,7 @@ async function fixture(t, demoOptions) {
     return get('/api/message',{method:'POST',headers:origin ? {Origin:base} : {}, body:form});
   };
   const restart = async config => { await stop(); await start(config); };
-  return {base,get,send,state,wait,open,upload,demo,restart,wireRequests};
+  return {base,get,send,state,wait,open,upload,demo,restart,wireRequests,workbench};
 }
 
 test('Chat Completions uses an explicit deployment ID, full messages, paired tools and image observations',options,async t=>{
@@ -127,11 +127,26 @@ test('Chat Completions uses an explicit deployment ID, full messages, paired too
   assert.equal((await(await get('/api/usage/tasks?session='+session)).json()).tasks[0].audit_ids.length,second.usage.length);
 });
 
+test('the model picker reuses only completed native catalogs for the requested role',options,async t=>{
+  const {open,get,wireRequests}=await fixture(t);
+  const session=await open(),menu='/api/composer?session='+session;
+  assert.deepEqual((await (await get(menu+'&catalogs=text')).json()).catalogs,{});
+  const models=await get('/api/models?session='+session+'&provider=primary');
+  assert.equal(models.status,200);
+  const listed=await models.json();
+  assert.ok(listed.length);
+  assert.deepEqual((await (await get(menu+'&catalogs=text')).json()).catalogs,{primary:listed});
+  assert.deepEqual((await (await get(menu+'&catalogs=vision')).json()).catalogs,{primary:listed});
+  assert.equal((await (await get(menu)).json()).catalogs,undefined);
+  assert.equal((await get(menu+'&catalogs=unknown')).status,400);
+  assert.equal(wireRequests.length,0);
+});
+
 test('returning Chats acknowledge the retained display in one response and evict only the oldest idle peer',options,async t=>{
   const {state,open,send,get,wait,wireRequests}=await fixture(t);
   const snapshot=async()=> (await get('/api/state?messages=delta')).json();
-  const visit=async ({session,conversation})=>{
-    const res=await send('/api/session',{id:session,messages:'delta',cursor:conversation.id,after:String(conversation.stable)});
+  const visit=async ({session,conversation},reports)=>{
+    const res=await send('/api/session',{id:session,messages:'delta',cursor:conversation.id,after:String(conversation.stable),reports});
     const result=await res.json();
     assert.equal(res.status,200,result.error);
     assert.equal(result.session,session);assert.ok(result.connected&&result.ready);
@@ -155,14 +170,55 @@ test('returning Chats acknowledge the retained display in one response and evict
   assert.deepEqual(again.messages,[]);
   assert.deepEqual(again.requests,first.requests);
   assert.ok(again.sessions.every(item=>!item.background),'ordinary idle visits do not produce completion badges');
+  await open(selected);
+  const retained=await visit(first,first.reportRevision);
+  assert.ok(retained.reportsUnchanged);
+  assert.ok(!('requests' in retained));
+  assert.deepEqual(retained.messages,[]);
   await open();
   assert.equal((await visit(first)).conversation.id,first.conversation.id,'the recent Chat remains warm');
   assert.notEqual((await visit(second)).conversation.id,second.conversation.id,'the least recently used idle Chat resumed');
+  const saved=await get('/api/session/preview?session='+second.session);
+  assert.equal(saved.status,200);
+  const preview=await saved.json();
+  assert.equal(preview.session,second.session);
+  assert.ok(Array.isArray(preview.messages),'native resume primed the versioned transcript cache');
+  assert.equal((await get('/api/session/preview?session=not-in-session-history')).status,400);
   assert.equal(wireRequests.length,first.requests.length);
   assert.equal((await send('/api/session',{id:a,messages:'delta',cursor:'bad',after:'-1'})).status,400);
   assert.equal((await state()).session,second.session,'invalid input did not change the selection');
   assert.equal((await send('/api/session/lifecycle',{id:a,action:'archive'})).status,200);
+  assert.equal((await get('/api/session/preview?session='+a)).status,400);
   assert.equal((await send('/api/session',{id:a})).status,409,'an archived peer cannot be reused');
+});
+
+test('a model save survives navigating away before the new configuration is published',options,async t=>{
+  const {workbench,open,state,send,get,wireRequests}=await fixture(t);
+  const session=await open(),file=workbench.runtime.configuration;
+  const original=await (await get('/api/composer?session='+session)).json();
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),save=file.save.bind(file);
+  t.mock.method(file,'save',async(...args)=>{
+    entered.resolve();
+    await release.promise;
+    return save(...args);
+  });
+  const pending=send('/api/composer',{session,revision:original.revision,resourcesRevision:original.resourcesRevision,
+    role:'text',provider:'primary',model:'next-text',effort:null},'PUT');
+  let next;
+  try {
+    await entered.promise;
+    next=await open();
+    assert.equal((await state()).sessions.find(row=>row.id===session).background,'running');
+  } finally {release.resolve();}
+  const response=await pending;
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).update.status,'applied');
+  const foreground=await state();
+  assert.equal(foreground.session,next);
+  assert.equal(foreground.composer.model,original.current.model);
+  await open(session);
+  assert.equal((await state()).composer.model,'next-text');
+  assert.equal(wireRequests.length,0);
 });
 
 test('two running Chats switch without replay and keep separate messages, configuration and usage', options, async t => {

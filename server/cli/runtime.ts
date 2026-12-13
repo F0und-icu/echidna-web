@@ -17,7 +17,7 @@ import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifec
 import type {ProjectFiles} from '../storage/project-files.js';
 import type {AgentSource} from '../../shared/guidance.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
-import type {InputRecovery} from '../../shared/workbench.js';
+import type {InputRecovery,SessionReports} from '../../shared/workbench.js';
 import {createChatDefinition} from '../storage/guidance.js';
 import type {Attachment} from '../http/image-upload.js';
 import type {MediaOperation,MediaOperationCapture,ModelResponse} from '../../shared/model-observation.js';
@@ -128,17 +128,24 @@ export class Runtime {
     this.changed();
   }
 
+  private reports?: {session:string|null; version:string; data:SessionReports & {reportRevision:string}};
+
   state() {
     const cached = new Map(this.archive.recents().map(row => [row.id, row]));
     const ids=new Set([...this.history.sessions,...cached.keys()]);
     const sessions = [...ids].map(id => cached.get(id) ?? {id, title:id, updated:null,status:'active' as const});
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
     const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
+    const version=this.archive.reportVersion(this.session);
+    if(this.reports?.session!==this.session||this.reports.version!==version) {
+      this.reports={session:this.session,version,data:{reportRevision:randomUUID(),
+        requests:this.archive.requests(this.session),usage:this.archive.usages(this.session),mediaUsage:this.archive.mediaUsage(this.session)}};
+    }
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
       recovery:this.recovery,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       media:applied?.media,
-      sessions, messages:this.display.messages, timings:this.display.timings, requests:this.archive.requests(this.session), usage:this.archive.usages(this.session),mediaUsage:this.archive.mediaUsage(this.session)};
+      sessions, messages:this.display.messages, timings:this.display.timings, ...this.reports.data};
   }
 
   overview() {
@@ -229,7 +236,7 @@ export class Runtime {
       if(this.session!==session||!this.ready)throw new Conflict('Wait for this Session to be ready before applying model settings.');
       const snapshot=this.configurations.snapshot(session);
       if(this.configuration.revision(snapshot.bytes)!==expectedRevision)throw new Conflict('The saved settings changed before the models could be applied.');
-      const running=this.configurations.prepare(snapshot),done=deferred<void>();
+      const running=this.configurations.prepare(snapshot,{applied:this.appliedConfiguration,running:this.running!}),done=deferred<void>();
       this.modelReload={done,running,snapshot,revision:expectedRevision};
       this.inputReady=false;
       this.changed();

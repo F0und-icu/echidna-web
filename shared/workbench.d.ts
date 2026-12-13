@@ -31,6 +31,7 @@ export interface AgentReload {
   message: string;
 }
 export interface WorkspaceState {
+  reportRevision?:string;
   timings?:TimingPoint[];
   project: string; session: string | null; connected: boolean; ready: boolean;
   turnInProgress?: boolean;
@@ -45,3 +46,6 @@ export interface WorkspaceState {
   sessions: SessionSummary[]; messages: Message[]; requests: RequestSummary[]; usage: Usage[];
   revision: number; demo: boolean; memory_identity: [string | null, string | null];
 }
+
+export type SessionReports = Pick<WorkspaceState,'requests'|'usage'|'mediaUsage'>;
+export type WorkspaceUpdate = WorkspaceState | (Omit<WorkspaceState,keyof SessionReports> & {reportsUnchanged:true;reportRevision:string});

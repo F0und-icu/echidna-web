@@ -38,6 +38,7 @@ export interface ConfigurationUpdate {
   message: string;
 }
 export interface ComposerSettings {
+  catalogs?:import('./model-catalog.js').ModelCatalogs;
   session: string;
   revision: string;
   resourcesRevision: string;
