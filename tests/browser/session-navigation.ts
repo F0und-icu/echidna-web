@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import type {Page} from 'playwright-core';
+import {viewport} from './layout.ts';
 import {state,stateEndpoint,waitText} from './support.ts';
 
 export async function sessionNavigationChecks(workspace:Page) {
   const original=await state(workspace),message=original.messages.find(row=>row.role==='user'&&row.text.trim());
   assert.ok(original.session&&message,'the offline workspace supplies a populated standalone Session');
-  const page=await workspace.context().newPage(),posts:(string|null)[]=[],errors:string[]=[];
+  // The shared context emulates touch on every page, including desktop sizes.
+  const page=await workspace.context().browser()!.newPage({baseURL:new URL(workspace.url()).origin});
+  const posts:(string|null)[]=[],errors:string[]=[];
   page.on('request',request=>{
     if(new URL(request.url()).pathname==='/api/session'&&request.method()==='POST')posts.push(request.postDataJSON().id);
   });
@@ -20,6 +23,8 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await page.locator('#mission-page').isHidden());
   }
   try {
+    const cdp=await workspace.context().newCDPSession(page);
+    await viewport(page,cdp,'desktop');
     await page.goto('/missions');
     await page.locator('#new-session:enabled').waitFor();
     assert.ok(await recent(original.session).isEnabled(),'the current Session remains a navigation target');
@@ -45,24 +50,43 @@ export async function sessionNavigationChecks(workspace:Page) {
     const empty=await state(page);assert.ok(empty.session&&empty.session!==original.session);
     await conversation(empty.session);
     assert.equal(await draft.inputValue(),'');
+    assert.ok(await draft.evaluate(el=>el===document.activeElement),'a new desktop Chat is ready to type in');
     await draft.fill('Draft for second Chat');
     await page.locator('#conversation-content .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
     await page.getByRole('link',{name:'Command map',exact:true}).click();
     let finishRestore!:()=>void;
     const restoring=new Promise<void>(resolve=>{finishRestore=resolve;});
+    const details:string[]=[];
+    page.on('request',request=>{
+      const path=new URL(request.url()).pathname;
+      if(path==='/api/memory'||path==='/api/request')details.push(path);
+    });
     await page.route('**/api/session',async route=>{await restoring;await route.continue();});
-    await recent(original.session).click();
+    const switching=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/session');
+    await page.keyboard.press('Control+k');
+    await page.locator('#quick-switch button[data-scope=chat]').click();
+    await page.locator('#quick-switch input').fill(original.session);
+    await page.keyboard.press('Enter');
+    const target=(await switching).postDataJSON();
+    assert.equal(target.messages,'delta');
+    assert.ok(target.cursor&&Number(target.after)>0,'the cached Session asks for its own verified suffix');
     await waitText(page.locator('#connection-label'),'Restoring session');
     assert.ok(await page.locator('#new-session').isDisabled());
     finishRestore();
     await conversation(original.session);await page.unroute('**/api/session');
+    await page.locator('#message-text:enabled').waitFor();
+    assert.deepEqual(details,[],'returning to a focused Chat defers hidden request and memory details');
     assert.equal(await draft.inputValue(),'Draft for original Chat');
+    await page.keyboard.type(' continued');
+    assert.equal(await draft.inputValue(),'Draft for original Chat continued','keyboard selection continues the restored draft without another click');
     await page.locator('#conversation-content .chat-entry.user').filter({hasText:message.text.split('\n')[0]}).first().waitFor();
     assert.deepEqual(posts,[null,original.session],'creation and restoration each send one mutation before showing their dialogue');
 
     const ready=await state(page);
     await page.route(stateEndpoint,route=>route.fulfill({json:{...ready,ready:false,revision:ready.revision+1}}));
     await page.locator('.workspace-nav [data-view=requests]').click();
+    await page.locator('#requests-content .prompt-message').first().waitFor();
+    assert.equal(await page.locator('#requests-content .request-item[aria-pressed=true]').getAttribute('data-id'),ready.requests.at(-1)!.id);
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.locator('#connection-status[data-state=busy]').waitFor();
     assert.ok(await recent(original.session).isEnabled(),'a running current Session can still be viewed');
@@ -82,13 +106,17 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.equal(await page.locator('#session-label').textContent(),original.session);
     await page.unroute('**/api/session');
 
-    let failState=false;
-    await page.route(stateEndpoint,route=>failState
-      ?route.fulfill({status:503,json:{error:'Session state unavailable after the switch.'}}):route.continue());
-    await page.route('**/api/session',async route=>{
-      const response=await route.fetch();failState=true;await route.fulfill({response});
+    // An older read still in flight requires a fresh authoritative snapshot.
+    let release!:()=>void;
+    const held=new Promise<void>(resolve=>{release=resolve;});
+    await page.route(stateEndpoint,async route=>{
+      await held;
+      await route.fulfill({status:503,json:{error:'Session state unavailable after the switch.'}});
     });
+    await Promise.all([page.waitForRequest(request=>stateEndpoint(new URL(request.url()))),page.evaluate(()=>window.dispatchEvent(new Event('online')))]);
+    const switched=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/session');
     await recent(empty.session).click();
+    assert.ok((await switched).ok());release();
     await page.locator('.client-error').filter({hasText:'Session state unavailable after the switch.'}).waitFor();
     assert.equal(new URL(page.url()).pathname,'/billing','a successful POST followed by a failed state read does not navigate');
     assert.ok(await page.locator('#billing-page').isVisible());
@@ -96,12 +124,13 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await page.getByRole('button',{name:'Retry connection',exact:true}).isVisible());
     assert.ok(await page.locator('#new-session').isDisabled());
     assert.deepEqual(posts,[null,original.session,empty.session,empty.session],'failed reads do not retry the Session mutation');
-    await page.unroute(stateEndpoint);await page.unroute('**/api/session');
+    await page.unroute(stateEndpoint);
 
-    await page.setViewportSize({width:390,height:844});
+    await viewport(page,cdp,'mobile');
     await page.goto('/missions');await page.locator('#new-session:enabled').waitFor({state:'attached'});
     await page.locator('#show-sidebar').click();
     await recent(empty.session).click();await conversation(empty.session);
+    assert.ok(await draft.evaluate(el=>el!==document.activeElement),'opening a Chat on touch leaves the keyboard out of the way');
     assert.equal(await page.locator('#show-sidebar').getAttribute('aria-expanded'),'false');
     assert.equal(await page.locator('main').evaluate(element=>(element as HTMLElement).inert),false);
     assert.deepEqual(posts,[null,original.session,empty.session,empty.session]);

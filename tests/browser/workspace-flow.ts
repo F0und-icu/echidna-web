@@ -47,6 +47,12 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     assert.equal(await input.inputValue(),draft);
     await input.press('Control+k');
     await search.waitFor();
+    await quick.getByRole('button',{name:'Pages'}).click();
+    assert.equal(await quick.getByRole('option').count(),await page.locator('.workspace-nav > [data-view]').count());
+    await quick.getByRole('button',{name:'Chats'}).click();
+    assert.equal(await quick.getByRole('option').count(),await page.locator('#recent-sessions button').count());
+    assert.ok(await search.evaluate(el=>el===document.activeElement));
+    await quick.getByRole('button',{name:'All',exact:true}).click();
     await quick.evaluate(dialog=>Promise.all(dialog.getAnimations().map(animation=>animation.finished)));
     const searchTop=(await search.boundingBox())!.y;
     await search.fill('no such workspace page');
@@ -105,6 +111,8 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     await page.setViewportSize({width:390,height:844});
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.getByRole('button',{name:'Quick switch'}).click();
+    assert.ok(await quick.locator('.quick-scopes button').evaluateAll(items=>items.every(item=>
+      item.scrollWidth<=item.clientWidth+1&&getComputedStyle(item).justifyContent==='center')));
     await search.fill('chat '+current.session);
     assert.equal(await quick.getByRole('option').count(),1,'active Session is searchable by ID');
     assert.equal(await quick.evaluate(dialog=>dialog.getAnimations().length),0);
@@ -118,6 +126,12 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     await jump.click();await jump.waitFor({state:'hidden'});
     assert.ok(await log.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<2));
     await screenshot(page,folder,'conversation-mobile.png');
+    await page.getByRole('button',{name:'Quick switch'}).click();
+    await quick.getByRole('button',{name:'Map',exact:true}).click();
+    await search.fill('Task map');
+    await search.press('Enter');
+    await page.waitForURL(url=>url.pathname==='/missions');
+    await page.locator('#mission-page').waitFor();
     assert.deepEqual(errors,[]);
   } finally {await page.close();}
 }

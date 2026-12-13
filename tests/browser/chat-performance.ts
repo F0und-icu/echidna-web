@@ -62,7 +62,8 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
       const {id}=route.request().postDataJSON();posts.push(id);
       const pending=nextSwitch;nextSwitch=undefined;if(pending)await pending.wait;
       if(pending?.reject){await route.fulfill({status:409,json:{error:'Held Session restore rejected.'}});return;}
-      active=id.slice(-1);revision++;interim=undefined;failRead=pending?.failRead??false;await route.fulfill({json:{}});
+      active=id.slice(-1);revision++;interim=undefined;failRead=pending?.failRead??false;
+      await route.fulfill(failRead?{status:503,json:{error:'Held state unavailable.'}}:{json:body()});
     });
     await page.goto('/');await ready('A');
     const audio=transcript().locator('audio');

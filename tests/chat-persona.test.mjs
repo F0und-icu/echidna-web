@@ -87,17 +87,23 @@ async function fixture(t,events=demoEvents) {
   const app=application(bench),base=await app.listen({host:'127.0.0.1',port:0});
   t.after(async()=>{await app.close();await bench.runtime.close();archive.close();await demo.close();});
   const wait=async predicate=>{const signal=AbortSignal.timeout(40000);while(!predicate())await once(notice,'change',{signal});};
-  const create=async()=>{
-    const response=await fetch(base+'/api/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:null})});
-    assert.equal(response.status,200,await response.text());
-    return {session:bench.runtime.session,id:bench.runtime.agentId,source:bench.runtime.agentSource.manifest_path,
-      settings:parse(bench.runtime.configuration.read().text)};
+  const open=async(id=null)=>{
+    const response=await fetch(base+'/api/session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id,messages:'delta'})});
+    const state=await response.json();
+    assert.equal(response.status,200,state.error);
+    const guide=await (await fetch(base+'/api/guidance/operating?session='+state.session)).json();
+    return data(guide.text).agent;
   };
-  return {demo,archive,bench,base,wait,wires,create};
+  const create=async()=>{
+    const agent=await open();
+    const {path}=await (await fetch(base+'/api/settings?session='+agent.session)).json();
+    return {...agent,source:agent.source.manifest_path,settings:parse(await readFile(path,'utf8'))};
+  };
+  return {demo,archive,bench,base,wait,wires,create,open};
 }
 
 test('HTTP new Chat binds independent neutral sources while preserving models/runtime and configured Session restoration',options,async t=>{
-  const {demo,bench,create,wires}=await fixture(t);
+  const {demo,bench,create,open,wires}=await fixture(t);
   const startup=(await readFile(demo.config,'utf8')).replace('context_window = 272000','context_window = 272000\nreasoning_effort = "high"')+
     '\n[runtime]\nmodel_request_limit_per_turn = 0\nauto_compact = false\n';
   await writeFile(demo.config,startup);
@@ -115,12 +121,12 @@ test('HTTP new Chat binds independent neutral sources while preserving models/ru
     assert.match(await readFile(join(dirname(chat.source),'persona.md'),'utf8'),/general-purpose assistant/);
   }
   assert.notEqual(one.id,two.id);assert.notEqual(one.source,two.source);
-  assert.equal(bench.runtime.effectiveScope,'agent');assert.equal(bench.runtime.researchEnabled,false);
+  assert.equal(two.memory,'agent');assert.equal(two.research,false);
   assert.equal(wires.length,0,'new Chat initialization itself makes no model request');
-  await bench.switch(configured);
-  assert.equal(bench.runtime.agentId,configuredId);assert.deepEqual(bench.runtime.agentSource,configuredSource);
-  await bench.switch(one.session);
-  assert.equal(bench.runtime.agentId,one.id);assert.equal(bench.runtime.agentSource.manifest_path,one.source);
+  const original=await open(configured);
+  assert.equal(original.id,configuredId);assert.deepEqual(original.source,configuredSource);
+  const restored=await open(one.session);
+  assert.equal(restored.id,one.id);assert.equal(restored.source.manifest_path,one.source);
   assert.equal(await readFile(demo.config,'utf8'),startup);
 });
 

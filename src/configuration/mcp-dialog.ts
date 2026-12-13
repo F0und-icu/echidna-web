@@ -42,7 +42,7 @@ export function editMcpServer(root: HTMLElement, session: string, revision: stri
   const route = segments(scope+'mcp-transport', 'Transport', [['stdio','Stdio'], ['http','HTTP']], transport, choice => {
     transport = choice as Transport;
     draw();
-  });
+  },value=>icon(value==='http'?'domains':'terminal'));
   const connection = node('div', 'mcp-connection'), options = node('div');
   const buttons = node('footer'), result = node('small');
   result.setAttribute('role','status');

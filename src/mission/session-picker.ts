@@ -64,7 +64,7 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
     const selected=workers.find(worker=>worker.id===workerId)!;
     const number=(worker:WorkerView,value:string|null)=>value?'Session '+(worker.sessions.indexOf(value)+1):'Not started';
     button.replaceChildren(icon(selected.commander?'home':'persona'),node('span','',selected.name),
-      node('span','mission-session-trigger-caption',number(selected,session)+' · '+(session===selected.session?'Current':'History')),icon('menu'));
+      node('span','mission-session-trigger-caption',number(selected,session)+' · '+(session===selected.session?'Current':'History')),icon('chevron'));
     button.title=selected.name+' · '+number(selected,session);
     if(changed&&session!==selected.session)expanded.add(selected.id);
 

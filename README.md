@@ -80,7 +80,9 @@ npm start -- --demo
 
 Chat 运行时可以打开其他会话继续工作，侧栏会显示后台任务的进度和完成状态。各会话保留自己的草稿和模型选择。支持 Responses 和流式 Chat Completions，模型可按连接筛选、搜索或手动填写部署 ID。
 
-按 **⌘B / Ctrl+B** 隐藏或恢复侧栏，按 **⌘K / Ctrl+K** 搜索页面和 Session。在对话标题旁点秒表查看本轮各阶段耗时，在 Requests 中可按编号、角色或状态筛选并切回 **Latest** 跟随最新请求。
+按 **⌘B / Ctrl+B** 隐藏或恢复侧栏，按 **⌘K / Ctrl+K** 在页面、Chat 和任务地图之间快速切换。工作台保留前台和最近三个空闲 Chat 的连接，运行中的任务单独保留。回到最近的对话时会先显示上次阅读的位置，确认连接后即可继续输入。
+
+在对话标题旁点秒表查看本轮各阶段耗时，在 Requests 中可按编号、角色或状态筛选并切回 **Latest** 跟随最新请求。
 
 <p align="right"><sub>隔离离线界面示例 · <a href="docs/guide.md#workspace">工作区 ↗</a> · <a href="docs/guide.md#models">模型选择 ↗</a></sub></p>
 

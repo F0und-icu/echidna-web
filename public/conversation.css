@@ -284,15 +284,18 @@ html[data-show-reasoning=false] .reasoning-summary { display: none; }
 @container session-reader (max-width: 760px) {
   .composer-media-option[data-role=image] .composer-option-detail { display: none; }
 }
-.media-selection { display: grid; gap: .65rem; margin-top: .8rem; padding: .7rem; border: 1px solid var(--line, #d8ddd4); border-radius: .6rem; }
-.media-selection label { display: grid; gap: .35rem; font-size: .8rem; }
-.media-selection input { width: 100%; min-width: 0; box-sizing: border-box; padding: .55rem; }
+.media-selection { display:grid; grid-template-columns:minmax(0,1fr); gap:.65rem; margin-block:.55rem; padding:.68rem; border:1px solid var(--line); border-radius:.82rem; }
+.media-selection label { display:grid; gap:.35rem; color:var(--muted); font:550 .82rem/1.35 var(--sans); }
+.media-selection input { width:100%; min-width:0; padding:.6rem; border:1px solid var(--edge); border-radius:var(--control-radius); background:var(--panel); color:var(--ink); font:400 .9rem/1.4 var(--sans); }
+.media-selection [type=submit] { min-height:2.5rem; border-color:var(--sage); color:white; background:var(--sage); }
+.media-selection [type=submit]:hover:enabled { color:white; background:var(--accent-hover); }
+.media-selection .picker-models { min-height:0; }
 .media-selection h4,.media-selection p { margin: 0; }
 .media-model-candidates { max-height: 10rem; overflow-y: auto; overscroll-behavior: contain; }
 .media-model-candidates .picker-choice { overflow-wrap: anywhere; }
 .media-route,.media-model-selection { font-size: .85rem; overflow-wrap: anywhere; }
 .media-third-party,.media-advanced { margin-top: .65rem; }
-.media-third-party>summary,.media-advanced>summary { cursor: pointer; font-size: .85rem; }
-.media-advanced[open] { display: grid; gap: .65rem; }
+.media-advanced[open] { display:grid; grid-template-columns:minmax(0,1fr); gap:.65rem; }
+.media-advanced[open]::details-content { display:grid; gap:.65rem; min-width:0; }
 .image-draft audio { max-width: min(20rem, 65vw); height: 2.6rem; }
 @media (max-width: 680px) { .chat-media-card { width: 100%; } .chat-media-card img,.markdown-image { max-height: 24rem; } .composer-media-option { min-width: 1.7rem; } }

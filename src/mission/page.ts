@@ -6,7 +6,7 @@ import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared
 import {api} from '../api.js';
 import {node,icon,at,fadeInPanels,revealPaperContent,waitMark,loadingPreview,readable} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
-import {modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
+import {catalogFrames,modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
@@ -180,7 +180,17 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const previous=mapSelection;mapSelection=null;detailKey='';windows.setVisible('reader',false);renderHeader(state!.missions.find(m=>m.id===selectedMission));renderMap(state!.missions.find(m=>m.id===selectedMission));
     if(previous)map.element.querySelector<SVGGElement>(`[data-key="${previous.kind}:${previous.id}"]`)?.focus({preventScroll:true});
   }
-  root.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!document.querySelector('dialog:modal,:popover-open')&&view==='map'&&mapSelection){event.preventDefault();closeInspector();}});
+  const openPanels=()=>toolbar.querySelector<HTMLDetailsElement>('.mission-window-menu[open]');
+  document.addEventListener('click',event=>{
+    const menu=openPanels();
+    if(menu&&!menu.contains(event.target as Node))menu.open=false;
+  });
+  root.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||event.defaultPrevented||document.querySelector('dialog:modal,:popover-open'))return;
+    const menu=openPanels();
+    if(menu){event.preventDefault();menu.open=false;menu.querySelector('summary')!.focus();return;}
+    if(view==='map'&&mapSelection){event.preventDefault();closeInspector();}
+  });
   dialog.addEventListener('keydown',event=>{if(dialog.classList.contains('mission-dialog-configuration')&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();activeConfiguration!.editor.save();}});
   readerPage.addEventListener('keydown',event=>{if(readerPage.classList.contains('mission-dialog-configuration')&&(event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();activeConfiguration!.editor.save();}});
   window.addEventListener('beforeunload',event=>{if([...configurationEditors.values()].some(editor=>editor.dirty||editor.signingIn)){event.preventDefault();event.returnValue='';}});
@@ -193,7 +203,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(sidebar.dataset.revision===revision)return;sidebar.dataset.revision=revision;sidebar.replaceChildren();
     const commander=sidebarWorkers.find(w=>w.commander);if(!commander)return;
     const parent=node('div','mission-tree-parent'),children=node('div','mission-tree-children');children.hidden=!treeExpanded;
-    const toggle=button(treeExpanded?'Collapse child Sessions':'Expand child Sessions',()=>{treeExpanded=!treeExpanded;renderSidebar();},'mission-tree-toggle');toggle.textContent=treeExpanded?'▾':'▸';toggle.setAttribute('aria-expanded',String(treeExpanded));
+    const toggle=button('',()=>{
+      treeExpanded=!treeExpanded;renderSidebar();
+      sidebar.querySelector<HTMLButtonElement>('.mission-tree-toggle')!.focus({preventScroll:true});
+    },'mission-tree-toggle');
+    toggle.title=treeExpanded?'Collapse child Sessions':'Expand child Sessions';
+    toggle.setAttribute('aria-label',toggle.title);toggle.setAttribute('aria-expanded',String(treeExpanded));toggle.append(icon('chevron'));
     const entry=(worker:SidebarWorker,session:string|null,child=false)=>{
       const current=session===worker.session,status=current?workerStatus(worker):'history';
       const link=button('',()=>['requests',...readerViews].includes(view)&&!root.hidden?navigate(view,worker.id,session??undefined):openSession(worker.id,session??undefined),'mission-tree-item');link.dataset.worker=worker.id;link.dataset.session=session??'';link.title=(session??'Not started')+' · '+worker.purpose;
@@ -296,7 +311,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     async function load(force=false){
       const turn=++request;
-      await readModelCatalogs(settings!,role,provider=>missionModels(provider,worker.id,force),next=>{if(turn===request)render(next);});
+      body.inert=true;
+      await readModelCatalogs(settings!,role,provider=>missionModels(provider,worker.id,force),catalogFrames(next=>{if(turn===request)render(next);}));
     }
     void load().catch(error=>{if(body.isConnected)status.textContent=error instanceof Error?error.message:String(error);});
     if(!dialog.open)dialog.showModal();
@@ -457,13 +473,14 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const result=await readDialog(worker.name+' · Billing',()=>api<{statement:StatementState;tasks:TaskUsage}>('/api/missions/billing?'+new URLSearchParams({worker:worker.id,session})));
     if(!result)return;const doc=result.value,dialog=result.surface;
     dialog.replaceChildren();dialog.classList.remove('mission-dialog-configuration');dialog.classList.add('mission-dialog-reader','mission-dialog-billing');
-    const heading=node('header'),tabs=node('nav','mission-source-documents'),layout=node('div','mission-billing-layout'),directory=node('section','mission-billing-tasks'),paper=node('div');
+    const heading=node('header'),tabs=node('nav','mission-billing-tabs'),layout=node('div','mission-billing-layout'),directory=node('section','mission-billing-tasks'),paper=node('div');
     const actions=node('div','mission-actions');actions.append(button('Refresh receipt',()=>billing(worker,session,byTask)),button('Close',()=>closeReader(dialog),'mission-dialog-close'));
     heading.append(node('h2','',worker.name+' · Billing'),actions);
     directory.append(node('h3','','Session tasks'),node('p','task-directory-status'),button('Retry',()=>{}),node('div','task-bill-list'));
     directory.querySelector('p')!.setAttribute('role','status');directory.hidden=true;
     const render=setupStatement(paper,'mission-billing'),tasks=setupTaskBills(directory,paper,render,async()=>doc.tasks);
     const sessionTab=button('Session receipt',()=>selectReceipt(false)),taskTab=button('Task receipts',()=>selectReceipt(true));
+    sessionTab.prepend(icon('billing'));taskTab.prepend(icon('work'));
     tabs.setAttribute('aria-label','Session billing views');tabs.append(sessionTab,taskTab);
     function selectReceipt(nextByTask:boolean){
       byTask=nextByTask;
@@ -540,13 +557,14 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       controls.append(caption,settings,receipt);
     }
     if((view!=='map'||mission)&&!readerViews.includes(view)&&view!=='requests'){
-      const menu=node('details','mission-window-menu'),caption=node('summary');caption.append(icon('grid'),node('span','','Panels'));menu.append(caption);
+      const menu=node('details','mission-window-menu'),caption=node('summary');caption.append(icon('grid'),node('span','','Panels'),icon('chevron'));menu.append(caption);
       const choices=node('div','mission-window-choices');
       for(const [id,name,symbol] of [['map','Task map','grid'],['reader','Conversation & results','persona'],['activity','Mission activity','phases'],['overview','Mission overview','work']]){
         const choice=node('label'),input=node('input');input.type='checkbox';input.checked=windows.isVisible(id);
         input.onchange=()=>windows.setVisible(id,input.checked);choice.append(input,icon(symbol),node('span','',name));choices.append(choice);
       }
-      choices.append(button('Reset layout',()=>windows.reset()));menu.append(choices);controls.append(menu);
+      const reset=button('Reset layout',()=>windows.reset(),'reset-layout');reset.prepend(icon('refresh'));
+      choices.append(reset);menu.append(choices);controls.append(menu);
     }
     toolbar.append(tabs,controls);
     contextBar.replaceChildren();contextBar.hidden=!context||(!readerViews.includes(view)&&view!=='requests');
@@ -749,7 +767,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const tabs=node('nav','mission-session-tabs');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Session content');
       const conversation=node('section','mission-session-conversation'),results=node('section','mission-session-results');
       conversation.setAttribute('role','tabpanel');conversation.id='mission-conversation-panel';results.setAttribute('role','tabpanel');results.id='mission-results-panel';
-      for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(state!.workers.find(row=>row.id===worker.id)!,session);});tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
+      for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(state!.workers.find(row=>row.id===worker.id)!,session);});tab.prepend(icon(value==='conversation'?'chat':'methods'));tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
       const readError=node('div','mission-session-read-error');readError.hidden=true;readError.setAttribute('role','alert');
       conversation.append(readError,reader.stage);
       if(worker.commander&&session===worker.session){

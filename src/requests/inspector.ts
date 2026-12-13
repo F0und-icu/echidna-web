@@ -31,6 +31,7 @@ export function setupRequests(requests:HTMLElement, showError:(error:unknown)=>v
   emptyRequests.hidden=true;
   const filter=at<HTMLInputElement>('.request-controls input',requests),latest=at<HTMLButtonElement>('.request-latest',requests);
   filter.parentElement!.prepend(icon('search'));
+  for(const tab of requests.querySelectorAll('[role=tab]'))tab.prepend(icon('down'));
   const rows=new Map<string,HTMLButtonElement>();
   const copyBtn = at<HTMLButtonElement>('.request-copy', requests), copyLabel = at('span', copyBtn);
   let selectedId: string | undefined, followLatest = true, requestKey = '', detailSerial = 0;

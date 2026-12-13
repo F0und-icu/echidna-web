@@ -23,9 +23,10 @@ const singular: Record<string,string> = {
 const categoryIcons: Record<string,string> = {
   providers:'domains', capabilities:'grid', runtime:'settings', rsi:'persona', context:'memory', prompts:'guidance', mcp:'work',
 };
-const authLabels: Record<string,string> = {
-  api_key:'Inline API key', credential_ref:'Environment variable', chatgpt_subscription:'ChatGPT subscription',
-  codex_subscription:'Codex subscription',
+const compactTitles:Record<string,string>={context:'Context',prompts:'Prompts',mcp:'MCP',rsi:'RSI'};
+const authModes: Record<string,[string,string]> = {
+  api_key:['Inline API key','key'], credential_ref:['Environment variable','terminal'],
+  chatgpt_subscription:['ChatGPT subscription','chat'], codex_subscription:['Codex subscription','work'],
 };
 const wireLabels=new Map([['responses','Responses'],['chat_completions','Chat Completions']]);
 // Presets fill a new connection only. Model IDs and capabilities remain explicit.
@@ -175,9 +176,39 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   function catalogModel(field:SettingField,provider:string,manual:boolean) {
     const wrapper=row(field),input=wrapper.querySelector('input')!,control=input.parentElement!;
     const picker=node('select'),notice=node('small','config-model-status');
+    const search=node('input','config-model-search');
+    search.type='search';search.autocomplete='off';search.spellcheck=false;
+    search.setAttribute('aria-label','Filter available models');
     const refresh=action(manual?'Browse models':'Refresh models',()=>void loadModels(true),'config-text-action config-model-refresh');
     refresh.prepend(icon(manual?'search':'refresh'));
     const selected=()=>(changes.get(key(field.path))?.value??field.value) as string;
+    let label='';
+    function filter(){
+      const term=search.value.trim().toLocaleLowerCase();
+      let count=0;
+      for(const option of picker.options) {
+        option.hidden=!!term&&!(option.value+' '+option.title).toLocaleLowerCase().includes(term);
+        if(!option.hidden&&!option.disabled)count++;
+      }
+      notice.textContent=term?(count===1?'1 matching model':count+' matching models'):label;
+    }
+    function choose(){
+      picker.title=picker.value;
+      if(manual)input.value=picker.value;
+      if(search.value){search.value='';filter();}
+      change(field,picker.value);
+    }
+    picker.onchange=choose;
+    search.oninput=filter;
+    search.onkeydown=event=>{
+      if(event.isComposing||event.keyCode===229)return;
+      if(event.key==='ArrowDown'){event.preventDefault();picker.focus();}
+      if(event.key==='Enter'){
+        event.preventDefault();
+        const match=picker.querySelector<HTMLOptionElement>('option:enabled:not([hidden])');
+        if(match){picker.value=match.value;choose();}
+      }
+    };
     const select=(models:CatalogModel[])=>{
       const current=selected();
       picker.replaceChildren();
@@ -189,6 +220,12 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         const option=new Option(model.slug,model.slug);option.title=model.display_name;picker.add(option);
       }
       picker.value=current;
+      picker.title=current;
+      label=models.length?(manual?models.length+' available · choose one above or enter a model ID.':'Save this shared preset, then select it in a Session to apply it.'):'This connection advertises no models.';
+      notice.textContent=label;
+      if(models.length<=8)return;
+      picker.before(search);
+      search.placeholder='Filter '+models.length+' models';
     };
     picker.disabled=true;
     notice.setAttribute('role','status');
@@ -208,18 +245,14 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     }else{
       picker.id=input.id;select([]);input.replaceWith(picker);control.append(notice);
     }
-    picker.onchange=()=>{
-      if(manual)input.value=picker.value;
-      change(field,picker.value);
-    };
     wrapper.querySelector('.config-caption')!.append(refresh);
     async function loadModels(force:boolean) {
-      picker.disabled=refresh.disabled=true;notice.replaceChildren(waitMark(),'Reading available models…');
+      picker.disabled=refresh.disabled=true;search.remove();search.value='';
+      notice.replaceChildren(waitMark(),'Reading available models…');
       try {
         const models=await api<CatalogModel[]>(endpoint('/api/models?'+new URLSearchParams({session,provider,...(force?{refresh:'true'}:{})})));
         select(models);picker.disabled=!models.length;picker.hidden=manual&&!models.length;
-        notice.textContent=models.length?(manual?models.length+' available · choose one above or enter a model ID.':'Save this shared preset, then select it in a Session to apply it.'):'This connection advertises no models.';
-        if(manual&&models.length&&!refresh.hidden)picker.focus();
+        if(manual&&models.length&&!refresh.hidden)(search.isConnected?search:picker).focus();
       } catch(cause) {
         notice.textContent=cause instanceof Error?cause.message:String(cause);
         if(manual)picker.hidden=true;
@@ -280,7 +313,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   function providerFields(name: string, fields: SettingField[]) {
     const connection = fields.filter(f => ['wire_api','base_url','model','capability_mapping'].includes(f.path[2]));
     const get=(key:string)=>connection.find(f=>f.path[2]===key)!;
-    const credentials = fields.filter(f => Object.hasOwn(authLabels, f.path[2]));
+    const credentials = fields.filter(f => Object.hasOwn(authModes, f.path[2]));
     const others = fields.filter(f => !connection.includes(f) && !credentials.includes(f));
     const block = subsection('Access', [],'key');
     const modes = new Set(credentials.map(f => f.path[2]));
@@ -298,7 +331,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     connectionBlock.append((mode==='codex_subscription'&&bound)||(!subscription&&saved)?catalogModel(model,name,!subscription):row(model));
     body.append(connectionBlock);
     const wrap = node('div', 'config-row'), label = node('div', 'config-caption', 'Credential source');
-    const picker = segments(scope+'config-auth-mode', 'Credential source', [...modes].map(id => [id, authLabels[id]]), mode, value => {
+    const picker = segments(scope+'config-auth-mode', 'Credential source', [...modes].map(id => [id, authModes[id][0]]), mode, value => {
       auth.set(name, value);
       if (value === 'chatgpt_subscription' || value === 'codex_subscription') {
         // OAuth installs the binding after consent. Selecting a sign-in method is only a view change.
@@ -314,7 +347,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       }
       renderSection();
       find('#config-auth-mode input:checked').focus();
-    });
+    },value=>icon(authModes[value][1]));
     wrap.append(label, picker);
     block.append(wrap);
     if (subscription) {
@@ -353,6 +386,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       if (details.open) expanded.add(name);
       else expanded.delete(name);
     };
+    summary.prepend(icon('settings'));
     details.append(summary, ...others.map(row));
     body.append(details);
   }
@@ -438,7 +472,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         selected.set(group.id, value);
         renderSection();
         find('#config-entity input:checked').focus();
-      });
+      },()=>icon(categoryIcons[group.id]));
       const remove = action('Remove', () => {
         const question = node('p', '', 'Remove ' + noun.toLowerCase() + ' “' + name + '” when you save?');
         bar.replaceChildren(question, action('Cancel', renderSection), action('Remove ' + noun.toLowerCase(), () => {
@@ -549,11 +583,15 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     doc = next;
     nav.replaceChildren();
     for (const group of [...next.groups.filter(group => group.id !== 'profiles'), {id:'rsi',title:'Self-improvement (RSI)'}]) {
-      const button = action(group.title, () => { if (group.id !== section) choose(group.id); }, 'config-nav-item');
+      const button = action('', () => { if (group.id !== section) choose(group.id); }, 'config-nav-item');
       button.dataset.category = group.id;
       if(group.id==='providers'||group.id==='runtime')nav.append(node('span','config-nav-group',group.id==='providers'?'Shared resources':'Session'));
       button.title=settingsScope(group.id)==='resources'?'Shared by Chat and Command Map':'Applies to this Session';
-      button.prepend(icon(categoryIcons[group.id]));
+      button.append(icon(categoryIcons[group.id]),node('span','',group.title));
+      if(compactTitles[group.id]){
+        button.setAttribute('aria-label',group.title);
+        button.append(node('span','config-short',compactTitles[group.id]));
+      }
       nav.append(button);
     }
     choose(section);

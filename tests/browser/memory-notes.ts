@@ -54,7 +54,7 @@ export async function memoryNotesChecks(workspace:Page,screenshots?:string) {
     const id=route.request().postDataJSON().id;
     assert.ok(current.sessions.some(session=>session.id===id));
     current={...current,session:id,revision:current.revision+1,memory_identity:[current.memory_identity[0],'fixture-agent/'+id]};
-    await route.fulfill({json:{ok:true}});
+    await route.fulfill({json:current});
   });
   await page.route(url=>url.pathname==='/api/memory',async route=>{
     if(route.request().method()!=='GET'){

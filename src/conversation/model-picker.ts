@@ -1,6 +1,6 @@
 import type {ComposerEdit, ComposerSettings} from '../../shared/composer.js';
 import {icon,node,waitMark} from '../dom.js';
-import {modelOptions,readModelCatalogs,type ModelRole,type CatalogRead} from './model-options.js';
+import {catalogFrames,modelOptions,readModelCatalogs,type ModelRole,type CatalogRead} from './model-options.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {mediaLabels} from './media-options.js';
 
@@ -31,9 +31,9 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     // offsetHeight rounds to whole pixels. A rounded-up height would make a full
     // menu miss the 8px top margin and incorrectly move over its own controls.
     panel.style.maxHeight = Math.max(0, Math.floor(Math.max(rect.top, innerHeight - rect.bottom)) - 16) + 'px';
-    panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - panel.offsetWidth - 8)) + 'px';
-    const height = panel.offsetHeight;
+    const height = panel.offsetHeight, width = panel.offsetWidth;
     const above = rect.top - height - 8;
+    panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
     panel.style.top = (above >= 8 ? above : Math.max(8, Math.min(rect.bottom + 8, innerHeight - height - 8))) + 'px';
   }
   new ResizeObserver(position).observe(panel);
@@ -46,11 +46,11 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     }
   });
   fields.onkeydown = event => {
+    if(!(event.target instanceof HTMLButtonElement)||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
     const buttons = [...fields.querySelectorAll<HTMLButtonElement>('button:enabled')].filter(button=>button.checkVisibility());
-    const index = buttons.indexOf(event.target as HTMLButtonElement);
-    if (index < 0) return;
+    const index = buttons.indexOf(event.target);
     const keys: Record<string, number> = {ArrowDown:(index + 1) % buttons.length, ArrowUp:(index + buttons.length - 1) % buttons.length, Home:0, End:buttons.length - 1};
-    if (Object.hasOwn(keys, event.key)) { event.preventDefault(); buttons[keys[event.key]].focus(); }
+    event.preventDefault(); buttons[keys[event.key]].focus();
   };
   const close = () => panel.hidePopover();
   async function populate(button:HTMLButtonElement,target:string,role:ModelRole,force:boolean) {
@@ -74,7 +74,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           : Object.keys(next.errors).length?'Some catalogs failed to load. Refresh to retry.'
           : doc.update.status==='saved'?doc.update.message:'';
         if(next.pending.size||doc.update.status==='applying')status.prepend(waitMark());
-        panel.scrollTop=top;position();
+        if(top)panel.scrollTop=top;
         if(!fields.inert&&document.activeElement===panel){
           const search=matchMedia('(pointer:fine)').matches&&fields.querySelector<HTMLInputElement>('.picker-search');
           (search||fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]'))?.focus({preventScroll:true});
@@ -105,7 +105,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
           } else if (button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
         }
       }
-      await readModelCatalogs(doc,role,provider=>source.models(target,provider,force),render);
+      await readModelCatalogs(doc,role,provider=>source.models(target,provider,force),catalogFrames(render));
     } catch (error) {
       if (request === load) {reload.disabled=false;status.textContent = error instanceof Error ? error.message : String(error);}
     }
@@ -121,9 +121,10 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     title.prepend(icon(role));
     fields.replaceChildren();
     button.setAttribute('aria-expanded', 'true');
+    const loaded=populate(button,target,role,false);
     panel.showPopover();
     panel.focus({preventScroll:true});
     position();
-    await populate(button,target,role,false);
+    await loaded;
   }};
 }

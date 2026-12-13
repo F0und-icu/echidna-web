@@ -7,6 +7,7 @@ import {ready,resourceFixture,state,screenshot} from './support.ts';
 
 export async function catalogChecks(workspace:Page,folder?:string) {
   const original=await state(workspace),page=await workspace.context().newPage();
+  const longProvider='team-inference-service-southeast-production';
   const resources=await resourceFixture(page);
   let fail=false,companion=false,companionWorks=false,idOnly=false,manual=false,legacyEffort:string|undefined;
   let companionWait:Promise<void>|undefined;const refreshed:string[]=[];
@@ -22,7 +23,8 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       const primary=doc.providers.find(p=>p.id===doc.provider)!;
       if(manual)delete primary.catalog;else primary.catalog=true;
       if(legacyEffort!==undefined)doc.current.effort=legacyEffort;
-      if(companion)doc.providers.push({id:'__proto__',model:'companion-only',effort:null,catalog:true});
+      if(companion)doc.providers.push({id:'__proto__',model:'companion-only',effort:null,catalog:true},
+        {id:longProvider,model:'vendor/enterprise-chat-v4-reasoning-preview',effort:null,manual:true});
       await route.fulfill({json:doc});
     });
     await page.route('**/api/models?*',async route=>{
@@ -71,12 +73,20 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       await picker.getByRole('status').filter({hasText:'__proto__ · Reading models…'}).waitFor();
       const high=picker.getByRole('button',{name:'High',exact:true});
       assert.ok(await high.isEnabled(),'a slow connection does not block a loaded model or its reasoning levels');
+      await search.fill('companion');
       await high.focus();releaseCompanion();
       await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).waitFor();
       assert.ok(await high.evaluate(button=>button===document.activeElement),'later connections preserve keyboard focus');
+      assert.equal(await search.inputValue(),'companion','the pending directory retains the active query');
+      assert.equal(await picker.locator('.picker-models .picker-choice').count(),1);
+      await search.fill('');
       const providers=picker.getByRole('combobox',{name:'Filter by connection'});
       await providers.selectOption('__proto__');
       assert.equal(await picker.locator('.picker-models button').count(),1);
+      await providers.selectOption(longProvider);
+      assert.equal(await providers.getAttribute('title'),longProvider);
+      assert.ok(await providers.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1),
+        'a long connection name stays inside the closed picker');
       await providers.selectOption('');
       fail=true;
       await picker.getByRole('button',{name:'Refresh models',exact:true}).click();

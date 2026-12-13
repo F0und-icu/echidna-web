@@ -1,5 +1,5 @@
 import type {MemoryDoc, MemoryScope, MemoryWrite} from '../../shared/workbench.js';
-import {loadingPreview,revealPaperContent,waitMark} from '../dom.js';
+import {icon,loadingPreview,revealPaperContent,waitMark} from '../dom.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 import {memoryDocuments} from './documents.js';
 
@@ -29,7 +29,7 @@ function dirty(doc: EditorDocument): doc is EditorDocument & {base: MemoryDoc} {
 
 export function setupMemory(root: HTMLElement, api: MemoryApi) {
   root.innerHTML = `
-    <div class="panel-tabs" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button><button type="button" class="memory-refresh" aria-label="Refresh memory" title="Refresh memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button></div>
+    <div class="panel-tabs" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button><button type="button" class="memory-refresh" aria-label="Refresh memory" title="Refresh memory"></button></div>
     <div class="memory-document-list"></div>
     <div class="memory-file"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 1.5h7l5 5v12H4zM11 1.5v5h5M7 10h6m-6 3h6"/></svg><span class="memory-path">core.md</span>
       <button type="button" class="small-button memory-mode" hidden>Edit</button></div>
@@ -49,6 +49,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
   const status = at('.memory-status'), save = at<HTMLButtonElement>('.memory-save');
   const preview = at('.memory-preview'), mode = at<HTMLButtonElement>('.memory-mode');
   const documentList = at('.memory-document-list'), filePath = at('.memory-path'), refresh = at<HTMLButtonElement>('.memory-refresh');
+  refresh.append(icon('refresh'));
   const reload = at<HTMLButtonElement>('.memory-reload'), conflict = at<HTMLDetailsElement>('details');
   let scope: MemoryScope = 'project';
   const draftsByIdentity = new Map<string | null, EditorDocument>();
@@ -219,6 +220,7 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
 
   for (const nextScope of ['project', 'agent'] as const) {
     const tab = at<HTMLButtonElement>('[data-scope=' + nextScope + ']');
+    tab.prepend(icon(nextScope==='project'?'project':'persona'));
     tab.onclick = () => {
       const switched=scope!==nextScope;
       scope = nextScope;
@@ -296,14 +298,17 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       (doc.editing ? edit : preview).focus({preventScroll:true});
     };
   }
+  function hasDraft() {
+    return Object.values(docs).some(dirty)||[...draftsByIdentity.values()].some(dirty);
+  }
   window.addEventListener('beforeunload', event => {
-    if ([...Object.values(docs), ...draftsByIdentity.values()].some(dirty)) {
+    if (hasDraft()) {
       event.preventDefault();
       event.returnValue = '';
     }
   });
   colorLines();
-  return (nextSession: string | null, nextBinding: string) => {
+  function load(nextSession: string | null, nextBinding: string) {
     if (session !== nextSession || binding !== nextBinding) {
       for (const doc of Object.values(docs)) remember(doc);
       session = nextSession;
@@ -315,5 +320,6 @@ export function setupMemory(root: HTMLElement, api: MemoryApi) {
       render();
     }
     return read(scope);
-  };
+  }
+  return {load,hasDraft};
 }

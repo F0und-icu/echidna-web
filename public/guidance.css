@@ -15,17 +15,17 @@
   color: var(--muted); font: .78rem/1.5 var(--mono);
 }
 .guidance-files { flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; border: 0; }
-.guidance-groups, .guidance-entries { display: flex; align-items: center; flex-wrap: wrap; gap: .22rem; }
+.guidance-groups, .guidance-entries { display: flex; align-items: center; flex-wrap: wrap; gap: .36rem; }
 .guidance-icon {
-  position: relative; display: grid; justify-items: center; align-content: center; gap: .18rem; min-width: 3.15rem; min-height: 2.95rem;
-  padding: .28rem .48rem; border: 1px solid transparent; border-radius: .36rem;
-  color: var(--muted); background: transparent; font: 550 .78rem/1.25 var(--sans);
+  position: relative; display: grid; justify-items: center; align-content: center; gap: .35rem; min-width: 3.8rem; min-height: 3.62rem;
+  padding: .46rem .58rem; border: 1px solid var(--line); border-radius:var(--control-radius);
+  color: var(--muted); background:var(--panel); font:550 .78rem/1.25 var(--sans);
 }
-.guidance-icon .icon { width: 1.2rem; height: 1.2rem; }
+.guidance-icon .icon { width:1.34rem; height:1.34rem; color:var(--sage); }
 .guidance-icon.has-draft::after { content: ""; position: absolute; inset: .36rem .35rem auto auto; width: .32rem; height: .32rem; border-radius: 50%; background: var(--walnut); }
 .guidance-entries { gap: .32rem; margin: .45rem 0 0; }
-.guidance-entry { padding: .33rem .62rem; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: .3rem; color: var(--muted); background: var(--paper); font: .78rem/1.3 var(--sans); }
-.guidance-files button:hover:enabled { background: var(--panel); color: var(--ink); }
+.guidance-entry { padding: .5rem .7rem; max-width: 100%; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius:var(--control-radius); color:var(--muted); background:var(--tint); font: .78rem/1.3 var(--sans); }
+.guidance-files button:hover:enabled { border-color:var(--sage); background: var(--panel); color: var(--ink); }
 .guidance-files button[aria-pressed=true] { border-color: var(--edge); background: var(--sage-soft); color: var(--accent-hover); }
 @media (prefers-reduced-motion: no-preference) {
   .guidance-files button { transition: background-color var(--motion-fast), border-color var(--motion-fast); }

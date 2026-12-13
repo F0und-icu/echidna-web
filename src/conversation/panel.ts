@@ -5,12 +5,14 @@ import {createConversationRenderer, restoreTranscriptScroll, transcriptStage, up
 import {turnClock} from './turn-clock.js';
 import {api} from '../api.js';
 import {at, icon, node, revealPaperContent, waitMark} from '../dom.js';
+import {setupModelPicker} from './model-picker.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 import {setupAttachment} from './attachment.js';
 import {acceptsDraft,setupRecovery} from './recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
 import type {ModelRole} from './model-options.js';
+import type {ConversationSource} from './source.js';
 
 export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
   let state: WorkspaceState | undefined, online = false, acting = false;
@@ -36,8 +38,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     finally { busy(false); }
   },showError);
   const timing=turnClock();
-  at('#conversation-title').after(timing.button);
-  const restoreNotice=node('div','conversation-restore panel-hint');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
+  const restoreNotice=node('span','conversation-restore');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
+  at('#conversation-title').after(timing.button,restoreNotice);
   const selectionProgress = at('.selection-progress', conversation);
   at('#selection-label',selectionProgress).prepend(waitMark());
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
@@ -58,23 +60,16 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
-  let picker: ReturnType<typeof import('./model-picker.js').setupModelPicker> | undefined;
+  const picker=setupModelPicker(conversation,busy,refresh,showError,{
+    id:'model-picker',read:session=>api<ComposerSettings>('/api/composer?'+new URLSearchParams({session})),
+    models:(session,provider,refresh)=>api('/api/models?'+new URLSearchParams({session,provider,...(refresh?{refresh:'true'}:{})})),
+    save:(session,edit)=>api('/api/composer','PUT',{session,...edit}),
+  });
   mediaButtons(options,(button,role)=>{void openPicker(button,role);});
   for (const button of [model, vision]) button.onclick = event => {event.preventDefault();void openPicker(button,button===model?'text':'vision');};
   async function openPicker(button:HTMLButtonElement,role:ModelRole) {
     const session = state?.session;
-    if (!session) return;
-    try {
-      if (!picker) {
-        const {setupModelPicker} = await import('./model-picker.js');
-        picker ??= setupModelPicker(conversation, busy, refresh, showError, {
-          id:'model-picker', read:session=>api<ComposerSettings>('/api/composer?'+new URLSearchParams({session})),
-          models:(session,provider,refresh)=>api('/api/models?'+new URLSearchParams({session,provider,...(refresh?{refresh:'true'}:{})})),
-          save:(session,edit)=>api('/api/composer','PUT',{session,...edit}),
-        });
-      }
-      if (state?.session === session && !button.disabled) await picker.open(button, session, role);
-    } catch (error) { showError(error); }
+    if(session)await picker.open(button,session,role);
   }
   function createView(session:string|null) {
     const transcript=node('div','conversation-log'),stage=transcriptStage(transcript);
@@ -85,12 +80,12 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call})),
       onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,...(child==null?{}:{child:String(child)})})),
     });
-    const saved={session,transcript,stage,render,scrollTop:0};
+    const saved={session,transcript,stage,render,scrollTop:0,source:undefined as ConversationSource|undefined};
     transcript.onscroll=()=>{if(transcript.checkVisibility())saved.scrollTop=transcript.scrollTop;};
     return saved;
   }
   const emptyView=createView(null),views=new Map<string,ReturnType<typeof createView>>();
-  conversation.prepend(restoreNotice,emptyView.stage);
+  conversation.prepend(emptyView.stage);
   let view=emptyView;
   function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
   function showView(next:ReturnType<typeof createView>) {
@@ -99,7 +94,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       pause();
       view.stage.replaceWith(next.stage);view=next;
       restoreTranscriptScroll(view.transcript,view.scrollTop);
-      revealPaperContent(view.stage);
+      if(!view.source)revealPaperContent(view.stage);
       input.value=view.session?inputDrafts.get(view.session)||'':'';
       resizeDraft();
     }
@@ -193,13 +188,16 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   function pruneViews(next:WorkspaceState) {
     for(const id of views.keys())if(!next.sessions.some(row=>row.id===id&&row.status==='active'))views.delete(id);
   }
-  function update(next: WorkspaceState, switched: boolean, live: boolean) {
-      if (switched) picker?.close();
+  let currentSource:ConversationSource;
+  function update(next: WorkspaceState, switched: boolean, live: boolean, source:ConversationSource) {
+      if (switched) picker.close();
       state = next;
+      currentSource=source;
       pruneViews(next);
       if(previewSession!==null&&views.has(previewSession))return;
       previewSession=null;restoreNotice.hidden=true;
       showView(next.session?views.get(next.session)??createView(next.session):emptyView);
+      view.source=source;
       timing.update(next.timings);
       options.hidden = !next.composer;
       if (next.composer) {
@@ -212,16 +210,18 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   }
   return {
     update,
+    cachedSource:(session:string)=>views.get(session)?.source,
     restorePreview(session:string|null) {
       if(session===null) {
         if(previewSession===null)return false;
         previewSession=null;restoreNotice.hidden=true;
-        if(state)update(state,false,online);
+        if(state)update(state,false,online,currentSource);
         return false;
       }
       const cached=views.get(session);if(!cached)return false;
-      previewSession=session;picker?.close();showView(cached);timing.update(undefined);
-      restoreNotice.replaceChildren(waitMark(),`Restoring session · ${session}. Showing the last viewed conversation.`);
+      previewSession=session;picker.close();showView(cached);timing.update(undefined);
+      restoreNotice.textContent='Preview · '+session;
+      restoreNotice.title='Restoring session · '+session+'. Showing the last viewed conversation.';
       restoreNotice.hidden=false;selectionProgress.hidden=true;controls();
       return true;
     },

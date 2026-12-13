@@ -30,7 +30,7 @@ function showError(error: unknown, connection = false) {
 
 let state: WorkspaceState | undefined, realtime = false, stateFailed = false, acting = false;
 let sessionChange: 'create' | 'restore' | null = null;
-const conversationSource=new ConversationSource();
+let conversationSource=new ConversationSource();
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
 const sessionManager=sessionManagement(document.body,async()=>{
   const current=await api<WorkspaceState>('/api/state');
@@ -39,7 +39,8 @@ const sessionManager=sessionManagement(document.body,async()=>{
   await api('/api/session/lifecycle','POST',{id:session.id,action,confirm});await refresh();
 });
 const manageSessions=node('button','session-manager-action session-manage-trigger');manageSessions.type='button';
-manageSessions.append(icon('archive'),node('span','','Manage Sessions'));manageSessions.onclick=()=>void sessionManager.open();recent.before(manageSessions);
+manageSessions.title='Manage Sessions';manageSessions.setAttribute('aria-label',manageSessions.title);
+manageSessions.append(icon('archive'));manageSessions.onclick=()=>void sessionManager.open();at('.recent-heading').append(manageSessions);
 const billingPage = at('#billing-page');
 const configurationPage = at('#configuration-page'), workspacePanels = at('#workspace-panels');
 const configuration = setupConfiguration(configurationPage);
@@ -98,7 +99,7 @@ for (const link of billingLinks) link.onclick = event => {
 };
 window.addEventListener('popstate', () => { void selectBillingView(); });
 const renderRequests = setupRequests(at('#requests-content'), showError);
-const loadMemory = setupMemory(at('#memory-content'), api<MemoryDoc>);
+const memory = setupMemory(at('#memory-content'), api<MemoryDoc>);
 const conversation = setupConversation(at('#conversation-content'), setBusy, refresh, showError);
 at('#connection-status').prepend(waitMark());
 at('#conversation-content .conversation-log').append(loadingPreview('Loading conversation…'));
@@ -126,21 +127,34 @@ function setBusy(value:boolean) {
   if (value) errorBar.hidden = true;
   controls();
 }
-async function changeSession(id: string | null) {
-  if (acting) return;
-  if (id !== null && state?.connected && state.session === id) {
-    showConversation();
-    return;
-  }
+async function selectChat(id: string | null) {
+  const query=id===null?undefined:conversation.cachedSource(id)?.query();
   sessionChange=id===null?'create':'restore';
   setBusy(true);
-  if(id!==null&&conversation.restorePreview(id))showConversation();
   try {
-    await api('/api/session', 'POST', {id});
-    await refresh();
-    if (!stateFailed && state?.session && (id===null || state.session===id)) showConversation();
-  } catch (error) { await refresh();showError(error,stateFailed); }
+    // Start the switch before laying out the saved transcript. On a return
+    // visit the server can acknowledge the switch and its exact suffix at once.
+    const request=api<WorkspaceState&ConversationUpdate>('/api/session','POST',
+      {id,...(query?Object.fromEntries(query):{messages:'delta'})});
+    const preview=id!==null&&conversation.restorePreview(id);
+    if(preview)showConversation();
+    const result=await request;
+    // A concurrent tab may already have changed the selection. Serialize a
+    // fresh read behind any in-flight one instead of overwriting its state.
+    if(!pendingRead&&state!.revision<=result.revision)receive(result);
+    else await refresh();
+    if (stateFailed || !state?.session || state.session!==result.session) return false;
+    if (!preview) showConversation();
+    return true;
+  } catch (error) { await refresh();showError(error,stateFailed);return false; }
   finally { sessionChange=null;conversation.restorePreview(null);setBusy(false); }
+}
+async function changeSession(id: string | null) {
+  if (acting) return;
+  if (id!==null && state?.connected && state.session===id) showConversation();
+  else if (!await selectChat(id)) return;
+  // Continue the draft directly on desktop without opening a touch keyboard.
+  if (matchMedia('(pointer:fine)').matches) at('#message-text').focus({preventScroll:true});
 }
 start.onclick = () => changeSession(null);
 recent.onclick = event => {
@@ -184,16 +198,33 @@ setInterval(() => {
 function rowsChanged<T>(previous: T[], next:T[], keys:(keyof T)[]) {
   return previous.length !== next.length || next.some((row, i) => keys.some(key => row[key] !== previous[i][key]));
 }
-let lastPanelState: WorkspaceState | undefined;
+let lastPanelState: WorkspaceState | undefined, lastRequests:WorkspaceState|undefined, lastMemory:WorkspaceState|undefined;
+const memoryPanel=at('[data-panel=memory]'),requestPanel=at('[data-panel=requests]');
+function auxiliaryPanels(next:WorkspaceState,returning=false) {
+  // Switching identity can revoke write access even while a draft is hidden.
+  if(!memoryPanel.hidden||memory.hasDraft()){
+    const old=lastMemory,binding=JSON.stringify(next.memory_identity);
+    lastMemory=next;
+    if(returning||!old||old.session!==next.session||JSON.stringify(old.memory_identity)!==binding||(!old.ready&&next.ready))
+      void memory.load(next.session,binding);
+  }
+  if(!requestPanel.hidden){
+    const old=lastRequests,switched=!old||old.session!==next.session;
+    lastRequests=next;
+    renderRequests(next,switched,switched||rowsChanged(old.requests,next.requests,['id','role','time','state','detail_revision']));
+  }
+}
+// Read deferred details as soon as their panel becomes visible.
+const panelVisibility=new MutationObserver(()=>{
+  if(state&&!workspacePanels.hidden)auxiliaryPanels(state);
+});
+for(const panel of [memoryPanel,requestPanel])panelVisibility.observe(panel,{attributes:true,attributeFilter:['hidden']});
 function refreshPanels(next: WorkspaceState, returning = false) {
   const old = lastPanelState;
   lastPanelState = next;
   const switched = !old || old.session !== next.session;
-  const binding = JSON.stringify(next.memory_identity);
-  if (returning || switched || JSON.stringify(old.memory_identity) !== binding || (!old.ready && next.ready)) void loadMemory(next.session, binding);
-  conversation.update(next, switched, realtime);
-  const changed = switched || rowsChanged(old.requests, next.requests, ['id','role','time','state','detail_revision']);
-  renderRequests(next, switched, changed);
+  conversation.update(next, switched, realtime,conversationSource);
+  auxiliaryPanels(next,returning);
 }
 document.addEventListener('workspace-page-change', () => {
   void selectBillingView();
@@ -217,7 +248,9 @@ function applyState(next: WorkspaceState) {
   guidance.setReload(next.agentReload);
   if (!guidancePage.hidden && !switched && ((!old.ready && next.ready)
     || JSON.stringify(old.agentReload) !== JSON.stringify(next.agentReload))) void guidance.show();
-  if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status','background'])) renderSessions(next);
+  if (!old || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status','background'])) renderSessions(next);
+  else if(switched)for(const button of recent.querySelectorAll('button'))
+    button.setAttribute('aria-current',String(button.dataset.id===next.session));
   if (!workspacePanels.hidden) refreshPanels(next);
   else conversation.selection(next, realtime);
   const reportsChanged = switched || next.project !== old.project
@@ -226,6 +259,16 @@ function applyState(next: WorkspaceState) {
   if (bill === 'task' && (reportsChanged || (next.ready && !old?.ready))) void taskBills?.update(next);
   if (bill === 'session' && usageChanged) renderStatement(next);
   if (bill === 'daily' && old && (usageChanged||rowsChanged(old.sessions,next.sessions,['id','status','background']))) void daily?.refresh();
+}
+
+function receive(response:WorkspaceState&ConversationUpdate) {
+  if(response.session!==state?.session)
+    conversationSource=(response.session&&conversation.cachedSource(response.session))||new ConversationSource();
+  const next={...response,messages:conversationSource.apply(response)};
+  if (stateFailed && !retryRead.hidden) errorBar.hidden = true;
+  stateFailed = false;
+  if (!state || state.revision !== next.revision) applyState(next);
+  else conversation.selection(next, realtime);
 }
 
 let needsRefresh = false, pendingRead: Promise<void> | null = null;
@@ -237,12 +280,7 @@ function refresh(): Promise<void> {
     try {
       while (needsRefresh&&!document.hidden) {
         needsRefresh = false;
-        const response=await api<WorkspaceState&ConversationUpdate>('/api/state?'+conversationSource.query());
-        const next={...response,messages:conversationSource.apply(response)};
-        if (stateFailed && !retryRead.hidden) errorBar.hidden = true;
-        stateFailed = false;
-        if (!state || state.revision !== next.revision) applyState(next);
-        else conversation.selection(next, realtime);
+        receive(await api<WorkspaceState&ConversationUpdate>('/api/state?'+conversationSource.query()));
         controls();
       }
     } catch (error) { stateFailed = true; controls(); showError(error, true); }
@@ -253,14 +291,16 @@ function refresh(): Promise<void> {
 const events = new EventSource('/api/events');
 events.onopen = () => { realtime = true; controls(); void refresh(); };
 events.onerror = () => { realtime = false; controls(); };
-events.addEventListener('change', refresh);
+events.addEventListener('change', event=>{
+  if(stateFailed||Number((event as MessageEvent).data)!==state?.revision)void refresh();
+});
 window.addEventListener('online', refresh);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
     void refresh();
     if (!guidancePage.hidden) void guidance.show();
     if (bill === 'daily') void daily?.refresh();
-    if (state && !workspacePanels.hidden) void loadMemory(state.session, JSON.stringify(state.memory_identity));
+    if (state && !workspacePanels.hidden&&!memoryPanel.hidden) void memory.load(state.session, JSON.stringify(state.memory_identity));
   }
 });
 controls();

@@ -1,5 +1,5 @@
 import type {SettingChange, SettingField} from '../../shared/settings.js';
-import {node} from '../dom.js';
+import {icon,node} from '../dom.js';
 
 export type DraftValue = SettingChange['value'];
 type Update = (value: DraftValue | undefined) => void;
@@ -119,7 +119,7 @@ export function effortScale(level: string) {
 }
 
 export function segments(id: string, label: string, options: [string,string][], current: string, change: (value: string) => void,
-                         graphic?: (value: string) => HTMLElement | undefined) {
+                         graphic?: (value: string) => Element | undefined) {
   const group = node('div', 'config-segments');
   group.id = id;
   group.setAttribute('role', 'radiogroup');
@@ -132,7 +132,7 @@ export function segments(id: string, label: string, options: [string,string][], 
     radio.checked = value === current;
     radio.onchange = () => change(value);
     const caption = node('span', '', text), mark = graphic?.(value);
-    if (mark) caption.append(mark);
+    if (mark) caption.prepend(mark);
     item.append(radio, caption);
     group.append(item);
   }
@@ -296,8 +296,15 @@ export function fieldRow(field: SettingField, draft: DraftValue | undefined, upd
       : field.options!.map(value => [value, optionLabels?.get(value) ?? value]);
     if (field.optional) options.unshift(['', optionLabels?.get('') ?? placeholder]);
     label.removeAttribute('for');
+    const name=field.path.at(-1);
     control = segments(id, field.label, options, current == null ? '' : String(current),
-      value => update(value === '' ? null : field.kind === 'boolean' ? value === 'true' : value));
+      value => update(value === '' ? null : field.kind === 'boolean' ? value === 'true' : value),
+      value=>{
+        if(!value)return icon('settings');
+        if(field.kind==='boolean')return icon('toggle');
+        if(name==='wire_api')return icon(value==='responses'?'text':'chat');
+        if(name==='capability_mapping')return icon('grid');
+      });
   } else {
     const secret = field.kind === 'secret', box = input(secret);
     box.value = current == null ? '' : String(current);

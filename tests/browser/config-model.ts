@@ -7,7 +7,8 @@ export async function configModelChecks(workspace:Page,folder?:string) {
   const original=await state(workspace),page=await workspace.context().newPage();
   const resources=await resourceFixture(page);
   const models=[{slug:'fixture-text',display_name:'Current fixture'},
-    {slug:'catalog-config-test',display_name:'Configuration model',input_modalities:['text','image']}];
+    {slug:'catalog-config-test',display_name:'Configuration model',input_modalities:['text','image']},
+    ...Array.from({length:12},(_,i)=>({slug:'third-party/model-for-a-long-deployment-name-'+i,display_name:'示例模型 '+i}))];
   let fail=false;
   function catalogSettings(doc:SessionSettingsDoc) {
     for(const field of doc.groups.find(group=>group.id==='providers')!.fields){
@@ -37,7 +38,18 @@ export async function configModelChecks(workspace:Page,folder?:string) {
     const editor=page.locator('#configuration-page'),model=editor.getByRole('combobox',{name:'Model',exact:true});
     await model.locator('option[value=catalog-config-test]').waitFor({state:'attached'});
     assert.equal(await editor.getByRole('textbox',{name:'Model',exact:true}).count(),0);
-    await model.selectOption('catalog-config-test');
+    const search=editor.getByRole('searchbox',{name:'Filter available models'});
+    await search.fill('示例模型 11');
+    await search.press('Enter');
+    assert.equal(await model.inputValue(),models.at(-1)!.slug);
+    assert.equal(await search.inputValue(),'');
+    assert.ok(await model.evaluate(el=>el.getBoundingClientRect().right<=el.parentElement!.getBoundingClientRect().right+1));
+    await search.fill('unlisted model');
+    await search.press('Enter');
+    assert.equal(await model.inputValue(),models.at(-1)!.slug,'a miss leaves the draft intact');
+    await search.fill('Configuration model');
+    await search.press('Enter');
+    assert.equal(await model.inputValue(),'catalog-config-test');
     assert.equal((await read()).revision,before.revision,'choosing a catalog model only changes the editor draft');
     await editor.getByRole('button',{name:'Runtime',exact:true}).click();
     await editor.getByLabel('Model requests per turn',{exact:true}).fill('19');

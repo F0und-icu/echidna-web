@@ -23,12 +23,22 @@ export function setupMissionPicker(root:HTMLElement,onSelect:(mission:Mission)=>
   function close(){panel.hidePopover();}
   function open() {
     panel.showPopover();button.setAttribute('aria-expanded','true');position();
-    grid.querySelector<HTMLButtonElement>('[aria-pressed=true],button')!.focus({preventScroll:true});
+    panel.scrollTop=0;
+    grid.querySelector('button')!.focus({preventScroll:true});
   }
   button.onclick=()=>panel.matches(':popover-open')?close():open();
+  button.onkeydown=event=>{
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();open();}
+  };
   dismiss.onclick=()=>{close();button.focus({preventScroll:true});};
   panel.onkeydown=event=>{
-    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();button.focus({preventScroll:true});}
+    if(event.key==='Escape'){event.preventDefault();event.stopPropagation();close();button.focus({preventScroll:true});return;}
+    if(!grid.contains(event.target as Node)||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    event.preventDefault();
+    const cards=[...grid.querySelectorAll('button')],index=cards.indexOf(event.target as HTMLButtonElement);
+    const columns=getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    const next:Record<string,number>={ArrowUp:index-columns,ArrowDown:index+columns,ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:cards.length-1};
+    cards[Math.max(0,Math.min(cards.length-1,next[event.key]))].focus();
   };
   panel.addEventListener('beforetoggle',event=>{
     if((event as ToggleEvent).newState!=='closed')return;

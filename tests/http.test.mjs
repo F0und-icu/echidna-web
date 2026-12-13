@@ -50,7 +50,11 @@ async function fixture(t, demoOptions) {
   };
   const open = async (id = null) => {
     // These fixtures explicitly exercise a configured shared definition, like demo startup.
-    if(id===null&&demoOptions?.configuredDefinition){await workbench.switch(null);return (await state()).session;}
+    if(id===null&&demoOptions?.configuredDefinition){
+      // Seed configured history independently of whichever Chat currently owns the foreground.
+      const seed=new Workbench(binary,demo.project,workbench.runtime.config,archive,true,undefined,workbench.runtime.history);
+      try{await seed.switch(null);id=seed.runtime.session;}finally{await seed.runtime.close();}
+    }
     const res = await send('/api/session', {id});
     assert.equal(res.status, 200, await res.text());
     return (await state()).session;
@@ -121,6 +125,44 @@ test('Chat Completions uses an explicit deployment ID, full messages, paired too
   assert.ok(bodies.some(body=>JSON.stringify(body).includes('image_url')));
   assert.ok(!JSON.stringify(bodies).includes(png.toString('base64')));
   assert.equal((await(await get('/api/usage/tasks?session='+session)).json()).tasks[0].audit_ids.length,second.usage.length);
+});
+
+test('returning Chats acknowledge the retained display in one response and evict only the oldest idle peer',options,async t=>{
+  const {state,open,send,get,wait,wireRequests}=await fixture(t);
+  const snapshot=async()=> (await get('/api/state?messages=delta')).json();
+  const visit=async ({session,conversation})=>{
+    const res=await send('/api/session',{id:session,messages:'delta',cursor:conversation.id,after:String(conversation.stable)});
+    const result=await res.json();
+    assert.equal(res.status,200,result.error);
+    assert.equal(result.session,session);assert.ok(result.connected&&result.ready);
+    return result;
+  };
+  const a=await open();
+  assert.ok((await send('/api/message',{session:a,text:'Check the notes.'})).ok);
+  await wait();
+  const first=await snapshot();
+  assert.ok(first.conversation.stable>0);
+  await open();const second=await snapshot();
+  await open();await open();
+  const selected=(await state()).session;
+  assert.equal((await send('/api/session',{id:a,messages:'delta',cursor:first.conversation.id,after:String(first.messages.length+1)})).status,400);
+  assert.equal((await send('/api/session',{id:a,revision:'stale'})).status,409);
+  assert.equal((await send('/api/session',{id:'not-in-session-history'})).status,400);
+  assert.equal((await state()).session,selected,'a rejected switch leaves the foreground and idle peers alone');
+  const again=await visit(first);
+  assert.equal(again.conversation.id,first.conversation.id);
+  assert.equal(again.conversation.start,first.messages.length);
+  assert.deepEqual(again.messages,[]);
+  assert.deepEqual(again.requests,first.requests);
+  assert.ok(again.sessions.every(item=>!item.background),'ordinary idle visits do not produce completion badges');
+  await open();
+  assert.equal((await visit(first)).conversation.id,first.conversation.id,'the recent Chat remains warm');
+  assert.notEqual((await visit(second)).conversation.id,second.conversation.id,'the least recently used idle Chat resumed');
+  assert.equal(wireRequests.length,first.requests.length);
+  assert.equal((await send('/api/session',{id:a,messages:'delta',cursor:'bad',after:'-1'})).status,400);
+  assert.equal((await state()).session,second.session,'invalid input did not change the selection');
+  assert.equal((await send('/api/session/lifecycle',{id:a,action:'archive'})).status,200);
+  assert.equal((await send('/api/session',{id:a})).status,409,'an archived peer cannot be reused');
 });
 
 test('two running Chats switch without replay and keep separate messages, configuration and usage', options, async t => {

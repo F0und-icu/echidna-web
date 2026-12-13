@@ -105,10 +105,7 @@ export function application(workbench: Workbench) {
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its revision.');
     return chats.current.guidanceDocument(session, request.params.id, {text, revision});
   });
-  app.get<Query>('/api/state', async request => {
-    const cursor=conversationRead(request.query),state=chats.state();
-    return cursor===undefined?state:{...state,...chats.current.runtime.conversation(cursor)};
-  });
+  app.get<Query>('/api/state', async request => chats.state(conversationRead(request.query)));
   app.post('/api/agent/reload',request=>{
     const input=payload(request.body);
     if(Object.keys(input).some(key=>key!=='session'&&key!=='manifest'))throw new BadRequest('Expected only session and an optional absolute manifest path.');
@@ -148,12 +145,11 @@ export function application(workbench: Workbench) {
     if (closing) app.server.closeIdleConnections();
   });
   app.post('/api/session', async request => {
-    const {id, reopen, revision} = payload(request.body);
+    const input=payload(request.body),{id,reopen,revision}=input,cursor=conversationRead(input);
     if (id !== null && typeof id !== 'string') throw new BadRequest('Expected a session ID or null for a new session.');
     if (reopen !== undefined && typeof reopen !== 'boolean') throw new BadRequest('Expected a boolean reopen flag.');
     if (revision !== undefined && typeof revision !== 'string') throw new BadRequest('Expected the settings revision.');
-    await chats.switch(id,reopen===true,revision);
-    return {ok:true};
+    return chats.switch(id,reopen===true,revision,cursor);
   });
   app.post('/api/session/stop',request=>chats.current.stopTurn(payload(request.body).session));
   app.post('/api/message', async request => {

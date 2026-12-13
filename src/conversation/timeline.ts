@@ -231,6 +231,7 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
   let previous: Row[] = [];
   let inputIndex=-1, inputRow=-1;
   return (messages: Message[], {switched, ready, connected, session}: SessionView & {switched: boolean}) => {
+    if (!switched&&!messages.length&&transcript.firstElementChild?.classList.contains('empty-conversation')) return;
     const pinned = atLatest(transcript);
     if (switched || !previous.length) {
       transcript.replaceChildren();
@@ -244,7 +245,9 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
     inputIndex=messages.findLastIndex(item=>item.role==='user');
     inputRow=rows.findLastIndex(item=>item.role==='user');
     if (!rows.length) {
-      transcript.replaceChildren(el('p', 'panel-hint', session ? 'No messages in this session yet.' : 'Start a session to begin a conversation.'));
+      const empty=el('div','empty-conversation');
+      empty.append(icon('butterfly'),el('p','panel-hint',session?'No messages in this session yet.':'Start a session to begin a conversation.'));
+      transcript.replaceChildren(empty);
     } else {
       for(let i=first;i<rows.length;i++) {
         const item=rows[i];

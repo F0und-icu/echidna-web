@@ -1,30 +1,43 @@
 import {at,icon,node} from '../dom.js';
 
-type Destination={key:string;label:string;group:string;symbol:string;control:HTMLElement};
+type Destination={key:string;label:string;group:string;symbol:string;control:HTMLElement;scope:'page'|'chat'|'mission'};
 
 // Reuse the sidebar's current destinations and their normal navigation handlers.
-function destinations() {
+function destinations(scope:string) {
   const rows:Destination[]=[];
-  for(const control of document.querySelectorAll<HTMLElement>('.workspace-nav > [data-view]')) {
-    rows.push({key:control.dataset.view!,label:control.title,group:'Workspace',
+  const map=scope==='mission';
+  for(const control of document.querySelectorAll<HTMLElement>(map?'#mission-navigation a':'.workspace-nav > [data-view]')) {
+    rows.push({key:control.dataset.missionView??control.dataset.view!,label:control.title,group:map?'Command map':'Workspace',scope:map?'mission':'page',
       symbol:control.querySelector('use')!.getAttribute('href')!.slice(3),control});
   }
   for(const control of document.querySelectorAll<HTMLButtonElement>('#recent-sessions .recent-session')) {
-    rows.push({key:'chat '+control.dataset.id,label:at('.recent-name',control).textContent!,
+    rows.push({key:'chat '+control.dataset.id,scope:'chat',label:at('.recent-name',control).textContent!,
       group:control.dataset.background?'Chat · '+at('small',control).textContent:'Chat',symbol:'chat',control});
   }
   for(const control of document.querySelectorAll<HTMLButtonElement>('#mission-sessions .mission-tree-item')) {
-    rows.push({key:'mission '+control.dataset.worker+' '+control.dataset.session,label:at('strong',control).textContent!,
+    rows.push({key:'mission '+control.dataset.worker+' '+control.dataset.session,scope:'mission',label:at('strong',control).textContent!,
       group:at('small',control).textContent!,symbol:'phases',control});
   }
-  return rows;
+  return scope==='all'?rows:rows.filter(row=>row.scope===scope);
 }
 
 export function setupQuickSwitch() {
   const trigger=at<HTMLButtonElement>('#quick-open'),dialog=at<HTMLDialogElement>('#quick-switch');
   const input=at<HTMLInputElement>('input',dialog),list=at('#quick-results'),empty=at('.quick-empty',dialog);
   at('kbd',trigger).textContent=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K';
-  let matches:Destination[]=[],selected=-1;
+  const scopes=dialog.querySelectorAll<HTMLButtonElement>('[data-scope]');
+  let scope='all',entries:Destination[]=[],matches:Destination[]=[],selected=-1;
+
+  function filter(value:string) {
+    scope=value;
+    for(const button of scopes)button.setAttribute('aria-pressed',String(button.dataset.scope===scope));
+    entries=destinations(scope);
+    render();
+  }
+  for(const button of scopes)button.onclick=()=>{
+    filter(button.dataset.scope!);
+    input.focus({preventScroll:true});
+  };
 
   function select(index:number) {
     list.children[selected]?.setAttribute('aria-selected','false');
@@ -37,7 +50,7 @@ export function setupQuickSwitch() {
   }
   function render() {
     const words=input.value.trim().toLocaleLowerCase().split(/\s+/);
-    matches=destinations().filter(row=>{
+    matches=entries.filter(row=>{
       const text=[row.label,row.group,row.key].join(' ').toLocaleLowerCase();
       return words.every(word=>text.includes(word));
     });
@@ -46,6 +59,8 @@ export function setupQuickSwitch() {
       const option=node('div','quick-option');
       option.id='quick-result-'+index;
       option.setAttribute('role','option');
+      option.title=row.control.title;
+      option.dataset.scope=row.scope;
       option.setAttribute('aria-disabled',String(row.control.matches(':disabled')));
       option.append(icon(row.symbol),node('span','',row.label),node('small','',row.group),icon('return'));
       option.onclick=()=>open(index);
@@ -57,8 +72,8 @@ export function setupQuickSwitch() {
   }
   function open(index:number) {
     // A Session can disappear or become busy while the dialog is open.
-    const target=destinations().find(row=>row.key===matches[index].key)?.control;
-    if(!target||target.matches(':disabled')){render();return;}
+    const target=destinations(scope).find(row=>row.key===matches[index].key)?.control;
+    if(!target||target.matches(':disabled')){filter(scope);return;}
     dialog.close();
     target.click();
     return target.dataset.view;
@@ -66,7 +81,7 @@ export function setupQuickSwitch() {
   function show() {
     input.value='';
     dialog.showModal();
-    render();
+    filter('all');
   }
   trigger.onclick=show;
   trigger.hidden=false;

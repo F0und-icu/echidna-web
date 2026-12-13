@@ -6,7 +6,7 @@
 
 Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请求、查看 token 用量和编辑 Core Memory。Web 端独立维护，通过已安装的 Echidna CLI 接入项目。
 
-![离线工作台中的对话、请求检查器和项目记忆面板](readme/workspace.png)
+![离线工作台中的对话、任务活动和请求响应](readme/workspace.png)
 
 <a id="startup"></a>
 
@@ -114,7 +114,9 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 **收放侧栏**　桌面端点击侧栏底部的双箭头可收成图标栏。点击顶栏左侧的侧栏图标或按 ⌘B / Ctrl+B 可完全隐藏侧栏，再次操作会恢复之前的宽度。浏览器记住桌面选择。手机上同一按钮打开抽屉，轻点遮罩或按 Esc 收起。
 
-**快速切换**　点击顶栏的放大镜，或按 ⌘K / Ctrl+K。输入页面名、会话标题或 Session ID，可用多个词缩小范围。按 ↑ / ↓ 选择、Enter 打开、Esc 取消。用键盘打开 Conversation 后可以直接续写草稿，打开 Requests 后可以直接筛选。
+**[快速切换](quick-switch.png)**　点击顶栏的放大镜，或按 ⌘K / Ctrl+K。选择 **Pages** 查找页面，选择 **Chats** 查找对话，选择 **Map** 直达任务地图下的页面和主、子会话。可以输入多个词匹配标题或 Session ID。按 ↑ / ↓ 选择、Enter 打开、Esc 取消。用键盘打开 Conversation 后可以直接续写草稿，打开 Requests 后可以直接筛选。
+
+工作台保留前台和最近三个空闲 Chat 的连接。回到最近阅读的对话时，标题栏的 **Preview** 表示正在核对最新内容，确认后才能发送。桌面端会自动聚焦输入框，可以直接续写草稿。较久没看的会话会重新从本地历史恢复。正在运行、需要恢复或有后台进程的会话会保留连接。修改了要求重新打开的配置后，下一次进入该空闲会话会加载新配置。
 
 **阅读与输入**　新布局默认进入阅读模式。点 **Edit layout** 后可以移动、缩放面板，已有布局沿用本地设置。向上翻阅对话时，可用 **Jump to latest** 回到底部。回复旁的复制按钮保留原始 Markdown，代码块有独立的复制按钮。Chat 中 Enter 发送、Shift+Enter 换行。Command Map 主控中 Enter 换行、⌘Enter / Ctrl+Enter 发送。
 
@@ -276,6 +278,8 @@ JavaScript `.mjs` / `.cjs` results support text previews.
 
 | 操作 | 使用方法 |
 | --- | --- |
+| 切换任务 | 打开右上角的任务卡叠，按方向键浏览，用 Home 或 End 跳到首尾。按 Enter 打开，Esc 返回。 |
+| 管理窗口 | 打开 **Panels**，点图标卡片显示或隐藏对应窗口。按 Esc 收起菜单，点 **Reset layout** 恢复默认布局。 |
 | 查看一条任务路径 | 选中任务或报告，点 **Fit path** 把关联任务放进视野。在最大化地图或手机上，点 **Inspect** 进入详情。 |
 | 查找和筛选 | 在 **Find a task** 输入任务标题、ID、目标或负责人。用 Enter / Shift+Enter 顺向或逆向定位。点 **List** 切换列表，可配合状态筛选。点一行回到图上，按 Esc 关闭列表。 |
 | 调整视野 | **Active** 定位当前工作，**Selection** 回到所选节点，**Fit** 显示整张图。大图默认聚焦到可读的卡片。可拖动画布、滚轮缩放或双指缩放。宽屏还可点击或拖动右下角小地图。 |
@@ -431,7 +435,7 @@ reports if local credentials were cleared without confirmed remote revocation.
 
 在 **Configuration → Providers → Add provider** 中选择自定义连接或预设。DeepSeek、Moonshot AI、OpenRouter、SiliconFlow、LM Studio 和 Ollama 预设只填写新连接的基础地址与 Chat Completions 协议。请核对所在地区和服务的实际地址，填入模型 ID 和 API Key 或环境变量名。保存前可以直接看到完整的 POST 路径。订阅保留原登录流程，使用 Responses 协议。
 
-粘贴含 `/chat/completions` 或 `/responses` 的完整地址时，点 **Use base URL** 可以拆分地址并匹配协议。连接信息保存后，**Browse models** 可以读取目录并把选中的 ID 填入草稿。没有目录的服务可以直接输入模型 ID。对于只在本机使用且明确忽略 API Key 的服务器，请填入专用的非敏感值，不要复用云服务密钥。
+粘贴含 `/chat/completions` 或 `/responses` 的完整地址时，点 **Use base URL** 可以拆分地址并匹配协议。保存连接后，点击 **Browse models** 读取目录。超过八个模型时，可按模型名称或 ID 筛选，按 Enter 将第一项填入草稿，按 ↓ 移到下拉框继续选择。没有目录的服务可以直接输入模型 ID。对于只在本机使用且明确忽略 API Key 的服务器，请填入专用的非敏感值，不要复用云服务密钥。
 
 [查看连接配置](configuration-providers.png) · [选择推理档位](composer-effort.png)（离线演示）
 

@@ -1,6 +1,4 @@
-.request-tabs { display:flex; gap:.3rem; align-self:stretch; }
-.request-tabs button { border:0; border-bottom:2px solid transparent; padding:.45rem .6rem; background:transparent; color:var(--muted); font:560 .9rem var(--sans); }
-.request-tabs button[aria-selected=true] { border-bottom-color:var(--sage); color:var(--sage); }
+.request-tabs [data-view=sent] .icon { rotate:180deg; }
 .request-sent-view[hidden],.request-response-view[hidden] { display:none; }
 .request-capture { margin:.8rem 1rem .2rem; padding:.65rem .75rem; border-left:2px solid var(--edge); border-radius:.16rem .55rem .55rem .16rem; background:var(--tint); color:var(--muted); font-size:.8rem; line-height:1.6; white-space:pre-line; overflow-wrap:anywhere; }
 .request-sent-view > .prompt-message:not(:first-of-type) { content-visibility:auto; contain-intrinsic-block-size:auto 180px; }
@@ -11,6 +9,5 @@
 .observation-structured code { white-space:inherit; }
 .request-response-status { font-size:.8rem; }
 @media(max-width:760px) {
-  .request-tabs button { font-size:.95rem; padding-inline:.4rem; }
   .request-capture { margin-inline:.65rem; }
 }

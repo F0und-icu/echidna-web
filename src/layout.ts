@@ -192,7 +192,10 @@ function view(id: string | null, origin?: HTMLElement, fromHistory = false, dest
   else if (!id) (drawer.matches || layout.sidebarHidden ? sidebarToggle : byId("overview-link")).focus();
 }
 
-export function showConversation() { view('conversation'); }
+export function showConversation() {
+  if(focusView!=='conversation')view('conversation');
+  else if(drawer.matches)setDrawer(false);
+}
 
 for (const [id, panel] of panels) {
   const head = panel.querySelector<HTMLElement>(".panel-head")!;

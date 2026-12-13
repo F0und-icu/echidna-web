@@ -46,7 +46,7 @@ export class Workbench {
   agentReloadUrl: string | null = null;
   private reloadRequest?: {state:AgentReload};
   private applyingAgentReload = false;
-  background=false;
+  background:false|'idle'|'task'=false;
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
       sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory) {

@@ -7,6 +7,17 @@ import {icon, node,waitMark} from '../dom.js';
 export type ModelRole = 'text' | 'vision' | MediaRole;
 export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
 
+// Several saved connections can finish in one frame. Show partial results on
+// the next paint, or render the complete directory immediately if it is ready.
+export function catalogFrames(render:(state:CatalogRead)=>void) {
+  let frame=0;
+  return (state:CatalogRead)=>{
+    cancelAnimationFrame(frame);
+    if(state.pending.size)frame=requestAnimationFrame(()=>render(state));
+    else render(state);
+  };
+}
+
 /** Both conversation entrances describe the same model selection and display state. */
 export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vision:VisionSelection|null,update:ConfigurationUpdate,applied:boolean) {
   const prefix=applied?'Active · ':'Saved · ';
@@ -61,19 +72,30 @@ const compactTokens = new Intl.NumberFormat('en',{notation:'compact',maximumFrac
 const pageSize=48;
 type ChooseModel=(item:ComposerProvider,model:string,effort:string|null,manual?:true)=>void;
 
+function connectionPicker(providers:ComposerProvider[],label:string,key:string) {
+  const menu=node('select');
+  menu.setAttribute('aria-label',label);menu.dataset.modelChoice=key;
+  // The closed control needs its own truncation box so the chevron stays visible.
+  if(CSS.supports('appearance','base-select')){
+    const face=node('button');face.type='button';
+    face.append(document.createElement('selectedcontent'));menu.append(face);
+  }
+  for(const item of providers)menu.add(new Option(item.id,item.id));
+  return menu;
+}
+
 function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string|null,selection:ComposerSelection|null,role:ModelRole,
                    {catalogs,errors,pending}:CatalogRead,choose:ChooseModel) {
   const library=node('div','picker-library'),tools=node('div','picker-toolbar'),list=node('div','picker-models');
-  const search=node('input','picker-search'),filter=node('select','picker-filter');
+  const search=node('input','picker-search'),filter=connectionPicker(providers,'Filter by connection','filter');
   search.type='search';search.autocomplete='off';search.spellcheck=false;search.placeholder='Find a model';
   search.setAttribute('aria-label','Search models');search.dataset.modelChoice='search';
   search.value=root.querySelector<HTMLInputElement>('.picker-search')?.value??'';
   const field=node('label','picker-find'),count=node('small','picker-match-count');
   count.setAttribute('aria-live','polite');
   field.append(icon('search'),search,count);tools.append(field);
-  filter.setAttribute('aria-label','Filter by connection');filter.dataset.modelChoice='filter';
-  filter.add(new Option('All providers',''));
-  for(const item of providers)filter.add(new Option(item.id,item.id));
+  filter.className='picker-filter';
+  filter.add(new Option('All providers','',true,true),0);
   const lastFilter=root.querySelector<HTMLSelectElement>('.picker-filter')?.value;
   if(lastFilter&&providers.some(item=>item.id===lastFilter))filter.value=lastFilter;
   if(providers.length>1)tools.append(filter);
@@ -81,13 +103,11 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
   const manual=providers.filter(p=>!p.retained&&(p.manual||(!p.catalog&&p.id===selected)));
   if(manual.length) {
     const edit=node('button','picker-add-id','ID'),form=node('form','picker-custom');
-    const provider=node('select'),box=node('input'),use=node('button','picker-use','Use ID'),hint=node('small');
+    const provider=connectionPicker(manual,'API connection','manual-connection'),box=node('input'),use=node('button','picker-use','Use ID'),hint=node('small');
     const old=root.querySelector<HTMLFormElement>('.picker-custom');
     edit.type='button';edit.prepend(icon('plus'));edit.title='Custom model ID…';edit.setAttribute('aria-label',edit.title);
     edit.dataset.modelChoice='manual';tools.append(edit);
     form.hidden=!old||old.hidden;edit.setAttribute('aria-expanded',String(!form.hidden));
-    provider.setAttribute('aria-label','API connection');provider.dataset.modelChoice='manual-connection';
-    for(const p of manual)provider.add(new Option(p.id,p.id));
     const previous=old?.querySelector('select')?.value;
     const selectedAPI=manual.find(p=>p.id===(previous??selected))??manual[0];
     provider.value=selectedAPI.id;
@@ -98,6 +118,7 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
     box.onkeydown=e=>{if(e.key==='Enter'&&(e.isComposing||e.keyCode===229))e.preventDefault();};
     const describe=()=>{
       const item=manual[provider.selectedIndex];
+      provider.title=item.id;
       hint.textContent='Uses '+item.id+' capabilities · '+(item.effort?effortLabel(item.effort)+' effort':'Provider default');
     };
     provider.onchange=describe;describe();
@@ -134,6 +155,7 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
   candidates.sort((a,b)=>Number(b.active)-Number(a.active)||Number(b.compatible)-Number(a.compatible)||
     Number(b.item.model===b.model.slug)-Number(a.item.model===a.model.slug));
   function render() {
+    filter.title=filter.selectedOptions[0].text;
     const words=search.value.trim().toLocaleLowerCase().split(/\s+/);
     const visible=(id:string)=>!filter.value||filter.value===id;
     const matches=candidates.filter(row=>visible(row.item.id)&&words.every(word=>row.terms.includes(word)));
@@ -182,9 +204,9 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
   search.oninput=filter.onchange=()=>{limit=pageSize;render();list.scrollTop=0;};
   search.onkeydown=event=>{
     if(event.isComposing||event.keyCode===229)return;
-    const first=list.querySelector<HTMLButtonElement>('button:enabled');
     if(event.key==='ArrowDown'||event.key==='Enter'){
       event.preventDefault();
+      const first=list.querySelector<HTMLButtonElement>('button:enabled');
       if(event.key==='Enter')first?.click();else first?.focus();
     }
   };
@@ -236,7 +258,7 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
   const scrollTop=root.querySelector('.picker-models')?.scrollTop??0;
   function restore() {
     const list=root.querySelector('.picker-models');
-    if(list)list.scrollTop=scrollTop;
+    if(list&&scrollTop)list.scrollTop=scrollTop;
     if(!focus)return;
     const next=root.querySelector<HTMLElement>('[data-model-choice="'+CSS.escape(focus)+'"]');
     next?.focus({preventScroll:true});

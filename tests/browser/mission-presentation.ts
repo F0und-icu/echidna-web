@@ -73,6 +73,10 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     assert.equal(await selectedChoice.locator('.mission-card-goal').innerText(),current.goal);
     assert.ok(await selectedChoice.locator('.mission-card-goal').evaluate(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)*2+1));
     await screenshot(page,screenshots,'mission-card-grid.png');
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await choices.locator('.mission-choice-card').nth(2).evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('End');
+    assert.ok(await choices.locator('.mission-choice-card').last().evaluate(el=>el===document.activeElement));
     await page.keyboard.press('Escape');await choices.waitFor({state:'hidden'});
     assert.equal(await stack.getAttribute('aria-expanded'),'false');assert.ok(await stack.evaluate(el=>el===document.activeElement));
     await stack.press('Space');await choices.waitFor();
@@ -106,6 +110,11 @@ export async function missionPresentationChecks(workspace:Page,screenshots?:stri
     assert.ok(mobilePicker.x>=8&&mobilePicker.x+mobilePicker.width<=382&&mobilePicker.y>=8&&mobilePicker.y+mobilePicker.height<=836,
       'the mobile grid stays within the viewport');
     assert.ok(await choices.evaluate(el=>el.scrollWidth<=el.clientWidth),'mission cards do not cause horizontal overflow');
+    assert.ok(await selectedChoice.evaluate(el=>el.getBoundingClientRect().top>=el.closest('section')!.querySelector('header')!.getBoundingClientRect().bottom),
+      'reopening after a scroll brings the active card below the sticky header');
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await choices.locator('.mission-choice-card').nth(1).evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('Home');
     await screenshot(page,screenshots,'mission-card-grid-mobile.png');
     await page.keyboard.press('Escape');await choices.waitFor({state:'hidden'});
     await page.emulateMedia({reducedMotion:'reduce'});await stack.hover();

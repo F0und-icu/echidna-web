@@ -180,10 +180,21 @@ export async function memoryChecks(page: Page) {
   await waitForRetainedDraft('original');
   assert.equal((await doc()).writable, true, 'returning to the original Project-memory Session restores editing');
   assert.equal(await editor.isEditable(), true);
-  await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
+  assert.equal(await page.locator('.chat-entry.user .chat-image-name').textContent(),'pasted.png','a warm return preserves the original upload name');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
   assert.equal(await page.locator('.subcommand').count(), 2);
   await page.locator('#overview-link').click();
   await editor.fill(draft);
   await mode.click();
+  // A fresh native restore has artifact references instead of browser file names.
+  for(let i=0;i<4;i++){
+    await page.locator('#new-session').click();
+    await ready(page);
+  }
+  await page.locator('.recent-session[data-id=' + JSON.stringify(session) + ']').click();
+  await ready(page);
+  await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
+  await page.locator('.chat-code-block').first().waitFor({state:'attached'});
+  assert.equal(await page.locator('.subcommand').count(),2);
+  await page.locator('#overview-link').click();
 }
