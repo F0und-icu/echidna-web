@@ -56,7 +56,7 @@ export class Runtime {
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   recovery?: InputRecovery;
   turnInProgress = false;
-  private known = new Set<string>();
+  activeProcesses = false;
   private display = new TurnDisplay();
   private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
   private responses?: {id:string;session:string;events:ModelResponse[]};
@@ -124,13 +124,13 @@ export class Runtime {
   async discover() {
     const list = await jsonCommand(this.binary, this.project, this.config, ['session', 'list']);
     if (!Array.isArray(list.sessions)) throw new Error('The CLI did not list sessions.');
-    this.known = new Set(list.sessions.map(row => stringField(object(row), 'session_id')));
+    this.history.sessions = new Set(list.sessions.map(row => stringField(object(row), 'session_id')));
     this.changed();
   }
 
   state() {
     const cached = new Map(this.archive.recents().map(row => [row.id, row]));
-    const ids=new Set([...this.known,...cached.keys()]);
+    const ids=new Set([...this.history.sessions,...cached.keys()]);
     const sessions = [...ids].map(id => cached.get(id) ?? {id, title:id, updated:null,status:'active' as const});
     sessions.sort((a, b) => (b.updated ?? '').localeCompare(a.updated ?? ''));
     const applied = this.active && !this.broken && this.appliedRevision ? this.running : undefined;
@@ -170,7 +170,7 @@ export class Runtime {
       if (this.active && !this.ready) throw new Conflict('Echidna is processing this session.');
       if (this.active && id === this.session && !reopen) return;
       if(id!==null){this.archive.assertReadable(id);if(this.archive.status(id)==='archived')throw new Conflict('Restore this archived Session before opening it.');}
-      if (id !== null && !this.known.has(id)) throw new BadRequest('Unknown session in this project.');
+      if (id !== null && !this.history.sessions.has(id)) throw new BadRequest('Unknown session in this project.');
       let snapshot = this.configurations.snapshot(id);
       if (expectedRevision !== undefined && this.configuration.revision(snapshot.bytes) !== expectedRevision) {
         throw new Conflict('The saved settings changed before the session could reopen.');
@@ -271,11 +271,11 @@ export class Runtime {
   manageSession(input:SessionLifecycleInput,beforeClose:()=>void,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
     return this.exclusive(async()=>{
       const {id,action}=input,status=this.archive.status(id);
-      if(!this.known.has(id)&&!this.archive.recents().some(row=>row.id===id))throw new BadRequest('Unknown Session in this project.');
+      if(!this.history.sessions.has(id)&&!this.archive.recents().some(row=>row.id===id))throw new BadRequest('Unknown Session in this project.');
       if(action==='delete'&&status==='deleted')return;
       if(action!=='delete')this.archive.assertReadable(id);
       if(action==='restore') {
-        if(!this.known.has(id))throw new BadRequest('The archived native Session no longer exists.');
+        if(!this.history.sessions.has(id))throw new BadRequest('The archived native Session no longer exists.');
         this.archive.setStatus(id,'active');this.changed();return;
       }
       if(this.active&&(action==='delete'||this.session===id)) {
@@ -286,7 +286,7 @@ export class Runtime {
         if(action==='archive')this.archive.setStatus(id,'archived');
         else {
           await deleteSession(this.binary,this.project,id,this.archive,this.configurations,prepareAttemptRemoval);
-          this.known.delete(id);this.history.forget(id);
+          this.history.sessions.delete(id);this.history.forget(id);
         }
       } finally {
         if(this.session===id&&this.archive.status(id)!=='active') {
@@ -319,13 +319,15 @@ export class Runtime {
     });
   }
 
-  private async input(mode: string, recovery: unknown) {
+  private async input(mode: string, recovery: unknown, activeProcesses: unknown) {
     if (this.closing) return;
     if (mode === 'paste' || mode === 'task') this.paste?.resolve(mode === 'paste');
     this.inputReady = false;
     if (mode !== 'task') return;
     if(recovery!==undefined && recovery!=='resume' && recovery!=='context')throw new Error('Invalid Echidna input recovery state.');
+    if(activeProcesses!==undefined&&typeof activeProcesses!=='boolean')throw new Error('Invalid Echidna background process state.');
     this.recovery=recovery;
+    this.activeProcesses=activeProcesses===true;
     // A recovery prompt accepts commands but cannot answer a binding probe.
     if(recovery && this.binding==='needed')this.bindingUnavailable();
     if(this.restoring) {
@@ -484,11 +486,11 @@ export class Runtime {
         this.appliedHostText = undefined;
         this.binding = 'needed';
         this.samples.clear();
-        this.known.add(id);
+        this.history.sessions.add(id);
         this.archive.session(id);
         break;
       }
-      case 'input': await this.input(stringField(row, 'mode'),row.recovery); break;
+      case 'input': await this.input(stringField(row, 'mode'),row.recovery,row.active_processes); break;
       case 'resume_history_start': {
         const restore=this.restoring;
         if(!restore||row.session_id!==this.session||row.session_id!==restore.session||restore.items!==null)throw new Error('Unexpected restored transcript start.');

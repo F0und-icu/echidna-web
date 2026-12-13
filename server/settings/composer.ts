@@ -51,16 +51,19 @@ export function composerEdit(input:Record<string,unknown>):ComposerEdit {
     if(provider!==null&&typeof provider!=='string'||model!==undefined&&typeof model!=='string'||capability_mapping!==undefined&&typeof capability_mapping!=='string')throw new BadRequest('Expected a media provider, model and capability mapping.');
     return {role,provider,model,capability_mapping,revision,resourcesRevision};
   }
+  if(input.manual!==undefined&&input.manual!==true)throw new BadRequest('Expected an explicit manual model selection.');
+  const manual=input.manual===true?{manual:true as const}:{};
   if(role==='vision') {
+    if(input.manual&&(!provider||!model))throw new BadRequest('Choose a vision connection and model ID.');
     if(!isVisionMode(mode)||(provider!==null&&typeof provider!=='string')||
       (model!==undefined&&typeof model!=='string')||(effort!=null&&typeof effort!=='string')) {
       throw new BadRequest('Expected an image route and a vision model selection.');
     }
-    return {role,revision,resourcesRevision,mode,provider,model,effort};
+    return {role,revision,resourcesRevision,mode,provider,model,effort,...manual};
   }
   if((role!==undefined&&role!=='text')||typeof provider!=='string'||typeof model!=='string'||
     (effort!==null&&typeof effort!=='string'))throw new BadRequest('Expected a model selection and its settings revision.');
-  return {revision,resourcesRevision,provider,model,effort};
+  return {revision,resourcesRevision,provider,model,effort,...manual};
 }
 
 // Mirror the CLI's image route in domain/profile.rs using the profile's declared capabilities.
@@ -145,15 +148,19 @@ export async function composerSettings(file: ConfigurationFile, session: string,
   const profile = configTable(tableAt(config, ['agent_profiles', String(config.active_agent_profile)]));
   const all = configTable(config.providers), mappings = configTable(config.capability_mappings);
   function choices(revision: string, pending: boolean, resourcesRevision=resourceDocument.revision): ComposerSettings {
-    const providers: ComposerProvider[] = [], secondary: ComposerProvider[] = [];
+    const providers: ComposerProvider[] = [], secondary: ComposerProvider[] = [],textOnlyProviders:string[]=[];
     for (const [id, value] of Object.entries(configTable(resourceConfig.providers))) {
       const provider = configTable(value), selection = providerSelection(resourceConfig, provider);
       const mapping = configTable(configTable(resourceConfig.capability_mappings)[String(provider.capability_mapping)], 'A provider references a missing or invalid capability mapping.');
       if (!selection || !mapping.text_input || !mapping.streaming) continue;
-      if (id !== profile.vision && mapping.tool_call && (profile.vision_mode !== 'primary_direct' || mapping.image_input)) {
-        providers.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
+      const choice:ComposerProvider={id,...selection};
+      if(hasModelCatalog(provider))choice.catalog=true;
+      if(provider.api_key!==undefined||provider.credential_ref!==undefined)choice.manual=true;
+      if (id !== profile.vision && mapping.tool_call) {
+        if(profile.vision_mode==='primary_direct'&&!mapping.image_input)textOnlyProviders.push(id);
+        else providers.push(choice);
       }
-      if (id !== profile.primary && mapping.image_input) secondary.push({id,...selection,...(hasModelCatalog(provider)?{catalog:true as const}:{})});
+      if (id !== profile.primary && mapping.image_input) secondary.push(choice);
     }
     const {primaryImage, selection} = configuredVision(config, profile);
     function retained(id:string,list:ComposerProvider[]) {
@@ -167,17 +174,19 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     const dedicated=visionProvider===null?null:retained(visionProvider,secondary);
     return {session, revision, resourcesRevision, pendingReopen:pending, queued:false, applied:null,
       update:{revision,status:'saved',message:'Saved selection; no running configuration is confirmed.'},provider:String(profile.primary), current:selected, providers,
-      media:mediaSettings(config,profile,resourceConfig),
+      ...(textOnlyProviders.length?{textOnlyProviders}:{}),media:mediaSettings(config,profile,resourceConfig),
       vision:{...selection, current:selection.route==='primary_direct'?selected:selection.route==='secondary_tool'?dedicated:null,
         primaryImage, provider:visionProvider, providers:secondary}};
   }
   const result = choices(current.revision, pendingReopen);
   if (!edit) return result;
-  async function select(selected:ComposerProvider,model:string,effort:string|null|undefined) {
+  async function select(selected:ComposerProvider,model:string,effort:string|null|undefined,manual?:true) {
     if(selected.retained)throw new BadRequest('This provider is retained only by this Session. Choose an available shared provider.');
     if (!model.trim() || /[\u0000-\u001f\u007f]/.test(model)) throw new BadRequest('Enter a model ID.');
     if (effort != null && !/^[a-zA-Z0-9_-]{1,64}$/.test(effort)) throw new BadRequest('Enter a valid reasoning effort.');
-    const nextEffort=effort===undefined?selected.effort:effort;
+    if(manual&&(!selected.manual||effort!=null))throw new BadRequest('Manual IDs require an API connection and its configured reasoning setting.');
+    const useCatalog=selected.catalog&&!manual;
+    const nextEffort=manual||effort===undefined?selected.effort:effort;
     const importedResources=parseConfig(Buffer.from(resourceDocument.text));
     const provider=configTable(configTable(importedResources.providers)[selected.id]);
     const mapping=configTable(configTable(importedResources.capability_mappings)[String(provider.capability_mapping)]);
@@ -188,20 +197,17 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     const previousMapping=previous?configTable(mappings[String(previous.capability_mapping)]):undefined;
     // Imported connections use this Session's generations and never overwrite another provider's mapping.
     if(previous&&previousMapping) {
-      if(!selected.catalog&&isDeepStrictEqual(providerMeaning(provider,mapping),providerMeaning(previous,previousMapping)))return false;
+      if(!useCatalog&&isDeepStrictEqual(providerMeaning(provider,mapping),providerMeaning(previous,previousMapping)))return false;
       if(BigInt(previous.generation as number|bigint)>BigInt(provider.generation as number|bigint))provider.generation=previous.generation;
       if(BigInt(previousMapping.version as number|bigint)>BigInt(mapping.version as number|bigint))mapping.version=previousMapping.version;
     }
     all[selected.id]=provider;
-    const imported=forkProviderMapping(selected.id,provider,mappings,mapping), importedName=String(provider.capability_mapping);
-    if(selected.catalog) {
+    forkProviderMapping(selected.id,provider,mappings,mapping);
+    const importedName=String(provider.capability_mapping);
+    if(useCatalog) {
       if(!native)throw new Error('Catalog selection requires the native configuration runtime.');
       await selectCatalogModel(native,file,config,selected.id,model,nextEffort);
       if(provider.capability_mapping!==importedName)delete mappings[importedName];
-    } else {
-      provider.model=model;
-      if(nextEffort===null)delete imported.reasoning_effort;
-      else imported.reasoning_effort=nextEffort;
     }
     // A fresh catalog may update capabilities, but unchanged semantics do not need a new runtime generation.
     if(previous&&previousMapping&&isDeepStrictEqual(providerMeaning(provider,configTable(mappings[String(provider.capability_mapping)])),
@@ -230,7 +236,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       if (!selected) throw new BadRequest('Choose a vision provider before changing its model settings.');
       const saved=edit.provider===result.vision.provider?providerSelection(config,configTable(all[edit.provider!])):null;
       modelChanged = await select(selected, edit.model ?? saved?.model ?? selected.model,
-        edit.effort===undefined?(saved?saved.effort:selected.effort):edit.effort);
+        edit.effort===undefined?(saved?saved.effort:selected.effort):edit.effort,edit.manual);
     }
     profileChanged = result.vision.provider !== edit.provider || profile.vision_mode !== edit.mode;
     if (edit.provider === null) delete profile.vision;
@@ -239,7 +245,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
   } else {
     const selected = result.providers.find(p => p.id === edit.provider);
     if (!selected) throw new BadRequest('Choose a configured provider compatible with the primary role.');
-    modelChanged = await select(selected, edit.model, edit.effort);
+    modelChanged = await select(selected, edit.model, edit.effort, edit.manual);
     profileChanged = profile.primary !== selected.id;
     profile.primary = selected.id;
   }

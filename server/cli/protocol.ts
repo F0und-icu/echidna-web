@@ -42,10 +42,17 @@ export function mediaReference(raw:unknown):MediaReference {
 export function modelRequest(row:Record<string,unknown>):ModelRequest {
   const content=object(row.content);
   if(row.phase!=='prepared_for_send'||!['full','incremental'].includes(String(row.delivery))||row.truncated!==false||
-    !Array.isArray(row.omitted)||!row.omitted.every(value=>typeof value==='string')||
-    !Array.isArray(content.input)||!('text' in content)||
+    !Array.isArray(row.omitted)||!row.omitted.every(value=>typeof value==='string'))throw new Error('Invalid native request observation.');
+  const metadata:Omit<ModelRequest,'content'>={phase:row.phase,model:stringField(row,'model'),delivery:row.delivery as ModelRequest['delivery'],
+    truncated:false,omitted:row.omitted};
+  if('messages' in content) {
+    if(row.delivery!=='full'||!Array.isArray(content.messages)||!('response_format' in content)||'input' in content)
+      throw new Error('Invalid native Chat Completions observation.');
+    return {...metadata,content:{messages:content.messages.map(object),response_format:content.response_format}};
+  }
+  if(!Array.isArray(content.input)||!('text' in content)||
     (content.previous_response_id!==null&&typeof content.previous_response_id!=='string'))throw new Error('Invalid native request observation.');
-  let hosted:ModelRequest['content']['hosted_image_tool'];
+  let hosted:Extract<ModelRequest['content'],{input:unknown}>['hosted_image_tool'];
   if(content.hosted_image_tool!==undefined){
     const tool=object(content.hosted_image_tool),quality=tool.quality;
     if(tool.type!=='image_generation'||quality!==undefined&&(typeof quality!=='string'||!['low','medium','high','auto'].includes(quality))) {
@@ -54,8 +61,7 @@ export function modelRequest(row:Record<string,unknown>):ModelRequest {
     hosted={type:'image_generation',...(tool.model!==undefined?{model:stringField(tool,'model')}:{}),
       ...(quality!==undefined?{quality:quality as NonNullable<typeof hosted>['quality']}:{})};
   }
-  return {phase:row.phase,model:stringField(row,'model'),delivery:row.delivery as ModelRequest['delivery'],truncated:false,
-    omitted:row.omitted,content:{instructions:stringField(content,'instructions'),input:content.input.map(object),
+  return {...metadata,content:{instructions:stringField(content,'instructions'),input:content.input.map(object),
       text:content.text,previous_response_id:content.previous_response_id,...(hosted?{hosted_image_tool:hosted}:{})}};
 }
 

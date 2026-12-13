@@ -109,12 +109,8 @@ function controls() {
     for(const preview of document.querySelectorAll<HTMLElement>('#workspace-panels .loading-preview,#configuration-page>.loading-preview'))
       preview.hidden=stateFailed;
   }
-  const switching = !online || acting || (!!state?.connected && !state.ready);
-  start.disabled = switching;
-  for (const btn of recent.querySelectorAll('button')) {
-    const current = !!state?.connected && btn.dataset.id === state.session;
-    btn.disabled = acting || (!current && switching);
-  }
+  start.disabled = !online || acting;
+  for (const btn of recent.querySelectorAll('button')) btn.disabled = start.disabled;
   conversation.availability(online, acting);
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
     sessionChange ? ['busy',sessionChange==='create'?'Creating session':'Restoring session'] :
@@ -169,7 +165,13 @@ function renderSessions(next: WorkspaceState) {
     btn.title = item.title + ' · ' + item.id;
     const time = node('time', '', relative(item.updated));
     if (item.updated) { time.dateTime = item.updated; time.title = new Date(item.updated).toLocaleString(); }
-    btn.append(node('span', 'recent-name', item.title || item.id), time);
+    btn.append(node('span', 'recent-name', item.title || item.id));
+    if(item.background){
+      const labels={running:'Running',jobs:'Jobs',done:'Done',cancelled:'Stopped',attention:'Review',disconnected:'Offline'};
+      btn.dataset.background=item.background;
+      btn.append(node('small','',labels[item.background]));
+      btn.title+=' · '+labels[item.background];
+    }else btn.append(time);
     fragment.append(btn);
   }
   if (!active.length) fragment.append(node('p', 'recents-empty', 'No recent sessions'));
@@ -215,7 +217,7 @@ function applyState(next: WorkspaceState) {
   guidance.setReload(next.agentReload);
   if (!guidancePage.hidden && !switched && ((!old.ready && next.ready)
     || JSON.stringify(old.agentReload) !== JSON.stringify(next.agentReload))) void guidance.show();
-  if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status'])) renderSessions(next);
+  if (switched || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status','background'])) renderSessions(next);
   if (!workspacePanels.hidden) refreshPanels(next);
   else conversation.selection(next, realtime);
   const reportsChanged = switched || next.project !== old.project
@@ -223,7 +225,7 @@ function applyState(next: WorkspaceState) {
   const usageChanged = reportsChanged || rowsChanged(old.requests, next.requests, ['id','detail_revision']);
   if (bill === 'task' && (reportsChanged || (next.ready && !old?.ready))) void taskBills?.update(next);
   if (bill === 'session' && usageChanged) renderStatement(next);
-  if (bill === 'daily' && old && (usageChanged||rowsChanged(old.sessions,next.sessions,['id','status']))) void daily?.refresh();
+  if (bill === 'daily' && old && (usageChanged||rowsChanged(old.sessions,next.sessions,['id','status','background']))) void daily?.refresh();
 }
 
 let needsRefresh = false, pendingRead: Promise<void> | null = null;

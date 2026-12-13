@@ -65,6 +65,17 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.deepEqual(reads, ['/api/settings?scope=resources']);
     await primary(page, 'model').waitFor();
     await screenshot(page, folder, 'configuration-desktop.png');
+    await page.getByRole('button',{name:'Browse models'}).click();
+    await page.getByRole('combobox',{name:'Available models'}).selectOption('fixture-alternate');
+    assert.equal(await primary(page,'model').inputValue(),'fixture-alternate');
+    assert.equal((await disk()).providers.primary.model,original.model,'model browsing only edits the draft');
+    await primary(page,'model').fill(original.model);
+    const base=primary(page,'base_url'),savedBase=await base.inputValue();
+    await base.fill('https://example.invalid/v1');
+    assert.ok(await page.getByRole('combobox',{name:'Available models'}).isHidden());
+    await page.getByText('Save connection changes to browse models.').waitFor();
+    await base.fill(savedBase);
+    await page.getByRole('button',{name:'Browse models'}).waitFor();
     const modes = page.getByRole('radiogroup', {name:'Credential source'});
     await modes.getByRole('radio', {name:'Inline API key', checked:true}).press('ArrowRight');
     await modes.getByRole('radio', {name:'Environment variable',checked:true}).waitFor();
@@ -77,6 +88,7 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.equal(await secret.inputValue(), '');
     await primary(page, 'model').fill('browser-model');
     await secret.fill('fixture-replacement-key');
+    await page.getByText('Save connection changes to browse models.').waitFor();
     assert.equal(await page.locator('[data-category=profiles]').count(), 0, 'profiles remain in the configuration file');
     await selectCategory(page, 'rsi');
     await page.getByText('Source:', {exact:false}).waitFor();
@@ -331,9 +343,20 @@ async function providerCreationChecks(page:Page) {
 
   const beforeCancel=await resources();
   await page.getByRole('button',{name:'Add provider',exact:true}).click();
-  await page.getByRole('textbox',{name:'New provider name',exact:true}).fill('browser-canceled');
+  await page.getByRole('combobox',{name:'Connection preset'}).selectOption({label:'OpenRouter'});
+  const newName=page.getByRole('textbox',{name:'New provider name',exact:true});
+  assert.equal(await newName.inputValue(),'openrouter');
+  await newName.fill('browser-canceled');
   await page.getByRole('button',{name:'Add',exact:true}).click();
-  await setting(page,'providers','browser-canceled','api_key').locator('input').fill('private-canceled-sentinel');
+  const draftField=(id:string)=>setting(page,'providers','browser-canceled',id);
+  assert.ok(await draftField('wire_api').getByRole('radio',{name:'Chat Completions'}).isChecked());
+  assert.equal(await draftField('base_url').locator('input').inputValue(),'https://openrouter.ai/api/v1');
+  assert.equal(await draftField('api_key').locator('input').inputValue(),'');
+  await draftField('base_url').locator('input').fill(endpoint+'/responses');
+  await page.getByRole('button',{name:'Use base URL'}).click();
+  assert.equal(await draftField('base_url').locator('input').inputValue(),endpoint);
+  assert.ok(await draftField('wire_api').getByRole('radio',{name:'Responses'}).isChecked());
+  await draftField('api_key').locator('input').fill('private-canceled-sentinel');
   await page.getByRole('button',{name:'Remove provider',exact:true}).click();
   await page.getByRole('button',{name:'Remove provider',exact:true}).click();
   assert.ok(await page.getByRole('button',{name:'Save changes',exact:true}).isDisabled());

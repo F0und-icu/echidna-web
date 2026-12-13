@@ -10,6 +10,7 @@ export function isMediaRole(value:unknown):value is MediaRole{return mediaRoles.
 const capable=(mapping:TomlTable,role:MediaRole)=>role==='image'?mapping.image_generation===true||mapping.image_edit===true:
   mapping[role==='speech'?'speech_generation':'audio_transcription']===true;
 const apiProvider=(provider:TomlTable)=>!provider.chatgpt_subscription&&!provider.codex_subscription;
+const supportsHosted=(provider:TomlTable)=>apiProvider(provider)&&provider.wire_api==='responses';
 // Exact operation presets verified against the implemented media APIs. Catalog
 // membership only makes these suggestions visible; it never grants capabilities.
 const presets:Record<MediaRole,string[]>={image:['gpt-image-2.5-flare'],
@@ -28,8 +29,8 @@ export function mediaSettings(config:TomlTable,profile:TomlTable,library:TomlTab
   const sharedProviders=configTable(library.providers),sharedMappings=configTable(library.capability_mappings);
   const declared=configTable(mappings[String(primary.capability_mapping)]).hosted_image_generation===true;
   const sharedPrimary=Object.hasOwn(sharedProviders,String(profile.primary))?configTable(sharedProviders[String(profile.primary)]):null;
-  const sharedDeclared=sharedPrimary!==null&&apiProvider(sharedPrimary)&&configTable(sharedMappings[String(sharedPrimary.capability_mapping)]).hosted_image_generation===true;
-  const availability:MediaSettings['hosted_image']['availability']=!apiProvider(primary)?'api_required':declared?'ready':sharedDeclared?'shared':'undeclared';
+  const sharedDeclared=sharedPrimary!==null&&supportsHosted(sharedPrimary)&&configTable(sharedMappings[String(sharedPrimary.capability_mapping)]).hosted_image_generation===true;
+  const availability:MediaSettings['hosted_image']['availability']=!supportsHosted(primary)?'api_required':declared?'ready':sharedDeclared?'shared':'undeclared';
   const imageProvider=typeof media.image_provider==='string'?configTable(providers[media.image_provider]):null;
   const imageMapping=imageProvider?configTable(mappings[String(media.image_capability_mapping??imageProvider.capability_mapping)]):null;
   const result:MediaSettings={image_route:typeof media.image_provider==='string'?'dedicated':availability==='ready'?'text_model':'unavailable',

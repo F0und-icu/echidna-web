@@ -4,7 +4,8 @@ export interface ModelRequest {
   model:string;
   delivery:'full'|'incremental';
   content:{instructions:string;input:Record<string,unknown>[];text:unknown;previous_response_id:string|null;
-    hosted_image_tool?:{type:'image_generation';model?:string;quality?:'low'|'medium'|'high'|'auto'}};
+    hosted_image_tool?:{type:'image_generation';model?:string;quality?:'low'|'medium'|'high'|'auto'}}
+    | {messages:Record<string,unknown>[];response_format:unknown};
   omitted:string[];
   truncated:false;
 }

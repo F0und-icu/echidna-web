@@ -158,6 +158,9 @@ export async function billingRanges(workspace: Page) {
     await page.emulateMedia({reducedMotion:'no-preference'});
     await page.locator('#billing-link').click();
     await checkStatement(page, usage.slice(3), 'Task receipt');
+    const tasks=page.locator('.task-bill-list button');
+    assert.equal(await tasks.filter({hasText:'Summarize the field notes'}).locator('small span').textContent(),'4.4%');
+    assert.ok(await tasks.filter({hasText:'Review the release plan'}).locator('.task-share').isHidden());
     await page.getByRole('button', {name:/Summarize the field notes/}).and(page.locator('.task-bill-list button')).click();
     await checkStatement(page, [usage[0], usage[2]], 'Task receipt');
     assert.equal(await page.locator('.statement-ordinal').first().innerText(), 'U003');
@@ -237,6 +240,12 @@ export async function dailyBilling(workspace: Page, folder?: string) {
         'the offline CLI has recorded requests and reported usage');
       await daily.getByRole('button', {name:days + ' days', exact:true, pressed:true}).waitFor();
       await daily.locator('[role=slider][aria-valuemax="' + days + '"]').first().waitFor();
+      const activity=await daily.locator('.daily-dates button').evaluateAll((buttons:HTMLButtonElement[])=>buttons.map(button=>({
+        title:button.title,value:parseFloat(button.style.getPropertyValue('--usage')),
+      })));
+      assert.equal(activity.length,days);
+      assert.equal(Math.max(...activity.map(day=>day.value)),100);
+      assert.ok(activity.every(day=>day.value===0||day.title.endsWith(' reported tokens')));
       return data;
     };
 

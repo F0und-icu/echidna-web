@@ -41,6 +41,15 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   const selectionProgress = at('.selection-progress', conversation);
   at('#selection-label',selectionProgress).prepend(waitMark());
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
+  const stop=node('button','stop-turn');
+  stop.type='button';stop.hidden=true;stop.title='Stop this task';stop.setAttribute('aria-label',stop.title);
+  send.before(stop);
+  stop.onclick=async()=>{
+    busy(true);
+    try{await api('/api/session/stop','POST',{session:state!.session});await refresh();}
+    catch(error){showError(error);}
+    finally{busy(false);}
+  };
   const inputDrafts = new Map<string, string>();
   const attachment=setupAttachment(composer,{key:()=>previewSession??state?.session??null,disabled:()=>input.disabled,
     audio:()=>!!state?.media?.transcription.provider,changed:controls,error:showError});
@@ -171,6 +180,9 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     const mode=online&&previewSession===null&&state?.connected?state.recovery:undefined;
     recovery(mode,!input.disabled&&!!state?.ready,view.transcript);
     send.disabled = input.disabled || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value);
+    send.hidden=!!state?.turnInProgress&&state.connected&&!state.ready&&previewSession===null;
+    stop.hidden=!send.hidden;
+    stop.disabled=input.disabled;
     model.disabled = vision.disabled = input.disabled;
     for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=input.disabled;
     options.hidden=previewSession!==null||!state?.composer;

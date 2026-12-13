@@ -9,7 +9,10 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
   const panel = node('div', 'composer-picker'), title = node('h3'), fields = node('div', 'picker-fields'), status = node('p');
   const header=node('div','picker-heading'),reload=node('button','picker-refresh');
   reload.type='button';reload.title='Refresh models';reload.setAttribute('aria-label','Refresh models');reload.append(icon('refresh'));
-  header.append(title,reload);
+  const dismiss=node('button','picker-refresh');
+  dismiss.type='button';dismiss.title='Close';dismiss.setAttribute('aria-label',dismiss.title);
+  dismiss.append(icon('close'));dismiss.onclick=()=>panel.hidePopover();
+  header.append(title,reload,dismiss);
   panel.popover = 'auto';
   panel.id = source.id;
   panel.tabIndex = -1;
@@ -43,7 +46,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
     }
   });
   fields.onkeydown = event => {
-    const buttons = [...fields.querySelectorAll<HTMLButtonElement>('button:enabled')];
+    const buttons = [...fields.querySelectorAll<HTMLButtonElement>('button:enabled')].filter(button=>button.checkVisibility());
     const index = buttons.indexOf(event.target as HTMLButtonElement);
     if (index < 0) return;
     const keys: Record<string, number> = {ArrowDown:(index + 1) % buttons.length, ArrowUp:(index + buttons.length - 1) % buttons.length, Home:0, End:buttons.length - 1};
@@ -68,12 +71,14 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
         fields.inert=doc.pendingReopen||doc.update.status==='applying';
         status.textContent=doc.update.status!=='applied'&&doc.update.status!=='saved'?doc.update.message:next.pending.size
           ? role==='text'||role==='vision'?'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.':'Reading optional media models…'
-          : Object.keys(next.errors).length?'Some catalogs could not be loaded. Refresh models to retry; other connections remain available.'
-          : doc.update.status==='saved'?doc.update.message:'Changes apply when the current task completes. '+(role==='text'||role==='vision'
-            ?'Reasoning levels follow each model’s catalog.':'');
+          : Object.keys(next.errors).length?'Some catalogs failed to load. Refresh to retry.'
+          : doc.update.status==='saved'?doc.update.message:'';
         if(next.pending.size||doc.update.status==='applying')status.prepend(waitMark());
         panel.scrollTop=top;position();
-        if(!fields.inert&&document.activeElement===panel)fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus({preventScroll:true});
+        if(!fields.inert&&document.activeElement===panel){
+          const search=matchMedia('(pointer:fine)').matches&&fields.querySelector<HTMLInputElement>('.picker-search');
+          (search||fields.querySelector<HTMLButtonElement>('button[aria-pressed=true]'))?.focus({preventScroll:true});
+        }
       }
       async function save(edit: ComposerEdit) {
         const control = document.activeElement;
@@ -111,7 +116,9 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean) => voi
       if (anchor === button) return;
     }
     anchor = button;
+    panel.dataset.role=role;
     title.textContent = role === 'text' ? 'Text model' : role==='vision'?'Vision model':mediaLabels[role];
+    title.prepend(icon(role));
     fields.replaceChildren();
     button.setAttribute('aria-expanded', 'true');
     panel.showPopover();

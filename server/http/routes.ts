@@ -8,6 +8,7 @@ import {BadRequest, errorMessage} from '../errors.js';
 import {configurationRoutes,payload} from './configuration-routes.js';
 import {composerEdit} from '../settings/composer.js';
 import {uploadLimit, withImage} from './image-upload.js';
+import {ChatSessions} from '../chat-sessions.js';
 import type {Workbench} from '../workbench.js';
 import {missionRoutes} from '../mission/routes.js';
 import {commandChild} from '../storage/command-output.js';
@@ -64,6 +65,7 @@ type Query = {Querystring:Record<string,QueryValue>};
 const first = (value: QueryValue) => Array.isArray(value) ? value[0] : value;
 
 export function application(workbench: Workbench) {
+  const chats = new ChatSessions(workbench);
   const app = Fastify({logger:false, bodyLimit:bufferLimits.MAX_STRING_LENGTH});
   localBrowser(app);
   app.register(multipart, {throwFileSizeLimit:false, limits:{fileSize:uploadLimit, fieldSize:uploadLimit}});
@@ -77,7 +79,7 @@ export function application(workbench: Workbench) {
   });
   const shutdown = new AbortController();
   missionRoutes(app,workbench,shutdown.signal);
-  configurationRoutes(app,'/api',()=>workbench,shutdown.signal);
+  configurationRoutes(app,'/api',()=>chats.current,shutdown.signal);
   app.get<Query>('/api/media',async(request,reply)=>{
     const session=mediaQuery(first(request.query.session));
     if(!workbench.archive.recents().some(row=>row.id===session))throw new BadRequest('Unknown Session.');
@@ -87,31 +89,36 @@ export function application(workbench: Workbench) {
     const blob=first(request.query.blob);if(blob!==undefined&&blob!==file.hash)throw new BadRequest('Media hash changed.');
     return serveMedia(request,reply,file,blob===file.hash);
   });
-  app.addHook('onClose',()=>workbench.mediaFiles.close());
-  app.post('/api/session/lifecycle',request=>workbench.manageSession(sessionLifecycleInput(payload(request.body))));
-  app.get<Query>('/api/composer', async request => workbench.composer(first(request.query.session)));
+  app.addHook('onClose',async()=>{
+    try{await chats.close();}finally{await workbench.mediaFiles.close();}
+  });
+  app.post('/api/session/lifecycle',request=>chats.manage(sessionLifecycleInput(payload(request.body))));
+  app.get<Query>('/api/composer', async request => chats.current.composer(first(request.query.session)));
   app.put('/api/composer', async request => {
     const input=payload(request.body);
-    return workbench.composer(input.session,composerEdit(input));
+    return chats.current.composer(input.session,composerEdit(input));
   });
   app.get<Query & {Params:{id:string}}>('/api/guidance/:id', async request =>
-    workbench.guidanceDocument(request.query.session, request.params.id));
+    chats.current.guidanceDocument(request.query.session, request.params.id));
   app.put<{Params:{id:string}}>('/api/guidance/:id', async request => {
     const {session, text, revision} = payload(request.body);
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its revision.');
-    return workbench.guidanceDocument(session, request.params.id, {text, revision});
+    return chats.current.guidanceDocument(session, request.params.id, {text, revision});
   });
   app.get<Query>('/api/state', async request => {
-    const cursor=conversationRead(request.query),state=workbench.state();
-    return cursor===undefined?state:{...state,...workbench.runtime.conversation(cursor)};
+    const cursor=conversationRead(request.query),state=chats.state();
+    return cursor===undefined?state:{...state,...chats.current.runtime.conversation(cursor)};
   });
   app.post('/api/agent/reload',request=>{
     const input=payload(request.body);
     if(Object.keys(input).some(key=>key!=='session'&&key!=='manifest'))throw new BadRequest('Expected only session and an optional absolute manifest path.');
-    return workbench.agentReload(input.session,input.manifest);
+    return chats.reloadOwner(input.session).agentReload(input.session,input.manifest);
   });
-  app.get<Query>('/api/agent/reload',request=>workbench.agentReloadStatus(first(request.query.session)));
-  app.get<Query>('/api/usage/tasks', async request => workbench.taskUsage(first(request.query.session)));
+  app.get<Query>('/api/agent/reload',request=>{
+    const id=first(request.query.session);
+    return chats.reloadOwner(id).agentReloadStatus(id);
+  });
+  app.get<Query>('/api/usage/tasks', async request => chats.current.taskUsage(first(request.query.session)));
   app.get<Query>('/api/usage/daily', async request => {
     const days = first(request.query.days) ?? '7', zone = first(request.query.time_zone) ?? 'UTC';
     if (days !== '7' && days !== '30') throw new BadRequest('Choose a range of 7 or 30 days.');
@@ -132,7 +139,7 @@ export function application(workbench: Workbench) {
     closing = true;
     workbench.agentReloadUrl=null;
     shutdown.abort();
-    workbench.runtime.beginShutdown();
+    chats.beginShutdown();
     workbench.events.close();
   });
   app.addHook('onResponse', async () => {
@@ -145,36 +152,36 @@ export function application(workbench: Workbench) {
     if (id !== null && typeof id !== 'string') throw new BadRequest('Expected a session ID or null for a new session.');
     if (reopen !== undefined && typeof reopen !== 'boolean') throw new BadRequest('Expected a boolean reopen flag.');
     if (revision !== undefined && typeof revision !== 'string') throw new BadRequest('Expected the settings revision.');
-    if(id===null&&!reopen)await workbench.newChat(revision);
-    else await workbench.switch(id, reopen, revision);
+    await chats.switch(id,reopen===true,revision);
     return {ok:true};
   });
+  app.post('/api/session/stop',request=>chats.current.stopTurn(payload(request.body).session));
   app.post('/api/message', async request => {
     if (request.isMultipart()) {
-      await withImage(request, data => workbench.send(data.session, data.text, data.image));
+      await withImage(request, data => chats.current.send(data.session, data.text, data.image));
     } else {
       const {session,text} = payload(request.body);
       if (typeof text !== 'string') throw new BadRequest('Expected a text message.');
       const reload=/^\/agent reload(?: (\/[^\r\n\0]*))?$/.exec(text);
-      if(reload&&reload[0]===text&&(!reload[1]||reload[1].trim()===reload[1]))await workbench.agentReload(session,reload[1]);
-      else await workbench.send(session, text);
+      if(reload&&reload[0]===text&&(!reload[1]||reload[1].trim()===reload[1]))await chats.current.agentReload(session,reload[1]);
+      else await chats.current.send(session, text);
     }
     return {ok:true};
   });
   app.get<Query>('/api/request', async (request, reply) => {
-    return workbench.archive.request(workbench.runtime.session, first(request.query.id) ?? '')
+    return workbench.archive.request(chats.current.runtime.session, first(request.query.id) ?? '')
       ?? reply.code(404).send({error:'Request not found in the active session.'});
   });
   app.get<Query>('/api/command-output', async (request, reply) => {
     const child = commandChild(first(request.query.child));
-    return await workbench.output(first(request.query.session), first(request.query.call) ?? '', child)
+    return await chats.current.output(first(request.query.session), first(request.query.call) ?? '', child)
       ?? reply.code(404).send({error:'No retained output record for this command.'});
   });
-  app.get<Query>('/api/memory', async request => workbench.document(memoryScope(first(request.query.scope)), undefined, first(request.query.path)));
+  app.get<Query>('/api/memory', async request => chats.current.document(memoryScope(first(request.query.scope)), undefined, first(request.query.path)));
   app.put('/api/memory', async request => {
     const {scope, session, text, revision, path} = payload(request.body);
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its document revision.');
-    return workbench.document(memoryScope(scope), {session,text,revision}, memoryPath(path));
+    return chats.current.document(memoryScope(scope), {session,text,revision}, memoryPath(path));
   });
   return app;
 }

@@ -78,6 +78,8 @@ npm start -- --demo
 
 对话、工具输出、发送的提示词和模型响应都可以查看。任务地图中的对话窗口可移动、放大，也能进入独立 Session 页面。
 
+Chat 运行时可以打开其他会话继续工作，侧栏会显示后台任务的进度和完成状态。各会话保留自己的草稿和模型选择。支持 Responses 和流式 Chat Completions，模型可按连接筛选、搜索或手动填写部署 ID。
+
 按 **⌘B / Ctrl+B** 隐藏或恢复侧栏，按 **⌘K / Ctrl+K** 搜索页面和 Session。在对话标题旁点秒表查看本轮各阶段耗时，在 Requests 中可按编号、角色或状态筛选并切回 **Latest** 跟随最新请求。
 
 <p align="right"><sub>隔离离线界面示例 · <a href="docs/guide.md#workspace">工作区 ↗</a> · <a href="docs/guide.md#models">模型选择 ↗</a></sub></p>

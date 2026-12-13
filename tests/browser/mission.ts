@@ -366,7 +366,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   } finally {releaseCatalog();await page.unroute('**/api/missions/command',catalogBoundary);await page.unroute('**/api/missions/models?*',modelsBoundary);}
   await textButton.click();
   await modelPicker.getByRole('heading',{name:'Reasoning effort',exact:true}).waitFor();
-  assert.equal(await modelPicker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),0);
+  assert.equal(await modelPicker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),1);
   assert.deepEqual(await modelPicker.getByRole('group',{name:'Reasoning effort',exact:true}).getByRole('button').allTextContents(),['Provider default','Low','High','Max']);
   assert.equal(await modelPicker.getByRole('button',{name:/^(Apply|Cancel)$/}).count(),0);
   const effort=await modelPicker.getByRole('button',{name:'Low',exact:true}).getAttribute('aria-pressed')==='true'?'High':'Low';

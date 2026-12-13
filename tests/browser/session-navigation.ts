@@ -29,6 +29,8 @@ export async function sessionNavigationChecks(workspace:Page) {
     await recent(original.session).click();await conversation(original.session);
     assert.deepEqual(posts,[],'opening the connected current Session never reopens its runtime');
 
+    const draft=page.locator('#message-text');
+    await draft.fill('Draft for original Chat');
     await page.getByRole('link',{name:'Command map',exact:true}).click();
     let finishCreation!:()=>void;
     const creation=new Promise<void>(resolve=>{finishCreation=resolve;});
@@ -42,6 +44,8 @@ export async function sessionNavigationChecks(workspace:Page) {
     await page.unroute('**/api/session');
     const empty=await state(page);assert.ok(empty.session&&empty.session!==original.session);
     await conversation(empty.session);
+    assert.equal(await draft.inputValue(),'');
+    await draft.fill('Draft for second Chat');
     await page.locator('#conversation-content .panel-hint').filter({hasText:'No messages in this session yet.'}).waitFor();
     await page.getByRole('link',{name:'Command map',exact:true}).click();
     let finishRestore!:()=>void;
@@ -52,6 +56,7 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.ok(await page.locator('#new-session').isDisabled());
     finishRestore();
     await conversation(original.session);await page.unroute('**/api/session');
+    assert.equal(await draft.inputValue(),'Draft for original Chat');
     await page.locator('#conversation-content .chat-entry.user').filter({hasText:message.text.split('\n')[0]}).first().waitFor();
     assert.deepEqual(posts,[null,original.session],'creation and restoration each send one mutation before showing their dialogue');
 
@@ -61,8 +66,8 @@ export async function sessionNavigationChecks(workspace:Page) {
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.locator('#connection-status[data-state=busy]').waitFor();
     assert.ok(await recent(original.session).isEnabled(),'a running current Session can still be viewed');
-    assert.ok(await recent(empty.session).isDisabled(),'a running Session cannot be replaced');
-    assert.ok(await page.locator('#new-session').isDisabled());
+    assert.ok(await recent(empty.session).isEnabled(),'another Chat can open while this Session runs');
+    assert.ok(await page.locator('#new-session').isEnabled());
     await recent(original.session).click();await conversation(original.session);
     assert.deepEqual(posts,[null,original.session],'viewing a busy Session sends no switch request');
     await page.unroute(stateEndpoint);

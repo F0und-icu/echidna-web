@@ -9,7 +9,7 @@ import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
 
 const descriptions: Record<string,string> = {
-  providers:'Shared by Chat and Command Map. Connection changes refresh this Session’s selected providers; each Session keeps its own model and reasoning choice.',
+  providers:'Connections are shared across Chat and Command Map. Each session keeps its own model and effort.',
   capabilities:'Shared model capabilities and limits. Each Session keeps its own model and reasoning selection.',
   runtime:'Request limits and compaction changes apply when this Session’s current task completes.',
   rsi:'RSI switches belong to the Agent definition. This view shows the source file, not the saved binding of an existing session.',
@@ -27,6 +27,16 @@ const authLabels: Record<string,string> = {
   api_key:'Inline API key', credential_ref:'Environment variable', chatgpt_subscription:'ChatGPT subscription',
   codex_subscription:'Codex subscription',
 };
+const wireLabels=new Map([['responses','Responses'],['chat_completions','Chat Completions']]);
+// Presets fill a new connection only. Model IDs and capabilities remain explicit.
+const presets=[
+  ['DeepSeek','https://api.deepseek.com'],
+  ['Moonshot AI','https://api.moonshot.cn/v1'],
+  ['OpenRouter','https://openrouter.ai/api/v1'],
+  ['SiliconFlow','https://api.siliconflow.cn/v1'],
+  ['LM Studio','http://localhost:1234/v1'],
+  ['Ollama','http://localhost:11434/v1'],
+];
 const key = (path: string[]) => JSON.stringify(path);
 const settingsScope = (section:string):SessionSettingsDoc['scope'] => ['providers','capabilities'].includes(section)?'resources':'session';
 
@@ -64,6 +74,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   const save = find<HTMLButtonElement>('#config-save'), reload = find<HTMLButtonElement>('#config-reload');
   const apply = find<HTMLButtonElement>('#config-apply');
   const nav = find('#config-category'), layout = find('.config-layout');
+  reload.prepend(icon('refresh'));save.prepend(icon('check'));
   const requestedSection = new URL(location.href).searchParams.get('section');
   let section = requestedSection && Object.hasOwn(descriptions, requestedSection) ? requestedSection : 'providers';
   let documentScope=settingsScope(section);
@@ -74,6 +85,19 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   const scrollBySection = new Map<string, number>();
   let restoreTop:number|undefined;
   const logins = new Map<string, SubscriptionAttempt>();
+  let syncCatalog: (()=>void) | undefined;
+
+  function markDrafts() {
+    const local=[...changes.values()];
+    for(const button of nav.querySelectorAll<HTMLButtonElement>('[data-category]')) {
+      const category=button.dataset.category!,scope=settingsScope(category);
+      const edits=scope===documentScope?local:drafts.get(scope)?.changes??[];
+      const group=doc!.groups.find(group=>group.id===category);
+      const dirty=group&&edits.some(({path})=>group.collection?path[0]===group.collection:
+        group.fields.some(field=>key(field.path)===key(path)));
+      button.toggleAttribute('data-dirty',!!dirty);
+    }
+  }
 
   function updateStatus() {
     const count = changes.size;
@@ -97,6 +121,8 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   }
 
   function changed() {
+    syncCatalog?.();
+    markDrafts();
     status.classList.remove('editor-saved');
     message = '';
     if (!stale) error = '';
@@ -146,49 +172,117 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     return block;
   }
 
-  function catalogModel(field: SettingField, provider: string) {
+  function catalogModel(field:SettingField,provider:string,manual:boolean) {
     const wrapper=row(field),input=wrapper.querySelector('input')!,control=input.parentElement!;
     const picker=node('select'),notice=node('small','config-model-status');
-    const refresh=action('Refresh models',()=>void loadModels(),'config-text-action config-model-refresh');
-    refresh.prepend(icon('restore'));
-    picker.id=input.id;picker.disabled=true;
+    const refresh=action(manual?'Browse models':'Refresh models',()=>void loadModels(true),'config-text-action config-model-refresh');
+    refresh.prepend(icon(manual?'search':'refresh'));
     const selected=()=>(changes.get(key(field.path))?.value??field.value) as string;
-    function options(models:CatalogModel[]) {
-      const current=selected();picker.replaceChildren();
+    const select=(models:CatalogModel[])=>{
+      const current=selected();
+      picker.replaceChildren();
       if(!models.some(model=>model.slug===current)){
-        const saved=node('option','',current+(models.length?' · not in this catalog':''));saved.value=current;saved.disabled=true;picker.append(saved);
+        const saved=new Option(current+(models.length?' · not in this catalog':''),current);
+        saved.disabled=true;picker.add(saved);
       }
-      for(const model of models){
-        const option=node('option','',model.slug);option.value=model.slug;
-        option.title=model.display_name;picker.append(option);
+      for(const model of models) {
+        const option=new Option(model.slug,model.slug);option.title=model.display_name;picker.add(option);
       }
       picker.value=current;
+    };
+    picker.disabled=true;
+    notice.setAttribute('role','status');
+    if(manual) {
+      input.placeholder='Model or deployment ID';
+      picker.hidden=true;picker.setAttribute('aria-label','Available models');
+      input.addEventListener('input',()=>{picker.value=input.value;});
+      // The catalog API reads the saved connection, never the in-progress URL or key.
+      const results=node('div'),saveFirst=node('small','config-model-status','Save connection changes to browse models.');
+      results.append(picker,notice);control.append(results,saveFirst);
+      syncCatalog=()=>{
+        const dirty=['base_url','wire_api','api_key','credential_ref'].some(name=>changes.has(key(['providers',provider,name])));
+        results.hidden=refresh.hidden=dirty;
+        saveFirst.hidden=!dirty;
+      };
+      syncCatalog();
+    }else{
+      picker.id=input.id;select([]);input.replaceWith(picker);control.append(notice);
     }
-    options([]);input.replaceWith(picker);
-    picker.onchange=()=>change(field,picker.value);
-    notice.setAttribute('role','status');control.append(refresh,notice);
-    async function loadModels() {
+    picker.onchange=()=>{
+      if(manual)input.value=picker.value;
+      change(field,picker.value);
+    };
+    wrapper.querySelector('.config-caption')!.append(refresh);
+    async function loadModels(force:boolean) {
       picker.disabled=refresh.disabled=true;notice.replaceChildren(waitMark(),'Reading available models…');
       try {
-        if(changes.has(key(['providers',provider,'codex_subscription','catalog_client_version'])))
-          throw new Error('Save the catalog client version before refreshing models.');
-        const models=await api<CatalogModel[]>(endpoint('/api/models?'+new URLSearchParams({session,provider})));
-        options(models);picker.disabled=!models.length;
-        notice.textContent=models.length?'Save this shared preset, then select it in a Session to apply it.':'This account advertises no models.';
+        const models=await api<CatalogModel[]>(endpoint('/api/models?'+new URLSearchParams({session,provider,...(force?{refresh:'true'}:{})})));
+        select(models);picker.disabled=!models.length;picker.hidden=manual&&!models.length;
+        notice.textContent=models.length?(manual?models.length+' available · choose one above or enter a model ID.':'Save this shared preset, then select it in a Session to apply it.'):'This connection advertises no models.';
+        if(manual&&models.length&&!refresh.hidden)picker.focus();
       } catch(cause) {
         notice.textContent=cause instanceof Error?cause.message:String(cause);
+        if(manual)picker.hidden=true;
       } finally {refresh.disabled=false;}
     }
-    void loadModels();
+    if(!manual)void loadModels(false);
     return wrapper;
   }
 
+  function connectionAddress(url:SettingField,wire:SettingField) {
+    const protocol=fieldRow({...wire,description:undefined},changes.get(key(wire.path))?.value,
+      value=>{change(wire,value);preview();},renderSection,wireLabels,scope);
+    const address=row(url),input=address.querySelector('input')!,hint=node('small','config-endpoint');
+    input.placeholder='https://…/v1';input.spellcheck=false;
+    const control=address.querySelector('.config-control')!;
+    control.append(hint);
+    function preview() {
+      const value=input.value.trim().replace(/\/+$/,'');
+      const path=(changes.get(key(wire.path))?.value??wire.value)==='chat_completions'?'/chat/completions':'/responses';
+      hint.replaceChildren();
+      if(!value){hint.textContent='Enter the API base URL without '+path+'.';return;}
+      const suffix=['/chat/completions','/responses'].find(s=>value.endsWith(s));
+      if(suffix) {
+        hint.append('This looks like a complete endpoint. ',action('Use base URL',()=>{
+          change(url,value.slice(0,-suffix.length));
+          change(wire,suffix==='/responses'?'responses':'chat_completions');
+          renderSection();
+        }));
+      }else{
+        const post=node('strong','','POST');
+        hint.append(post,node('span','',value+path));
+      }
+    }
+    input.addEventListener('input',preview);preview();
+    return [protocol,address];
+  }
+
+  function mappingControl(field:SettingField) {
+    const mapping=row({...field,description:undefined}),info=node('div','config-mapping-info');
+    mapping.querySelector('.config-control')!.append(info);
+    function describe() {
+      const id=changes.get(key(field.path))?.value??field.value;
+      if(typeof id!=='string'){
+        info.textContent='Creates a text mapping with a 1M token window. Check the service limit in Capabilities after saving.';
+        return;
+      }
+      const group=doc!.groups.find(g=>g.id==='capabilities')!;
+      const values=Object.fromEntries(fieldsOf(group,id).map(f=>[f.path[2],changes.get(key(f.path))?.value??f.value]));
+      const labels=[values.context_window&&values.context_window.toLocaleString()+' tokens',values.image_input&&'Vision',values.tool_call&&'Tools',values.usage_reporting&&'Usage'];
+      info.replaceChildren(node('span','',labels.filter(Boolean).join(' · ')),action('Edit limits',()=>{
+        selected.set('capabilities',id);choose('capabilities');
+      }));
+    }
+    mapping.addEventListener('change',describe);describe();
+    return mapping;
+  }
+
   function providerFields(name: string, fields: SettingField[]) {
-    const connection = fields.filter(f => ['model','base_url','capability_mapping'].includes(f.path[2]));
-    connection.sort((a, b) => Number(b.path[2] === 'model') - Number(a.path[2] === 'model'));
+    const connection = fields.filter(f => ['wire_api','base_url','model','capability_mapping'].includes(f.path[2]));
+    const get=(key:string)=>connection.find(f=>f.path[2]===key)!;
     const credentials = fields.filter(f => Object.hasOwn(authLabels, f.path[2]));
     const others = fields.filter(f => !connection.includes(f) && !credentials.includes(f));
-    const block = subsection('Authentication', []);
+    const block = subsection('Access', [],'key');
     const modes = new Set(credentials.map(f => f.path[2]));
     const configured = credentials.find(f => {
       const edit = changes.get(key(f.path));
@@ -197,9 +291,11 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     const mode = auth.get(name) ?? configured?.path[2] ?? 'api_key';
     const subscription = mode === 'codex_subscription' || mode === 'chatgpt_subscription';
     const bound = credentials.some(f => f.path[2] === mode && f.path[3] === 'account' && f.configured);
-    const connectionBlock=subsection('Connection',[]);
-    for(const field of subscription?connection.filter(f=>f.path[2]!=='base_url'):connection)
-      connectionBlock.append(mode==='codex_subscription'&&bound&&field.path[2]==='model'?catalogModel(field,name):row(field));
+    const connectionBlock=subsection('Connection',[],'domains');
+    const saved=changes.get(key(['providers',name]))?.value==null;
+    if(!subscription)connectionBlock.append(...connectionAddress(get('base_url'),get('wire_api')));
+    const model=get('model');
+    connectionBlock.append((mode==='codex_subscription'&&bound)||(!subscription&&saved)?catalogModel(model,name,!subscription):row(model));
     body.append(connectionBlock);
     const wrap = node('div', 'config-row'), label = node('div', 'config-caption', 'Credential source');
     const picker = segments(scope+'config-auth-mode', 'Credential source', [...modes].map(id => [id, authLabels[id]]), mode, value => {
@@ -208,6 +304,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         // OAuth installs the binding after consent. Selecting a sign-in method is only a view change.
         for (const f of credentials) changes.delete(key(f.path));
         changes.delete(key(['providers', name, 'base_url']));
+        changes.delete(key(['providers', name, 'wire_api']));
         changed();
       } else {
         for (const f of credentials) {
@@ -248,8 +345,9 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         others.push(...options.filter(f=>f!==catalogVersion));
       }
     } else block.append(...credentials.filter(f => f.path[2] === mode).map(row));
+    block.append(mappingControl(get('capability_mapping')));
     body.append(block);
-    const details = node('details', 'config-advanced'), summary = node('summary', '', 'Protocol and limits');
+    const details = node('details', 'config-advanced'), summary = node('summary', '', 'Advanced connection settings');
     details.open = expanded.has(name);
     details.ontoggle = () => {
       if (details.open) expanded.add(name);
@@ -285,6 +383,19 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       input.type = 'text';
       input.autocomplete = 'off';
       input.placeholder = noun + ' name';
+      const preset=node('select','config-preset');
+      if(group.id==='providers'){
+        preset.setAttribute('aria-label','Connection preset');preset.add(new Option('Custom API',''));
+        for(const [service,url] of presets)preset.add(new Option(service,url));
+        let suggested='';
+        preset.onchange=()=>{
+          if(!input.value||input.value===suggested){
+            suggested=preset.value?preset.selectedOptions[0].text.toLowerCase().replaceAll(' ','-'):'';
+            input.value=suggested;input.setCustomValidity('');
+          }
+        };
+        editor.append(preset);
+      }
       input.setAttribute('aria-label', 'New ' + noun.toLowerCase() + ' name');
       const create = () => {
         const id = input.value.trim(), path = [group.collection!, id];
@@ -301,17 +412,26 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
             const setting=[...path,...field.path];
             changes.set(key(setting),{path:setting,value:field.defaultValue!});
           }
+          if(preset.value) {
+            for(const [field,value] of [['wire_api','chat_completions'],['base_url',preset.value]]){
+              const setting=[...path,field];changes.set(key(setting),{path:setting,value});
+            }
+          }
         }
         selected.set(group.id, id);
         changed();
         renderSection();
       };
       input.oninput = () => input.setCustomValidity('');
-      input.onkeydown = event => { if (event.key === 'Enter') create(); };
+      input.onkeydown = event => {
+        if (event.key==='Enter'&&!event.isComposing) create();
+        if (event.key==='Escape') renderSection();
+      };
       editor.append(input, action('Add', create), action('Cancel', renderSection));
       bar.replaceChildren(editor);
       input.focus();
     });
+    add.classList.add('config-add');add.prepend(icon('plus'));
     if (name !== undefined) {
       const label = node('span', '', noun);
       const picker = segments(scope+'config-entity', noun, names.map(id => [id,id]), name, value => {
@@ -330,6 +450,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
           renderSection();
         }));
       });
+      remove.classList.add('config-remove');remove.prepend(icon('trash'));
       remove.setAttribute('aria-label', 'Remove ' + noun.toLowerCase());
       bar.append(label, picker);
       if (group.id === 'mcp') bar.append(action('Edit server', () => editServer(name), 'config-text-action mcp-edit'));
@@ -339,6 +460,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   }
 
   function renderSection() {
+    syncCatalog=undefined;
     find('#config-actions').hidden = section === 'rsi';
     if (section === 'rsi') {
       find('#config-section-title').textContent = 'Self-improvement (RSI)';
@@ -418,7 +540,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       else button.removeAttribute('aria-current');
     }
     if(!doc){restoreTop=top;void load();return;}
-    renderSection();updateStatus();
+    renderSection();markDrafts();updateStatus();
     pane.scrollTop = restoreTop??top;restoreTop=undefined;
     if (switched) revealPaperContent(body);
   }
@@ -429,6 +551,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     for (const group of [...next.groups.filter(group => group.id !== 'profiles'), {id:'rsi',title:'Self-improvement (RSI)'}]) {
       const button = action(group.title, () => { if (group.id !== section) choose(group.id); }, 'config-nav-item');
       button.dataset.category = group.id;
+      if(group.id==='providers'||group.id==='runtime')nav.append(node('span','config-nav-group',group.id==='providers'?'Shared resources':'Session'));
       button.title=settingsScope(group.id)==='resources'?'Shared by Chat and Command Map':'Applies to this Session';
       button.prepend(icon(categoryIcons[group.id]));
       nav.append(button);
@@ -539,7 +662,9 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     if (index < 0) return;
     let next: number;
     switch (event.key) {
+      case 'ArrowUp':
       case 'ArrowLeft': next = (index + buttons.length - 1) % buttons.length; break;
+      case 'ArrowDown':
       case 'ArrowRight': next = (index + 1) % buttons.length; break;
       case 'Home': next = 0; break;
       case 'End': next = buttons.length - 1; break;

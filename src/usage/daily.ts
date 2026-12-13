@@ -167,7 +167,7 @@ export function setupDailyUsage(root: HTMLElement) {
       <div class="daily-recap"><time></time><strong></strong><span></span></div>
     </section>
     <div class="daily-models"></div>
-    <p class="daily-note" hidden>Requests count native prepared attempts and previously captured provider POSTs for this project. Preparation does not confirm delivery. Tokens come from usage reports; cached input and reasoning output are included in input and output. A dash means the value was not fully reported.</p>`;
+    <p class="daily-note" hidden>Requests include prepared attempts and previously captured provider POSTs. Preparation does not confirm delivery. Input includes cached tokens. Output includes reasoning tokens. A dash means the value was not fully reported.</p>`;
   const period = at('.daily-period', root), status = at('.daily-status', root), cards = at('.daily-models', root);
   const note = at('.daily-note', root), retry = at<HTMLButtonElement>('.daily-retry', root);
   const calendarBox = at('.daily-calendar', root), dates = at('.daily-dates', root);
@@ -178,6 +178,7 @@ export function setupDailyUsage(root: HTMLElement) {
   const buttons = [...root.querySelectorAll<HTMLButtonElement>('.daily-ranges button')];
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let data: DailyUsage | undefined, views: ReturnType<typeof modelCard>[] = [];
+  let totals: {tokens:number; requests:number; reports:number}[] = [];
   let selectedDate = '', days = 7, active = false, revision = 0;
   function select(i: number) {
     const current = data!;
@@ -193,15 +194,12 @@ export function setupDailyUsage(root: HTMLElement) {
     else if (left + day.offsetWidth > dates.clientWidth) dates.scrollLeft += left + day.offsetWidth - dates.clientWidth;
     back.disabled = i === 0;
     forward.disabled = i === current.dates.length - 1;
-    const totals = current.models.reduce((sum, {days}) => {
-      const day = days[i];
-      return {tokens:sum.tokens + tokens(day), reports:sum.reports + day.reports, requests:sum.requests + day.requests};
-    }, {tokens:0, reports:0, requests:0});
+    const dayTotal = totals[i];
     recapDate.dateTime = selectedDate;
     recapDate.textContent = fullDate.format(calendar(selectedDate));
-    dailyTotal.textContent = totals.reports ? number.format(totals.tokens) + ' tokens' : 'No reported tokens';
-    reports.textContent = number.format(totals.requests) + (totals.requests === 1 ? ' request' : ' requests') +
-      ' · ' + number.format(totals.reports) + (totals.reports === 1 ? ' report' : ' reports');
+    dailyTotal.textContent = dayTotal.reports ? number.format(dayTotal.tokens) + ' tokens' : 'No reported tokens';
+    reports.textContent = number.format(dayTotal.requests) + (dayTotal.requests === 1 ? ' request' : ' requests') +
+      ' · ' + number.format(dayTotal.reports) + (dayTotal.reports === 1 ? ' report' : ' reports');
     for (const view of views) view.update(i);
   }
   back.onclick = () => select(data!.dates.indexOf(selectedDate) - 1);
@@ -230,6 +228,16 @@ export function setupDailyUsage(root: HTMLElement) {
     }
     calendarBox.hidden = false;
     data = next;
+    totals = next.dates.map((_, i) => next.models.reduce((sum, {days}) => {
+      const day = days[i];
+      return {tokens:sum.tokens + tokens(day), reports:sum.reports + day.reports, requests:sum.requests + day.requests};
+    }, {tokens:0, reports:0, requests:0}));
+    const peak = Math.max(1, ...totals.map(day => day.tokens));
+    totals.forEach((day, i) => {
+      const button = dates.children[i] as HTMLButtonElement;
+      button.title = day.reports ? number.format(day.tokens) + ' reported tokens' : 'No reported tokens';
+      button.style.setProperty('--usage', day.tokens * 100 / peak + '%');
+    });
     views = data.models.map(model => modelCard(model, next.dates, i => { if (next.dates[i] !== selectedDate) select(i); }));
     cards.replaceChildren(...views.map(view => view.section));
     const index = next.dates.indexOf(selectedDate);

@@ -13,10 +13,9 @@
   --accent-hover: #0c5044;
   --edge: #c4d5cf;
   --shadow: 0 1px 2px #163a3007, 0 4px 14px #163a3005;
-  --receipt-desk: radial-gradient(ellipse at 50% 12%, #e6e0d5, transparent 68%), #eeeae2;
-  --receipt-stock: radial-gradient(#8d816014 .48px, transparent .66px) 0 0 / 3px 4px,
-    linear-gradient(95deg, #d6cdb31a, transparent 19%, #ffffff24 67%, #d8d0ba19), #fffdf4;
-  --receipt-rule: #8c887c;
+  --receipt-stock: radial-gradient(#14675712 .48px, transparent .66px) 0 0 / 3px 4px,
+    linear-gradient(95deg, #14675706, transparent 19% 67%, #14675706), var(--panel);
+  --receipt-rule: #89a59d;
   --motion-fast: 135ms;
   --motion-enter: 190ms;
   --ease-enter: cubic-bezier(.2,.8,.2,1);
@@ -118,6 +117,14 @@ body > .sr-only { top: 0; left: 0; margin: 0; }
 .recent-session[aria-current="true"] { font-weight: 590; color: var(--accent-hover); }
 .recent-session span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-session time, .recent-session small { margin-left: auto; color: var(--muted); font-size: .75rem; font-weight: 400; white-space: nowrap; }
+.recent-session[data-background] small { padding:.12rem .42rem; border-radius:1rem; color:var(--sage); background:var(--sage-soft); font-weight:560; }
+.recent-session:is([data-background=running],[data-background=jobs])::before { border-color:var(--sage); background:var(--sage); }
+.recent-session[data-background=done] small { background:var(--panel); }
+.recent-session:is([data-background=disconnected],[data-background=attention]) small { color:var(--walnut); background:#faf0e5; }
+@media (prefers-reduced-motion: no-preference) {
+  .recent-session[data-background=running]::before { animation: chat-pulse 1.8s ease-out infinite; }
+  @keyframes chat-pulse { from { box-shadow:0 0 0 0 #14675755; } to { box-shadow:0 0 0 5px transparent; } }
+}
 .sidebar-foot { margin: auto .25rem 0; padding-top: .45rem; border-top: 1px solid var(--edge); }
 .sidebar-foot button { min-height: 2.67rem; gap: .8rem; padding-inline: .6rem; font-size: .94rem; }
 .sidebar-foot .icon { width: 1.3rem; }

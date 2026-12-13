@@ -1,5 +1,5 @@
 import {isAbsolute} from 'node:path';
-import type {AgentReload, MemoryDoc, MemoryScope, WorkspaceState} from '../shared/workbench.js';
+import type {AgentReload, MemoryDoc, MemoryScope, SessionSummary, WorkspaceState} from '../shared/workbench.js';
 import type {AppliedConfiguration, ComposerEdit, ComposerSettings, ConfigurationUpdate} from '../shared/composer.js';
 import type {SettingsScope} from '../shared/settings.js';
 import type {Archive} from './storage/archive.js';
@@ -46,6 +46,7 @@ export class Workbench {
   agentReloadUrl: string | null = null;
   private reloadRequest?: {state:AgentReload};
   private applyingAgentReload = false;
+  background=false;
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
       sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory) {
@@ -53,11 +54,25 @@ export class Workbench {
     this.runtime = new Runtime(binary, project, config, archive, () => {
       this.advanceAgentReload();
       this.advanceConfiguration();
-      this.events.changed();
+      // Background deltas stay in this transcript. A foreground tab only
+      // needs updates at input, completion and disconnection boundaries.
+      if(!this.background||!this.runtime.turnInProgress||!this.runtime.acceptingCommands||this.runtime.ready)this.events.changed();
     },history);
     this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
     this.outputs = new CommandOutput(this.runtime.project);
     this.memory = this.configuredMemory(this.runtime.config);
+  }
+
+  chatStatus():NonNullable<SessionSummary['background']> {
+    const runtime=this.runtime;
+    if(!runtime.acceptingCommands)return 'disconnected';
+    if(!runtime.ready||runtime.turnInProgress)return 'running';
+    if(runtime.lastTurn==='cancelled'&&!runtime.recovery)return 'cancelled';
+    if(needsRecovery(runtime))return 'attention';
+    // Saved reopen-only settings survive an ordinary switch without a live process.
+    if(this.configurationRequest?.session===runtime.session&&!['applied','pending_reopen'].includes(this.configurationRequest.state.status)||
+       this.reloadRequest?.state.session===runtime.session&&this.reloadRequest.state.status!=='applied')return 'attention';
+    return runtime.activeProcesses?'jobs':'done';
   }
 
   private configuredMemory(path: string) {
@@ -66,7 +81,7 @@ export class Workbench {
 
   state(): WorkspaceState {
     const session=this.runtime.session;
-    return {...this.runtime.state(), queuedComposer:this.queuedComposer?.session === this.runtime.session ? this.queuedComposer : null,
+    return {...this.runtime.state(),turnInProgress:this.runtime.turnInProgress, queuedComposer:this.queuedComposer?.session === this.runtime.session ? this.queuedComposer : null,
       configurationUpdate:session&&this.runtime.hasConfiguration?this.configurationState(session,this.runtime.configuration.read().revision):null,
       agentReload:this.reloadRequest?.state ?? null,
       revision:this.events.revision, demo:this.demo,
@@ -241,6 +256,15 @@ export class Workbench {
     return this.openSession(null,false,expectedRevision,true);
   }
 
+  stopTurn(id:unknown) {
+    return this.exclusive(()=>{
+      this.active(id);
+      if(!this.runtime.turnInProgress||this.runtime.ready)throw new Conflict('No task is running in this Session.');
+      this.runtime.interrupt();
+      return {ok:true};
+    });
+  }
+
   private openSession(id:string|null,reopen:boolean,expectedRevision?:string,newChat=false) {
     return this.exclusive(async () => {
       if(this.pendingDefaults?.session===this.runtime.session&&(reopen||id!==this.runtime.session||!this.runtime.active)) {
@@ -271,22 +295,21 @@ export class Workbench {
     });
   }
 
-  closeIdle() {
-    return this.exclusive(()=>this.releaseIdle());
+  closeIdle(reason:'switch'|'close'='close') {
+    return this.exclusive(async()=>{
+      this.checkRelease(reason);
+      if(this.runtime.active)await this.runtime.release();
+      else await this.runtime.close();
+    });
   }
 
-  private async releaseIdle() {
-    this.checkRelease();
-    if(this.runtime.active)await this.runtime.release();
-    else await this.runtime.close();
-  }
-
-  private checkRelease() {
+  private checkRelease(reason:'switch'|'close'='close') {
     if(needsRecovery(this.runtime))throw new Conflict('The last Turn did not complete normally. Inspect and explicitly recover the Session before releasing its connection.');
     if(this.runtime.active) {
       if(!this.runtime.ready||this.runtime.turnInProgress)throw new Conflict('Wait for the running Session to finish before releasing it.');
       const session=this.runtime.session!,configuration=this.configurationState(session,this.runtime.configuration.read().revision);
-      if(configuration.status!=='applied')throw new Conflict('Resolve the unapplied Session configuration before releasing its connection. '+configuration.message);
+      if(configuration.status!=='applied'&&!(reason==='switch'&&configuration.status==='pending_reopen'))
+        throw new Conflict('Resolve the unapplied Session configuration before releasing its connection. '+configuration.message);
       if(this.reloadRequest?.state.session===session&&this.reloadRequest.state.status!=='applied') {
         throw new Conflict('Resolve the pending or failed Agent reload before releasing its connection. '+this.reloadRequest.state.message);
       }

@@ -44,4 +44,5 @@ export async function submit(page: Page, text: string) {
 
 export async function ready(page: Page) {
   await page.locator('#new-session:enabled').waitFor();
+  await page.locator('#connection-status:is([data-state=connected],[data-state=recovery])').waitFor();
 }

@@ -127,7 +127,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     save:(worker,selection)=>command({action:'worker.configure',worker,selection}),
     configure:id=>{const worker=state!.workers.find(worker=>worker.id===id)!;fullConfiguration(worker,worker.session!);},
   });
-  let missionDraft:ComposerSettings,missionModelWorker:string|undefined;
+  let missionDraft:ComposerSettings,missionModelWorker:string|undefined,manualModel:true|undefined;
   const missionModelHost=node('div'),missionModelChoice=node('button','composer-option');
   missionModelChoice.type='button';missionModelChoice.setAttribute('aria-label','Commander model and reasoning');
   missionModelChoice.setAttribute('aria-haspopup','dialog');missionModelChoice.setAttribute('aria-expanded','false');
@@ -137,7 +137,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     save:async(_,edit)=>{
       // This picker is opened only for the text role; edits stay in the new-mission draft.
       const selection=edit as Extract<ComposerEdit,{role?:'text'}>;
-      missionDraft.provider=selection.provider;
+      missionDraft.provider=selection.provider;manualModel=selection.manual;
       missionDraft.current={model:selection.model,effort:selection.effort};
       describeMissionModel();
     },
@@ -255,6 +255,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   function newMission() {
     const commander=state!.workers.find(worker=>worker.commander);missionModelWorker=commander?.id;
     if(commander&&!commander.settings){onError(new Error('The main Session is still opening. Its model settings must be available before starting a mission.'));return;}
+    manualModel=undefined;
     missionDraft=structuredClone(commander?.settings??state!.defaults);describeMissionModel();
     const model=node('div','mission-field mission-new-model');model.append(node('span','','Commander model'),missionModelChoice);
     const parallel=field('parallelism','Parallel workers',false,'3');parallel.querySelector('input')!.type='number';
@@ -267,7 +268,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       ...(!commander?[improvement]:[])],async get=>{
       const provider=missionDraft.current;
       await command({action:'mission.create',title:get('title'),goal:get('goal'),acceptance:lines(get('acceptance')),parallelism:Number(get('parallelism')),
-        selection:{provider:missionDraft.provider,model:provider.model,effort:provider.effort,resourcesRevision:missionDraft.resourcesRevision},rsi:get('rsi')==='true'});
+        selection:{provider:missionDraft.provider,model:provider.model,effort:provider.effort,manual:manualModel,resourcesRevision:missionDraft.resourcesRevision},rsi:get('rsi')==='true'});
       selectedMission=state!.missions.at(-1)!.id;selectedTask=null;mapSelection=null;sessionTab='conversation';navigate('conversation','commander',null);
     },'Start commander');
     dialog.append(missionModelHost);

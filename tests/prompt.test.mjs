@@ -31,6 +31,20 @@ test('captured requests retain runtime context, Core Memory, every role and type
   assert.ok(messages.find(message=>message.role==='custom_role'));
 });
 
+test('Chat Completions displays messages in order and folds paired tool payloads',()=>{
+  const tool={role:'tool',tool_call_id:'a',content:'{"output":"# Unformatted output"}'};
+  const calls=[{id:'a',type:'function',function:{name:'read_file',arguments:'{}'}}];
+  const messages=promptMessages(JSON.stringify({messages:[
+    {role:'system',content:'Use notes.'},{role:'user',content:[{type:'text',text:'Read.'}]},
+    {role:'assistant',content:'Checking.',tool_calls:calls},tool,
+  ],response_format:{type:'json_object'}}));
+  assert.deepEqual(messages.map(m=>m.role),['system','user','assistant','Tool calls','Tool result','Request fields']);
+  assert.ok(messages[3].folded&&messages[4].folded);
+  assert.deepEqual(JSON.parse(messages[3].text).tool_calls,calls);
+  assert.deepEqual(JSON.parse(messages[4].text),tool);
+  assert.equal(JSON.parse(messages[5].text).response_format.type,'json_object');
+});
+
 test('historical unknown and malformed body content stays readable without a transcript',()=>{
   for(const value of [null,42,['opaque'],{input:{unknown:'input'},instructions:{unknown:'instructions'},tools:[{name:'read_file'}]}]){
     const messages=promptMessages(JSON.stringify(value));

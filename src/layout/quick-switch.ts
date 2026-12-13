@@ -10,7 +10,8 @@ function destinations() {
       symbol:control.querySelector('use')!.getAttribute('href')!.slice(3),control});
   }
   for(const control of document.querySelectorAll<HTMLButtonElement>('#recent-sessions .recent-session')) {
-    rows.push({key:'chat '+control.dataset.id,label:at('.recent-name',control).textContent!,group:'Chat',symbol:'chat',control});
+    rows.push({key:'chat '+control.dataset.id,label:at('.recent-name',control).textContent!,
+      group:control.dataset.background?'Chat · '+at('small',control).textContent:'Chat',symbol:'chat',control});
   }
   for(const control of document.querySelectorAll<HTMLButtonElement>('#mission-sessions .mission-tree-item')) {
     rows.push({key:'mission '+control.dataset.worker+' '+control.dataset.session,label:at('strong',control).textContent!,

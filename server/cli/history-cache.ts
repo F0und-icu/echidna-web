@@ -14,6 +14,8 @@ function identity(fd:number) {
 
 /** Historical display projections only. Native resume still validates its full source. */
 export class HistoryCache {
+  // All chat drivers of this project share the native Session index.
+  sessions = new Set<string>();
   private readonly entries=new Map<string,{version:string;messages:Promise<Message[]>}>();
   constructor(private readonly binary:string,private readonly project:string,
     private readonly withArchive?:<T>(read:(archive:Archive)=>T,write?:boolean)=>T) {}

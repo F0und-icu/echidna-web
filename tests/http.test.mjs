@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {cp, mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {json} from 'node:stream/consumers';
 import {dirname, join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -64,6 +66,201 @@ async function fixture(t, demoOptions) {
   return {base,get,send,state,wait,open,upload,demo,restart,wireRequests};
 }
 
+test('Chat Completions uses an explicit deployment ID, full messages, paired tools and image observations',options,async t=>{
+  const {get,send,open,upload,wait,demo}=await fixture(t);
+  const requests=[];
+  const catalog=createServer(async(req,res)=>{
+    if(req.url!=='/v1/chat/completions'){res.writeHead(404).end();return;}
+    const wire=await json(req),messages=wire.messages;
+    requests.push(wire);
+    const last=messages.at(-1);
+    let delta;
+    if(!wire.tools){
+      const input=messages.filter(item=>item.role==='user').map(item=>({content:[{text:item.content}]}));
+      delta={content:demoEvents({input},requests.length)[0].delta};
+    }else if(last.role==='tool')delta={content:'The notes are ready.'};
+    else if(Array.isArray(last.content))delta={content:IMAGE_ANSWER};
+    else delta={reasoning_content:'Check the draft.',tool_calls:[{index:0,id:'read-notes',type:'function',
+      function:{name:'read_file',arguments:JSON.stringify({path:'field-notes.md'})}}]};
+    const frame={object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason:delta.tool_calls?'tool_calls':'stop'}],
+      usage:{prompt_tokens:130,prompt_cache_hit_tokens:70,completion_tokens:15}};
+    res.writeHead(200,{'content-type':'text/event-stream'}).end('data: '+JSON.stringify(frame)+'\n\ndata: [DONE]\n\n');
+  });
+  await new Promise(resolve=>catalog.listen(0,'127.0.0.1',resolve));
+  t.after(()=>catalog.close());
+  const session=await open();
+  const shared=await(await get('/api/settings?scope=resources&session='+session)).json();
+  const entry=['providers','custom'];
+  const saved=await send('/api/settings',{session,scope:'resources',revision:shared.revision,changes:[
+    {path:entry,value:{}},...Object.entries({wire_api:'chat_completions',base_url:'http://127.0.0.1:'+catalog.address().port+'/v1',
+      model:'preset',api_key:'local-fixture-only',capability_mapping:'fixture'}).map(([field,value])=>({path:[...entry,field],value}))]},'PUT');
+  assert.ok(saved.ok,await saved.text());
+  const {revision,resourcesRevision,providers}=await(await get('/api/composer?session='+session)).json();
+  assert.ok(providers.find(item=>item.id==='custom').manual);
+  const edit={session,revision,resourcesRevision,provider:'custom',model:'team/field-editor-v2',effort:null};
+  assert.equal((await send('/api/composer',edit,'PUT')).status,400,'unavailable catalogs do not authorize a different selection');
+  const selected=await send('/api/composer',{...edit,manual:true},'PUT');
+  assert.ok(selected.ok,await selected.text());
+  assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
+  const first=await wait();
+  assert.equal(first.usage.length,3,JSON.stringify(first.messages.slice(-4)));
+  assert.ok(first.usage.every(row=>row.cached_input_tokens===70&&row.output_tokens===15));
+  assert.ok(first.messages.some(row=>row.text==='The notes are ready.'));
+  const follow=requests.at(-1).messages;
+  assert.equal(follow.at(-2).tool_calls[0].id,'read-notes');
+  assert.equal(follow.at(-2).reasoning_content,'Check the draft.');
+  assert.equal(follow.at(-1).tool_call_id,'read-notes');
+  assert.equal(JSON.parse(follow.at(-1).content).status,'succeeded');
+  assert.ok((await upload(session,'Describe this picture.')).ok);
+  const second=await wait();
+  assert.ok(second.messages.some(row=>row.text===IMAGE_ANSWER),JSON.stringify(second.messages.slice(-4)));
+  assert.ok(requests.every(wire=>wire.model===edit.model&&wire.stream&&wire.stream_options.include_usage));
+  assert.ok(JSON.stringify(requests.at(-1).messages).includes('data:image/png;base64,'));
+  const bodies=await Promise.all(second.requests.map(async row=>JSON.parse((await(await get('/api/request?id='+row.id)).json()).body)));
+  assert.ok(bodies.every(body=>Array.isArray(body.messages)&&!body.input));
+  assert.ok(bodies.some(body=>JSON.stringify(body).includes('image_url')));
+  assert.ok(!JSON.stringify(bodies).includes(png.toString('base64')));
+  assert.equal((await(await get('/api/usage/tasks?session='+session)).json()).tasks[0].audit_ids.length,second.usage.length);
+});
+
+test('two running Chats switch without replay and keep separate messages, configuration and usage', options, async t => {
+  const first=Promise.withResolvers(),second=Promise.withResolvers(),release=Promise.withResolvers();
+  t.after(()=>release.resolve());
+  const {state,send,open,get,wait,wireRequests}=await fixture(t,{async events(wire,index){
+    if(index<=2){
+      (index===1?first:second).resolve();
+      await release.promise;
+    }
+    return demoEvents(wire,index);
+  }});
+  const a=await open();
+  assert.equal((await send('/api/message',{session:a,text:'Read the first draft.'})).status,200);
+  await first.promise;
+  const original=(await state()).requests[0].id;
+  const settings=await (await get('/api/composer?session='+a)).json();
+  const edit=await send('/api/composer',{session:a,revision:settings.revision,resourcesRevision:settings.resourcesRevision,
+    role:'text',provider:'primary',model:'next-text',effort:null},'PUT');
+  assert.equal(edit.status,200,await edit.text());
+  const b=await open();
+  assert.notEqual(a,b);
+  assert.equal((await state()).sessions.find(row=>row.id===a).background,'running');
+  assert.equal((await send('/api/session/lifecycle',{id:a,action:'archive'})).status,409);
+  assert.equal((await send('/api/message',{session:a,text:'stale tab'})).status,409);
+  assert.equal((await send('/api/session/stop',{session:a})).status,409);
+  assert.equal((await send('/api/message',{session:b,text:'Read the second draft.'})).status,200);
+  await second.promise;
+  await open(a);
+  const again=await state();
+  assert.equal(again.ready,false);assert.equal(again.requests[0].id,original);
+  assert.equal(again.queuedComposer.current.model,'next-text');
+  assert.equal(again.sessions.find(row=>row.id===b).background,'running');
+  assert.equal(again.messages.some(row=>row.text?.includes('second draft')),false);
+  const backgroundReload=await send('/api/agent/reload',{session:b});
+  assert.equal(backgroundReload.status,200,await backgroundReload.text());
+  assert.equal((await(await get('/api/agent/reload?session='+b)).json()).status,'queued');
+  assert.equal((await state()).agentReload,null,'native reload stays with its calling Session');
+  await open(b);
+  release.resolve();
+  const bDone=await wait();
+  assert.equal(bDone.session,b);assert.equal(bDone.composer.model,'fixture-text');
+  assert.equal(bDone.usage.length,3);
+  for(let i=0;i<150&&(await state()).sessions.find(row=>row.id===a).background==='running';i++)await delay(50);
+  assert.equal((await state()).sessions.find(row=>row.id===a).background,'done');
+  await open(a);
+  const aDone=await wait();
+  assert.equal(aDone.composer.model,'next-text');assert.equal(aDone.usage.length,3);
+  assert.equal(aDone.requests.length,3);assert.equal(bDone.requests.length,3);
+  assert.ok(aDone.requests.every(request=>!bDone.requests.some(other=>other.id===request.id)));
+  assert.equal(wireRequests.length,6);
+});
+
+test('switching back to a running Chat releases an idle peer with saved reopen-only settings',options,async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers();
+  t.after(()=>release.resolve());
+  const {get,open,send,state,wait}=await fixture(t,{async events(wire,index){
+    if(index===1){entered.resolve();await release.promise;}
+    return demoEvents(wire,index);
+  }});
+  const b=await open(),a=await open();
+  assert.equal((await send('/api/message',{session:a,text:'Keep working.'})).status,200);
+  await entered.promise;
+  assert.equal(await open(b),b,'open a historical Chat while the other driver runs');
+  const settings=async()=> (await get('/api/settings?session='+b)).json();
+  const saved=await send('/api/settings',{session:b,revision:(await settings()).revision,
+    changes:[{path:['runtime','context_budget','pressure_bps'],value:8100}]},'PUT');
+  assert.equal((await saved.json()).pendingReopen,true);
+  await open(a);
+  assert.equal((await state()).sessions.find(row=>row.id===b).background,undefined);
+  release.resolve();
+  await wait();
+  await open(b);
+  assert.equal((await settings()).pendingReopen,false);
+  assert.equal((await state()).requests.length,0);
+});
+
+test('an idle Chat keeps its running job across a new Session and a switch back',options,async t=>{
+  let handle;
+  const outcomes=[];
+  const {demo,open,send,state,wait,wireRequests}=await fixture(t,{configuredDefinition:true,events(wire,number){
+    const events=demoEvents(wire,number);
+    const call=events.find(event=>event.type==='response.output_item.done');
+    if(call){
+      const name=handle?'stop_job':'start_job';
+      Object.assign(call.item,{name,call_id:name,arguments:JSON.stringify(handle?{job_id:handle}:{argv:['/bin/sleep','60']})});
+    }else if(wire.tools?.length){
+      const result=JSON.parse(wire.input.findLast(item=>item.type==='function_call_output').output);
+      outcomes.push(result.status);
+      if(!handle)handle=result.output.job_id;
+    }
+    return events;
+  }});
+  const manifest=join(demo.root,'writer','agent.toml');
+  await writeFile(manifest,await readFile(manifest,'utf8')+'start_job = "direct"\nstop_job = "direct"\n');
+  const session=await open();
+  assert.equal((await send('/api/message',{session,text:'Start the background job.'})).status,200);
+  await wait();
+  assert.ok(handle);
+  assert.equal((await send('/api/session',{id:null})).status,200);
+  const other=await state();
+  assert.notEqual(other.session,session);
+  assert.equal(other.sessions.find(row=>row.id===session).background,'jobs');
+  await open(session);
+  assert.equal((await send('/api/message',{session,text:'Stop that job.'})).status,200);
+  await wait();
+  assert.deepEqual(outcomes,['succeeded','succeeded']);
+  assert.equal(wireRequests.length,6);
+  await open(other.session);
+  assert.equal((await state()).sessions.find(row=>row.id===session).background,undefined);
+});
+
+test('stop only interrupts the selected Chat and leaves its peer running',options,async t=>{
+  const first=Promise.withResolvers(),second=Promise.withResolvers(),release=Promise.withResolvers();
+  t.after(()=>release.resolve());
+  const {open,state,send,wait,wireRequests}=await fixture(t,{async events(wire,index){
+    if(index<=2){(index===1?first:second).resolve();await release.promise;}
+    return demoEvents(wire,index);
+  }});
+  const a=await open();
+  assert.equal((await send('/api/message',{session:a,text:'Keep working.'})).status,200);
+  await first.promise;
+  const b=await open();
+  assert.equal((await send('/api/message',{session:b,text:'Stop this one.'})).status,200);
+  await second.promise;
+  assert.equal((await send('/api/session/stop',{session:b})).status,200);
+  const stopped=await wait();
+  assert.equal(stopped.requests[0].state,'interrupted');
+  assert.equal(stopped.recovery,undefined,'native cancellation returns to the regular input prompt');
+  assert.equal(stopped.sessions.find(row=>row.id===a).background,'running');
+  assert.equal((await send('/api/session/stop',{session:b})).status,409);
+  await open(a);
+  assert.equal((await state()).sessions.find(row=>row.id===b).background,'cancelled');
+  release.resolve();
+  assert.equal((await wait()).usage.length,3);
+  await open(b);
+  assert.equal((await state()).usage.length,0);
+  assert.equal(wireRequests.length,4,'switching never retries the cancelled task');
+});
+
 test('task bills follow native adoption, continue and return across turns and reopening', options, async t => {
   let selecting = 0, original;
   const {get,send,open,wait,state} = await fixture(t, {events(wire, number) {
@@ -120,7 +317,7 @@ test('composer applies an isolated primary selection to the same real CLI sessio
   const session = await open();
   const read = async () => (await get('/api/composer?session=' + session)).json();
   const initial = await read();
-  assert.deepEqual(initial.providers, [{id:'primary',model:'fixture-text',effort:null,catalog:true},{id:'alternate',model:'fixture-alt',effort:null,catalog:true}]);
+  assert.deepEqual(initial.providers, [{id:'primary',model:'fixture-text',effort:null,catalog:true,manual:true},{id:'alternate',model:'fixture-alt',effort:null,catalog:true,manual:true}]);
   assert.equal(initial.pendingReopen,false);
   assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
   const firstRequests = new Set((await wait()).requests.map(row => row.id));
@@ -177,7 +374,7 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   const settings = async () => (await get('/api/composer?session=' + session)).json();
   const initial = await settings();
   assert.deepEqual(initial.vision, {mode:'primary_direct',route:'primary_direct',model:'fixture-text',
-    current:{model:'fixture-text',effort:null},primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null,catalog:true}]});
+    current:{model:'fixture-text',effort:null},primaryImage:true,provider:null,providers:[{id:'photo',model:'fixture-photo',effort:null,catalog:true,manual:true}]});
   const vision = {session,role:'vision',revision:initial.revision,resourcesRevision:initial.resourcesRevision,
     mode:'secondary_tool',provider:'photo',model:'photo-revised',effort:'high'};
   for (const patch of [{provider:null},{provider:'primary'},{mode:'guessed-route'},{role:'typo'},{effort:'bad value'},{effort:3}]) {
@@ -187,7 +384,7 @@ test('dedicated vision uses a separate physical model and keeps text selection i
   const response = await send('/api/composer',vision,'PUT');
   assert.equal(response.status,200,await response.text());
   const selected = await settings();
-  assert.deepEqual(selected.providers,[{id:'primary',model:'fixture-text',effort:null,catalog:true}]);
+  assert.deepEqual(selected.providers,[{id:'primary',model:'fixture-text',effort:null,catalog:true,manual:true}]);
   assert.deepEqual(selected.vision.current,{model:'photo-revised',effort:'high'});
   assert.deepEqual((await state()).vision,{mode:'secondary_tool',route:'secondary_tool',model:'photo-revised'});
   const primary = await send('/api/composer',{session,role:'text',revision:selected.revision,resourcesRevision:selected.resourcesRevision,

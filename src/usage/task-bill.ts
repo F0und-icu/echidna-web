@@ -4,6 +4,7 @@ import {at, node, revealPaperContent, waitMark} from '../dom.js';
 import type {ReceiptTask, StatementState} from './statement.js';
 
 const number = new Intl.NumberFormat('en-US');
+const percent = new Intl.NumberFormat('en-US', {style:'percent',maximumFractionDigits:1});
 
 export function setupTaskBills(directory: HTMLElement, paper: HTMLElement, render: (state: StatementState, task: ReceiptTask) => void,
     readTasks:(session:string)=>Promise<TaskUsage>=session=>api<TaskUsage>('/api/usage/tasks?'+new URLSearchParams({session}))) {
@@ -34,10 +35,17 @@ export function setupTaskBills(directory: HTMLElement, paper: HTMLElement, rende
       const total = [...task.auditIds].reduce((sum, audit) => sum + amounts.get(audit)!, 0);
       const measure = node('span', 'task-share'), fill = node('span');
       measure.setAttribute('aria-hidden', 'true');
-      fill.style.width = (sessionTotal ? total / sessionTotal * 100 : 0) + '%';
+      const amount = node('small', '', count ? number.format(total) + ' tokens' : 'No reports');
+      if (count && sessionTotal) {
+        const fraction = total / sessionTotal;
+        fill.style.width = fraction * 100 + '%';
+        const share = node('span', '', percent.format(fraction));
+        share.title = 'Share of reported Session tokens';
+        amount.append(share);
+      }
       measure.append(fill);
-      measure.hidden = !count;
-      button.append(node('strong', '', task.title), node('small', '', count ? number.format(total) + ' tokens' : 'No reports'), measure);
+      measure.hidden = !count || !sessionTotal;
+      button.append(node('strong', '', task.title), amount, measure);
       button.onclick = () => {
         selected = task.id;
         show(task, true);

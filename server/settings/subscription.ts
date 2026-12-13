@@ -27,7 +27,7 @@ export async function prepareSubscription(file: ConfigurationFile, archive: stri
     if (!kind || !/^[a-zA-Z0-9._-]+$/.test(id)) throw new BadRequest('Choose a valid provider name and subscription.');
     const profile = configTable(configTable(config.agent_profiles)[String(config.active_agent_profile)]);
     const primary = configTable(providers[String(profile.primary)]), added: TomlTable = Object.create(null);
-    for (const key of ['binding','wire_api','model','capability_mapping','connect_timeout_ms','read_timeout_ms']) {
+    for (const key of ['binding','model','capability_mapping','connect_timeout_ms','read_timeout_ms']) {
       if (primary[key] !== undefined) added[key] = primary[key];
     }
     added.generation = 1;
@@ -43,6 +43,7 @@ export async function prepareSubscription(file: ConfigurationFile, archive: stri
     const account = /^[a-zA-Z0-9._-]{1,64}$/.test(id) && id !== '.' && id !== '..' ? id : 'account-' + fingerprint;
     for (const key of ['api_key','credential_ref','chatgpt_subscription','codex_subscription']) delete entry[key];
     entry.base_url = endpoints[kind];
+    entry.wire_api = 'responses';
     entry[kind] = Object.assign(Object.create(null), {account, auth_store:join(privateDir,fingerprint)});
     const mappings = configTable(config.capability_mappings), mapping = configTable(mappings[String(entry.capability_mapping)]);
     if (mapping.incremental_input || mapping.max_output_tokens !== undefined) {

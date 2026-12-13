@@ -26,9 +26,14 @@ export function promptMessages(rawBody:string|null):PromptMessage[] {
   if(!isObject(request))return [block('body','Captured content',json(request),'json')];
   const messages:PromptMessage[]=[];
   if(typeof request.instructions==='string')messages.push(block('instructions','System · instructions',request.instructions));
-  if(typeof request.input==='string')messages.push(block('input','User',request.input));
-  else if(Array.isArray(request.input))for(const [i,item] of request.input.entries()){
-    const key='input:'+i;
+  const channel='messages' in request?'messages':'input',input=request[channel];
+  if(typeof input==='string')messages.push(block(channel,'User',input));
+  else if(Array.isArray(input))for(const [i,item] of input.entries()){
+    const key=channel+':'+i;
+    if(channel==='messages'&&isObject(item)&&item.role==='tool'){
+      messages.push(block(key,'Tool result',json(item),'json',true));
+      continue;
+    }
     if(isObject(item)&&(item.type===undefined||item.type==='message')&&typeof item.role==='string'){
       const first=messages.length;
       const role=item.role;
@@ -43,7 +48,7 @@ export function promptMessages(rawBody:string|null):PromptMessage[] {
       }
       const fields=Object.fromEntries(Object.entries(item).filter(([field])=>
         field!=='role'&&field!=='type'&&(field!=='content'||(typeof item.content!=='string'&&!Array.isArray(item.content)))));
-      if(Object.keys(fields).length)messages.push(block(key+':fields',role+' · message fields',json(fields),'json',true));
+      if(Object.keys(fields).length)messages.push(block(key+':fields',Array.isArray(fields.tool_calls)?'Tool calls':role+' · message fields',json(fields),'json',true));
       if(messages.length===first)messages.push(block(key,role+' · message',json(item),'json',true));
     }else{
       const kind=isObject(item)?item.type:undefined;
@@ -52,7 +57,7 @@ export function promptMessages(rawBody:string|null):PromptMessage[] {
     }
   }
   const fields=Object.fromEntries(Object.entries(request).filter(([field,value])=>
-    !(field==='instructions'&&typeof value==='string')&&!(field==='input'&&(typeof value==='string'||Array.isArray(value)))));
+    !(field==='instructions'&&typeof value==='string')&&!(field===channel&&(typeof value==='string'||Array.isArray(value)))));
   if(Object.keys(fields).length)messages.push(block('fields','Request fields',json(fields),'json',true));
   return messages;
 }

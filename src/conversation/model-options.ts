@@ -2,7 +2,7 @@ import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings
 import {mediaOptions} from './media-options.js';
 import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
 import {effortLabel, effortScale} from '../configuration/fields.js';
-import {icon, node} from '../dom.js';
+import {icon, node,waitMark} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision' | MediaRole;
 export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
@@ -57,71 +57,139 @@ function option(label: string, active: boolean, click: () => void, symbol?: stri
   return button;
 }
 
-function modelList(providers: ComposerProvider[], selected: string | null, selection:ComposerSelection|null, role: ModelRole,{catalogs,errors,pending}:CatalogRead,choose: (item: ComposerProvider, model: string,effort:string|null) => void) {
-  const list = node('div', 'picker-models');
-  for (const item of providers) {
-    if(item.retained) {
-      const row=option(item.model+' · Session only',item.id===selected,()=>{},role);
-      row.disabled=true;row.title='This connection is retained by this Session but is no longer available in shared configuration.';
-      list.append(row);continue;
-    }
-    if(item.catalog) {
-      if(pending.has(item.id)) {
-        const notice=node('p','picker-note',item.id+' · Reading models…');notice.setAttribute('role','status');
-        list.append(notice);continue;
-      }
-      if(Object.hasOwn(errors,item.id)) {
-        const notice=node('p','picker-note',item.id+' · '+errors[item.id]);notice.setAttribute('role','status');
-        list.append(notice);continue;
-      }
-      const catalog=catalogs[item.id];
-      if(!catalog.length)list.append(node('p','picker-note','No models are advertised by '+item.id+'.'));
-      for(const model of catalog) {
-        const supported=model.supported_reasoning_levels??[];
-        const preferred=item.id===selected&&selection?.model===model.slug?selection.effort:item.effort;
-        const effort=preferred===null||supported.some(level=>level.effort===preferred)?preferred:
-          supported.some(level=>level.effort===model.default_reasoning_level)?model.default_reasoning_level!:null;
-        const button=option(model.slug+(providers.length>1?' · '+item.id:''),item.id===selected&&selection?.model===model.slug,
-          ()=>choose(item,model.slug,effort),role);
-        button.dataset.modelChoice=JSON.stringify(['model',item.id,model.slug]);
-        button.title=[model.display_name,model.context_window?model.context_window.toLocaleString()+' token context':null,
-          model.input_modalities?.join(' + ')].filter(Boolean).join(' · ');
-        if(model.input_modalities&&!model.input_modalities.includes(role==='vision'?'image':'text'))button.disabled=true;
-        list.append(button);
-      }
-    } else {
-      const duplicate = providers.some(other => other !== item && other.model === item.model);
-      const active=item.id===selected&&item.model===selection?.model;
-      const button=option(item.model + (duplicate ? ' · ' + item.id : ''), active, () => choose(item, item.model,active?selection!.effort:item.effort), role);
-      button.dataset.modelChoice=JSON.stringify(['model',item.id,item.model]);list.append(button);
+const compactTokens = new Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1});
+const pageSize=48;
+type ChooseModel=(item:ComposerProvider,model:string,effort:string|null,manual?:true)=>void;
+
+function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string|null,selection:ComposerSelection|null,role:ModelRole,
+                   {catalogs,errors,pending}:CatalogRead,choose:ChooseModel) {
+  const library=node('div','picker-library'),tools=node('div','picker-toolbar'),list=node('div','picker-models');
+  const search=node('input','picker-search'),filter=node('select','picker-filter');
+  search.type='search';search.autocomplete='off';search.spellcheck=false;search.placeholder='Find a model';
+  search.setAttribute('aria-label','Search models');search.dataset.modelChoice='search';
+  search.value=root.querySelector<HTMLInputElement>('.picker-search')?.value??'';
+  const field=node('label','picker-find'),count=node('small','picker-match-count');
+  count.setAttribute('aria-live','polite');
+  field.append(icon('search'),search,count);tools.append(field);
+  filter.setAttribute('aria-label','Filter by connection');filter.dataset.modelChoice='filter';
+  filter.add(new Option('All providers',''));
+  for(const item of providers)filter.add(new Option(item.id,item.id));
+  const lastFilter=root.querySelector<HTMLSelectElement>('.picker-filter')?.value;
+  if(lastFilter&&providers.some(item=>item.id===lastFilter))filter.value=lastFilter;
+  if(providers.length>1)tools.append(filter);
+  library.append(tools);
+  const manual=providers.filter(p=>!p.retained&&(p.manual||(!p.catalog&&p.id===selected)));
+  if(manual.length) {
+    const edit=node('button','picker-add-id','ID'),form=node('form','picker-custom');
+    const provider=node('select'),box=node('input'),use=node('button','picker-use','Use ID'),hint=node('small');
+    const old=root.querySelector<HTMLFormElement>('.picker-custom');
+    edit.type='button';edit.prepend(icon('plus'));edit.title='Custom model ID…';edit.setAttribute('aria-label',edit.title);
+    edit.dataset.modelChoice='manual';tools.append(edit);
+    form.hidden=!old||old.hidden;edit.setAttribute('aria-expanded',String(!form.hidden));
+    provider.setAttribute('aria-label','API connection');provider.dataset.modelChoice='manual-connection';
+    for(const p of manual)provider.add(new Option(p.id,p.id));
+    const previous=old?.querySelector('select')?.value;
+    const selectedAPI=manual.find(p=>p.id===(previous??selected))??manual[0];
+    provider.value=selectedAPI.id;
+    box.type='text';box.setAttribute('aria-label','Model ID');box.placeholder='Model or deployment ID';
+    box.autocomplete='off';box.spellcheck=false;box.required=true;box.enterKeyHint='go';box.dataset.modelChoice='manual-id';
+    box.value=old?.querySelector('input')?.value??'';
+    box.oninput=()=>box.setCustomValidity('');
+    box.onkeydown=e=>{if(e.key==='Enter'&&(e.isComposing||e.keyCode===229))e.preventDefault();};
+    const describe=()=>{
+      const item=manual[provider.selectedIndex];
+      hint.textContent='Uses '+item.id+' capabilities · '+(item.effort?effortLabel(item.effort)+' effort':'Provider default');
+    };
+    provider.onchange=describe;describe();
+    edit.onclick=()=>{
+      form.hidden=!form.hidden;edit.setAttribute('aria-expanded',String(!form.hidden));
+      if(form.hidden)return;
+      if(manual.some(item=>item.id===filter.value))provider.value=filter.value;
+      if(!box.value)box.value=search.value.trim();
+      describe();box.focus();box.select();
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      const model=box.value.trim(),item=manual[provider.selectedIndex];
+      if(!model){box.setCustomValidity('Enter a model ID.');box.reportValidity();return;}
+      if(item.manual)choose(item,model,null,true);
+      else choose(item,model,selection?.effort??item.effort);
+    };
+    provider.hidden=manual.length===1;
+    form.append(provider,box,use,hint);library.append(form);
+  }
+  const previousList=root.querySelector<HTMLElement>('.picker-models');
+  let limit=Number(previousList?.dataset.limit??pageSize);
+  const modality=role==='vision'?'image':'text';
+  const candidates:{item:ComposerProvider;model:CatalogModel;active:boolean;compatible:boolean;terms:string}[]=[];
+  for(const item of providers) {
+    const models:CatalogModel[]=item.catalog?catalogs[item.id]??[]:[{slug:item.model,display_name:item.model}];
+    for(const model of models) {
+      const active=item.id===selected&&selection?.model===model.slug;
+      const compatible=!model.input_modalities||model.input_modalities.includes(modality);
+      candidates.push({item,model,active,compatible,terms:[item.id,model.slug,model.display_name].join(' ').toLocaleLowerCase()});
     }
   }
-  const current = providers.find(item => item.id === selected);
-  if (!current||current.catalog||current.retained) return list;
-  const custom = node('form', 'picker-custom'), label = node('label', '', 'Model ID'), box = node('input');
-  custom.dataset.provider=current.id;
-  const edit = option('Custom model ID…', false, () => { custom.hidden = false; box.focus(); box.select(); }, 'plus');
-  edit.dataset.modelChoice=JSON.stringify(['custom',current.id]);
-  custom.hidden = true;
-  box.value = selection?.model??current.model;
-  box.autocomplete = 'off';
-  box.spellcheck = false;
-  box.enterKeyHint = 'go';
-  box.required = true;
-  box.oninput = () => box.setCustomValidity('');
-  box.onkeydown = event => {
-    if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+  list.toggleAttribute('data-long',candidates.length>5);
+  candidates.sort((a,b)=>Number(b.active)-Number(a.active)||Number(b.compatible)-Number(a.compatible)||
+    Number(b.item.model===b.model.slug)-Number(a.item.model===a.model.slug));
+  function render() {
+    const words=search.value.trim().toLocaleLowerCase().split(/\s+/);
+    const visible=(id:string)=>!filter.value||filter.value===id;
+    const matches=candidates.filter(row=>visible(row.item.id)&&words.every(word=>row.terms.includes(word)));
+    count.hidden=candidates.length<=5;
+    count.textContent=String(matches.length);
+    count.title=matches.length===1?'1 matching model':matches.length+' matching models';
+    list.dataset.limit=String(limit);
+    const content=document.createDocumentFragment();
+    for(const item of providers)if(visible(item.id)&&item.catalog&&!catalogs[item.id]?.length) {
+      const text=pending.has(item.id)?'Reading models…':errors[item.id]??'No models advertised.';
+      const note=node('p','picker-note',item.id+' · '+text);
+      note.setAttribute('role','status');if(pending.has(item.id))note.prepend(waitMark());
+      content.append(note);
+    }
+    for(const {item,model,active,compatible} of matches.slice(0,limit)) {
+      const levels=model.supported_reasoning_levels??[];
+      const preferred=active?selection!.effort:item.effort;
+      const effort=!item.catalog||preferred===null||levels.some(level=>level.effort===preferred)?preferred:
+        levels.some(level=>level.effort===model.default_reasoning_level)?model.default_reasoning_level!:null;
+      const button=option(model.slug,active,()=>choose(item,model.slug,effort));
+      button.setAttribute('aria-label',model.slug+(providers.length>1?' · '+item.id:''));
+      button.dataset.modelChoice=JSON.stringify(['model',item.id,model.slug]);
+      button.title=[model.display_name,item.id,model.context_window?model.context_window.toLocaleString()+' token context':null,
+        model.input_modalities?.join(' + ')].filter(Boolean).join(' · ');
+      button.prepend(icon(active?'check':role));
+      const meta=node('small');
+      if(providers.length>1)meta.append(node('span','picker-owner',item.id));
+      if(model.input_modalities?.includes('image'))meta.append(icon('vision'));
+      if(model.context_window)meta.append(node('span','picker-window',compactTokens.format(model.context_window)));
+      if(item.retained){meta.append('Session only');button.disabled=true;button.title='This connection is retained only in this Session.';}
+      if(!compatible){button.disabled=true;button.title='This model does not accept '+modality+' input.';}
+      button.append(meta);
+      content.append(button);
+    }
+    if(matches.length>limit) {
+      const more=node('button','picker-more','Show more · '+(matches.length-limit)+' remaining');
+      more.type='button';more.onclick=()=>{
+        const before=limit;limit+=pageSize;render();
+        list.querySelectorAll<HTMLButtonElement>('.picker-choice')[before].focus();
+      };
+      content.append(more);
+    }
+    if(!content.childNodes.length)content.append(node('p','picker-note','No matching models.'));
+    list.replaceChildren(content);
+  }
+  search.oninput=filter.onchange=()=>{limit=pageSize;render();list.scrollTop=0;};
+  search.onkeydown=event=>{
+    if(event.isComposing||event.keyCode===229)return;
+    const first=list.querySelector<HTMLButtonElement>('button:enabled');
+    if(event.key==='ArrowDown'||event.key==='Enter'){
+      event.preventDefault();
+      if(event.key==='Enter')first?.click();else first?.focus();
+    }
   };
-  custom.onsubmit = event => {
-    event.preventDefault();
-    const model = box.value.trim();
-    if (model) choose(current, model,selection?selection.effort:current.effort);
-    else { box.setCustomValidity('Enter a model ID.'); box.reportValidity(); }
-  };
-  label.append(box);
-  custom.append(label, node('small', '', 'Uses the selected connection. Press Enter to select.'));
-  list.append(edit, custom);
-  return list;
+  render();library.append(list);
+  return library;
 }
 
 function effortOptions(current: ComposerProvider,{catalogs,errors,pending}:CatalogRead,choose: (effort: string | null) => void) {
@@ -135,7 +203,7 @@ function effortOptions(current: ComposerProvider,{catalogs,errors,pending}:Catal
   else if(!catalog?.supported_reasoning_levels)notes.push(node('p','picker-note','This model does not advertise reasoning levels. Only the provider default can be selected here.'));
   else if(!levels.length)notes.push(node('p','picker-note','This model advertises no configurable reasoning levels.'));
   if(current.effort!==null&&!levels.includes(current.effort))notes.push(node('p','picker-note','Saved effort '+effortLabel(current.effort)+' is not advertised for this model. Choose a supported level or provider default.'));
-  if(catalog?.default_reasoning_level)notes.push(node('p','picker-note','Provider default · '+effortLabel(catalog.default_reasoning_level)));
+  if(catalog?.default_reasoning_level)notes.push(node('small','picker-default','Default · '+effortLabel(catalog.default_reasoning_level)));
   return [...notes,...[...new Set([null, ...levels, current.effort])].map(level => {
     const row = option(level ? effortLabel(level) : 'Provider default', level === current.effort, () => choose(level));
     row.dataset.modelChoice=JSON.stringify(['effort',current.id,level]);
@@ -155,34 +223,35 @@ function sections(root: HTMLElement, label: string, main: () => Node[], effort?:
     levels.setAttribute('role', 'group');
     levels.setAttribute('aria-label', 'Reasoning effort');
     levels.append(...effort());
-    root.append(node('h4', 'picker-effort-title', 'Reasoning effort'), levels);
+    const heading=node('h4','picker-effort-title','Reasoning effort'),note=levels.querySelector('.picker-default');
+    if(note){note.setAttribute('aria-hidden','true');heading.append(note);}
+    root.append(heading,levels);
   }
 }
 
 export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: ModelRole, save: (edit: ComposerEdit) => void, close: () => void,catalogs:CatalogRead,onConfigure?:()=>void) {
   if(role!=='text'&&role!=='vision'){mediaOptions(root,doc,role,save,catalogs);return;}
-  const focus=root.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.modelChoice:undefined;
-  const form=root.querySelector<HTMLFormElement>('.picker-custom'),input=form?.querySelector('input');
-  const draft=form&&!form.hidden&&input?{provider:form.dataset.provider,value:input.value,start:input.selectionStart,end:input.selectionEnd,focused:input===document.activeElement}:null;
+  const control=document.activeElement as HTMLElement;
+  const focus=root.contains(control)?control.dataset.modelChoice:undefined;
+  const scrollTop=root.querySelector('.picker-models')?.scrollTop??0;
   function restore() {
-    const next=root.querySelector<HTMLFormElement>('.picker-custom');
-    if(draft&&next&&next.dataset.provider===draft.provider){
-      const input=next.querySelector('input')!;next.hidden=false;input.value=draft.value;input.setSelectionRange(draft.start,draft.end);
-      if(draft.focused)input.focus({preventScroll:true});
-    }
-    if(focus)root.querySelector<HTMLElement>('[data-model-choice="'+CSS.escape(focus)+'"]')?.focus({preventScroll:true});
+    const list=root.querySelector('.picker-models');
+    if(list)list.scrollTop=scrollTop;
+    if(!focus)return;
+    const next=root.querySelector<HTMLElement>('[data-model-choice="'+CSS.escape(focus)+'"]');
+    next?.focus({preventScroll:true});
+    if(control instanceof HTMLInputElement&&next instanceof HTMLInputElement)next.setSelectionRange(control.selectionStart,control.selectionEnd);
   }
   const current = {...doc.providers.find(provider => provider.id === doc.provider)!,...doc.current};
   const {revision,resourcesRevision} = doc;
   if (role === 'text') {
-    function choose(item: ComposerProvider, model: string, effort: string | null) {
-      save({role:'text', revision, resourcesRevision, provider:item.id, model, effort});
-    }
-    sections(root, 'Model', () => [node('p','picker-note','Shared connections · selection applies only to this Session.'),
-      node('p','picker-note','Selected · '+current.model+' · '+(current.effort?effortLabel(current.effort):'Provider default')),
+    const choose:ChooseModel=(item,model,effort,manual)=>save({role:'text',revision,resourcesRevision,provider:item.id,model,effort,manual});
+    sections(root, 'Model', () => [
+      node('p','picker-note picker-selected','Selected · '+current.model+' · '+(current.effort?effortLabel(current.effort):'Provider default')),
       ...(doc.applied&&doc.update.status!=='applied'?[node('p','picker-note','Active · '+doc.applied.current.model+' · '+
         (doc.applied.current.effort?effortLabel(doc.applied.current.effort):'Provider default'))]:[]),
-      modelList(doc.providers, doc.provider, current, role,catalogs, choose)],
+      ...(doc.textOnlyProviders?[node('p','picker-note','Set Vision to Automatic to use text-only connections · '+doc.textOnlyProviders.join(', '))]:[]),
+      modelList(root,doc.providers,doc.provider,current,role,catalogs,choose)],
       () => effortOptions(current,catalogs, effort => choose(current, current.model, effort)));
     restore();
     return;
@@ -190,8 +259,8 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
 
   const vision = doc.vision;
   const modes = node('div', 'picker-routing');
-  const list = modelList(vision.providers, vision.provider, vision.current, role,catalogs, (item, model,effort) => {
-    save({role:'vision', revision, resourcesRevision, mode:'secondary_tool', provider:item.id, model,effort});
+  const list = modelList(root,vision.providers,vision.provider,vision.route==='secondary_tool'?vision.current:null,role,catalogs,(item,model,effort,manual)=>{
+    save({role:'vision', revision, resourcesRevision, mode:'secondary_tool', provider:item.id,model,effort,manual});
   });
   const routes = [
     ['auto', 'Automatic', 'settings'], ['primary_direct', 'Use text model', 'text'],
@@ -202,7 +271,7 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
       if (mode === vision.mode) { close(); return; }
       let provider = vision.provider;
       if (mode === 'secondary_tool' && !provider) {
-        if (vision.providers.length !== 1) { list.querySelector('button')?.focus(); return; }
+        if (vision.providers.length !== 1) { list.querySelector('input')?.focus(); return; }
         provider = vision.providers[0].id;
       }
       save({role:'vision', revision, resourcesRevision, mode, provider});

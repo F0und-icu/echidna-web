@@ -151,8 +151,9 @@ test('failed native resume leaves that session editable until an explicit retry'
     const id = workbench.runtime.session;
     const before = await workbench.settings(id);
     await workbench.runtime.close();
-    await runtime.switch(null); // Another real CLI now holds this temporary project's runtime lease.
-    await assert.rejects(workbench.switch(id),/runtime lease|already.*active|already.*running/i);
+    await runtime.discover();
+    await runtime.switch(id); // Only a competing driver for this same Session prevents a resume.
+    await assert.rejects(workbench.switch(id),/already has an active driver/i);
     assert.equal(workbench.runtime.active,false);
     assert.equal(workbench.state().session,id);
     const failed = await workbench.settings(id);

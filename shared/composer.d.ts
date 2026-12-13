@@ -1,5 +1,5 @@
 export interface ComposerSelection {model: string; effort: string | null}
-export interface ComposerProvider extends ComposerSelection {id: string; catalog?:true; retained?:true}
+export interface ComposerProvider extends ComposerSelection {id: string; catalog?:true; manual?:true; retained?:true}
 export type MediaRole = 'image'|'speech'|'transcription';
 export interface MediaSelection {provider:string|null;model:string|null;capability_mapping:string|null}
 export interface MediaSettings {
@@ -48,11 +48,12 @@ export interface ComposerSettings {
   provider: string;
   current: ComposerSelection;
   providers: ComposerProvider[];
+  textOnlyProviders?: string[];
   vision: VisionSelection & {provider: string | null; current: ComposerSelection | null; primaryImage: boolean; providers: ComposerProvider[]};
   media?:MediaSettings;
 }
 export type ComposerEdit =
-  | (ComposerSelection & {role?: 'text'; provider: string; revision: string; resourcesRevision: string})
-  | {role: 'vision'; mode: VisionMode; provider: string | null; model?: string; effort?: string | null; revision: string; resourcesRevision: string}
+  | (ComposerSelection & {role?: 'text'; provider: string; manual?:true; revision: string; resourcesRevision: string})
+  | {role: 'vision'; mode: VisionMode; manual?:true; provider: string | null; model?: string; effort?: string | null; revision: string; resourcesRevision: string}
   | {[Role in MediaRole]:{role:Role;provider:string|null;model?:string;capability_mapping?:string;revision:string;resourcesRevision:string}}[MediaRole]
   | {role:'hosted_image';model:string|null;useSharedCapabilities?:boolean;revision:string;resourcesRevision:string};

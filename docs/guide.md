@@ -120,6 +120,14 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 **查看耗时**　原生 CLI 返回计时数据时，对话标题旁会出现秒表。点击查看各阶段的间隔与累计耗时。主流程和任务准备用各自的时钟，可能重叠，不能累加。每个阶段保留最近一次观测。切到下一次输入会清空这些临时数据。
 
+**后台会话**　任务执行中仍可点 **New session** 或打开侧栏中的其他 Chat。切回原会话会接回正在执行的任务，保留各自的输入草稿、请求和用量。点输入框右侧的方形停止按钮只会中断当前任务。需要恢复时请按 CLI 提示操作，切换不会重发输入。
+
+侧栏与快速切换器标出 **Running**、**Done**、**Stopped**、**Review** 或 **Offline**。**Jobs** 表示 CLI 上次返回输入框时还有后台进程或终端任务。切换时工作台会保留原连接，切回来仍可查看或停止这些进程。
+
+[查看两个会话同时运行时的侧栏、草稿和停止按钮（离线演示）](chat-background.png)
+
+关闭浏览器后，只要本地 Web 服务和 CLI 仍在运行，已提交的任务就会继续执行。草稿只保存在当前页面，关页前请另存未发送的文字。同一服务的多个标签页共用前台会话。不同会话共用项目目录，建议分开编辑文件。删除会话前请等待项目中的任务结束。普通终端 Chat 与维护命令仍独占项目，同一个会话只能由一个进程驱动。
+
 **定位请求**　按编号、角色、状态或 ID 筛选，回车打开首条匹配记录。选中某次请求后页面会停留在该条记录。点击 **Latest** 清空筛选并继续跟随最新请求。用左右方向键在 **Sent** 和 **Response** 之间切换。
 
 首次读取会话、请求和任务地图时，页面显示占位和状态文字。已有内容会保留到刷新完成。开启系统的“减少动态效果”后，等待提示保持静止，切页、按钮反馈、地图取景和图片显示都会跳过动画。
@@ -421,14 +429,17 @@ reports if local credentials were cleared without confirmed remote revocation.
 
 ### 模型目录与思考档位
 
-Session model pickers read API-key and Codex subscription catalogs through the
-existing CLI. Reasoning choices follow the selected model's advertised levels;
-unadvertised saved values remain visible but cannot be selected. **Provider
-default** leaves the effort unset. Selection imports available capability
-metadata; ID-only catalogs retain explicitly configured capabilities and do not
-invent reasoning choices. Catalog errors are shown per
-connection so other available models remain selectable. **Show thinking** only
-controls the display of provider-returned reasoning and summaries.
+在 **Configuration → Providers → Add provider** 中选择自定义连接或预设。DeepSeek、Moonshot AI、OpenRouter、SiliconFlow、LM Studio 和 Ollama 预设只填写新连接的基础地址与 Chat Completions 协议。请核对所在地区和服务的实际地址，填入模型 ID 和 API Key 或环境变量名。保存前可以直接看到完整的 POST 路径。订阅保留原登录流程，使用 Responses 协议。
+
+粘贴含 `/chat/completions` 或 `/responses` 的完整地址时，点 **Use base URL** 可以拆分地址并匹配协议。连接信息保存后，**Browse models** 可以读取目录并把选中的 ID 填入草稿。没有目录的服务可以直接输入模型 ID。对于只在本机使用且明确忽略 API Key 的服务器，请填入专用的非敏感值，不要复用云服务密钥。
+
+[查看连接配置](configuration-providers.png) · [选择推理档位](composer-effort.png)（离线演示）
+
+Chat Completions 连接需支持流式函数调用，关闭 **Incremental input** 和 **Hosted image generation**。根据服务能力核对 **Capabilities** 中的上下文窗口、视觉、JSON 输出与用量报告。不同服务的模型能力各异。接入文字模型时，若当前视觉路由固定为 **Use text model**，可先在 **Vision model** 中选 **Automatic**。配套 CLI 的协议配置见 [Echidna 接入指南](https://github.com/F0und-icu/echidna-agent/blob/main/guides/setup.md)。
+
+对话中点击文字或视觉模型，可按 ID、显示名称和连接名称搜索，或筛选单个连接。选择会即时保存，运行中的任务在正常结束后应用。目录失败仅影响对应连接，刷新可重新读取。API 连接还可以点 **+ ID** 输入私有部署名，沿用该连接的能力声明与预设思考档位。
+
+思考选项跟随当前模型实际公布的级别。未公布的已存值保留显示，**Provider default** 让服务自行决定。**Show thinking** 仅控制返回的推理与摘要如何显示。
 
 **Configuration → Providers → Catalog client
 version** sets `codex_subscription.catalog_client_version`; leave it empty to
@@ -442,17 +453,17 @@ precedence. Local callbacks and workspace requests bypass the proxy. PAC scripts
 and automatic SOCKS discovery are not implemented; use explicit proxy variables
 for those environments. Restart the workbench after changing system proxies.
 
-[Task bill](task-bill.png) · [Daily bill](daily-usage.png) · [Receipt animation](billing-receipt.gif) · [Agent activity design preview with sample data](agent-activity.html)
+[任务账单](task-bill.png) · [每日账单](daily-usage.png) · [会话收据动画](billing-receipt.gif)（离线演示） · [使用示例数据的 Agent 活动设计预览](agent-activity.html)
 
-The startup configuration is the shared provider and capability library for both entrances. Saving a shared preset does not change an existing Session's applied model. Selecting a connection imports it into that Session's private configuration; other Sessions and historical snapshots stay independent. A retained connection removed from the library remains visible as **Session only**. New providers initialize the fixed protocol fields and create an independent default capability mapping unless an existing mapping is selected.
+The startup configuration is the shared provider and capability library for both entrances. Saving a shared preset does not change an existing Session's applied model. Selecting a connection imports it into that Session's private configuration; other Sessions and historical snapshots stay independent. A retained connection removed from the library remains visible as **Session only**. New connections use the selected wire protocol and receive an independent capability mapping unless you choose an existing one.
 
 Ordinary tasks carry a labeled model context containing the actual applied selection, available shared presets and usage guidance. It contains no credentials or connection URLs. The conversation collapses this context for readability; Requests retains the sent content. The commander reads current control help, designs each child's persona and methods, then discovers and applies a model using both Session and shared-resource revisions. Users continue to choose the main Session's own models.
 
-Write your task, then use **Text model** and **Vision model** below the message to choose a model and its **Reasoning effort** in the same picker. Models appear in a flat list with connection labels when needed. A dedicated vision provider keeps its own effort setting. When images use the text model, both roles use that model’s effort. **Automatic** routes images to the text model when it supports them, then to the configured vision provider if available. Selections preserve the message draft and attachment. While a task is running, changes are marked **Next** and apply before your next message; the current task continues with its original models. Idle changes apply immediately. Connections without catalog selection retain manual model ID entry. [Text model](composer-model.png) · [Vision model](composer-vision.png) · [Vision reasoning effort](composer-vision-effort.png)
+Write your task, then use **Text model** and **Vision model** below the message to choose a model and its **Reasoning effort** in the same picker. Search model names and IDs or filter by connection. A dedicated vision provider keeps its own effort setting. When images use the text model, both roles use that model’s effort. **Automatic** routes images to the text model when it supports them, then to the configured vision provider if available. Selections preserve the message draft and attachment. During a task, **Update queued** keeps the current models in place until normal completion. Idle changes apply immediately. Use **+ ID** to enter a private deployment on an API-key connection. [Text model](composer-model.png) · [Vision model](composer-vision.png) · [Vision reasoning effort](composer-vision-effort.png)
 
 Model updates keep the current CLI process and conversation open. At an idle boundary, the CLI validates and applies the new model configuration without exporting or replaying the Session history. The next model request uses a fresh ProviderSession; old provider continuation IDs are not transferred. A rejected update leaves the running model intact and the saved configuration visibly pending.
 
-Model catalogs are reused for five minutes while the shared configuration is unchanged. Connections load independently, so a slow catalog does not block available choices. **Refresh models** fetches a fresh catalog. Text and vision selections are validated against the provider's current catalog through the CLI; media model IDs use the explicitly selected capability mapping.
+Model catalogs are reused for five minutes while the shared configuration is unchanged. Connections load independently, so a slow catalog does not block available choices. **Refresh models** fetches a fresh catalog. The CLI checks catalog selections against a fresh provider response. Manually entered IDs use the connection’s explicit capabilities. Media selections use their own capability mapping.
 
 A dedicated vision model requires declared text, image and streaming support. JSON mode is optional: when it is not declared, the vision request uses the same explicit JSON instructions and strict result validation without sending an unsupported format parameter. **Automatic** uses only the chosen text and vision connections; select a dedicated provider explicitly before expecting it to receive images.
 

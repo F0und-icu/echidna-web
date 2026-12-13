@@ -58,7 +58,7 @@ test('shared choices remain available while Session selections and other mapping
   const f=await fixture(t),sharedBefore=f.resources.read();
   const selected=await f.select({model:'session-choice',effort:'high'});
   assert.deepEqual(selected.current,{model:'session-choice',effort:'high'});
-  assert.deepEqual(selected.providers.find(p=>p.id==='p'),{id:'p',model:'preset',effort:'medium',catalog:true});
+  assert.deepEqual(selected.providers.find(p=>p.id==='p'),{id:'p',model:'preset',effort:'medium',catalog:true,manual:true});
   assert.deepEqual(selected.vision.current,{model:'vision',effort:'medium'});
   assert.deepEqual(f.resources.read(),sharedBefore);
   const session=parse(f.file.read().text);

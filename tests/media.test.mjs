@@ -101,7 +101,7 @@ test('media selection shares connection credentials while keeping primary model 
 });
 
 test('media choices expose catalog availability and distinguish local, shared and unsupported Hosted declarations',()=>{
-  const config={providers:{api:{model:'text',capability_mapping:'text',api_key:'fake'},
+  const config={providers:{api:{wire_api:'responses',model:'text',capability_mapping:'text',api_key:'fake'},
     subscription:{model:'sub',capability_mapping:'sub',codex_subscription:{account:'fixture'}}},
     capability_mappings:{text:{image_input:true},sub:{hosted_image_generation:true}},agent_profiles:{main:{primary:'api'}}};
   const profile=config.agent_profiles.main,library=structuredClone(config);
@@ -115,6 +115,9 @@ test('media choices expose catalog availability and distinguish local, shared an
   config.capability_mappings.text.hosted_image_generation=true;
   assert.equal(read().hosted_image.availability,'ready');assert.equal(read().hosted_image.available,true);
   assert.equal(read().image_route,'text_model','a separate hosted image model is not required');
+  config.providers.api.wire_api='chat_completions';
+  assert.equal(read().hosted_image.available,false);
+  assert.equal(read().providers[0].id,'api','Chat credentials still support dedicated media endpoints');
   profile.primary='subscription';
   assert.equal(read().hosted_image.availability,'api_required');assert.equal(read().hosted_image.available,false);
   assert.equal(read().image_route,'unavailable');
@@ -126,7 +129,7 @@ test('media choices expose catalog availability and distinguish local, shared an
 });
 
 test('dedicated image choices reuse compatible mappings, take priority, and reset to the text model without an old override',()=>{
-  const config={providers:{api:{model:'text-model',api_key:'fake',capability_mapping:'text'}},
+  const config={providers:{api:{wire_api:'responses',model:'text-model',api_key:'fake',capability_mapping:'text'}},
     capability_mappings:{text:{hosted_image_generation:true},pictures:{image_generation:true,image_edit:true}},
     agent_profiles:{main:{primary:'api',media:{hosted_image_model:'mistaken-text-model',hosted_image_quality:'high'}}}};
   const profile=config.agent_profiles.main,library=structuredClone(config);
@@ -151,7 +154,7 @@ test('dedicated image choices reuse compatible mappings, take priority, and rese
 });
 
 test('media defaults prefer the connection mapping and leave ambiguous mapping choices explicit',()=>{
-  const config={providers:{api:{model:'text',api_key:'fake',capability_mapping:'text'}},
+  const config={providers:{api:{wire_api:'responses',model:'text',api_key:'fake',capability_mapping:'text'}},
     capability_mappings:{text:{},one:{image_generation:true},two:{image_generation:true}},agent_profiles:{main:{primary:'api'}}};
   const profile=config.agent_profiles.main;
   assert.equal(mediaSettings(config,profile).providers[0].default_mappings.image,null);

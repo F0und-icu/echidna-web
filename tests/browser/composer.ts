@@ -66,7 +66,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await modelButton.press('Enter');
     await defaultModel.waitFor();
     assert.equal(await modelPicker.locator('legend').count(), 0);
-    assert.equal(await modelPicker.getByRole('button', {name:'Custom model ID…', exact:true}).count(), 0);
+    assert.equal(await modelPicker.getByRole('button', {name:'Custom model ID…', exact:true}).count(), 1);
     await modelPicker.getByRole('heading', {name:'Reasoning effort',exact:true}).waitFor();
     assert.equal(await modelPicker.getByRole('button', {name:/^(Apply|Cancel)$/}).count(), 0);
     const preset = modelPicker.getByRole('button', {name:/^fixture-vision(?: · browser-lens)?$/});
