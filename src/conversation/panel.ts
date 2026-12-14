@@ -39,7 +39,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   },showError);
   const timing=turnClock();
   const restoreNotice=node('span','conversation-restore');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
-  at('#conversation-title').after(timing.button,restoreNotice);
+  const subject=node('h2','conversation-subject');
+  at('#conversation-title').after(subject,timing.button,restoreNotice);
   const selectionProgress = at('.selection-progress', conversation);
   at('#selection-label',selectionProgress).prepend(waitMark());
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
@@ -100,6 +101,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   let view=emptyView;
   function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
   function showView(next:ReturnType<typeof createView>) {
+    const title=state?.sessions.find(row=>row.id===next.session)?.title??'';
+    if(subject.textContent!==title)subject.textContent=subject.title=title;
     if(view!==next) {
       if(!conversation.closest('[hidden]'))view.scrollTop=view.transcript.scrollTop;
       pause();
@@ -248,12 +251,11 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       const cached=views.get(session);
       previewSession=session;picker.close();
       const next=cached??createView(session);
+      showView(next);timing.update(undefined);
       if(!cached){
-        const title=state?.sessions.find(row=>row.id===session)?.title||session;
-        next.transcript.append(loadingPreview('Restoring “'+title+'” · You can write a draft now.'));
+        next.transcript.append(loadingPreview('Restoring “'+(subject.title||session)+'” · You can write a draft now.'));
         void readPreview(session,next);
       }
-      showView(next);timing.update(undefined);
       restoreNotice.textContent='Preview · '+session;
       restoreNotice.title='Restoring session · '+session+'. Showing the last viewed conversation.';
       restoreNotice.hidden=!cached;selectionProgress.hidden=true;

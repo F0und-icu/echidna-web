@@ -85,6 +85,7 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     await notice.waitFor();await waitText(notice,session('A'));
     assert.ok(await page.locator('#mission-page').isHidden(),'returning from another page shows the selected preview');
     assert.equal(await transcript().getAttribute('data-session'),session('A'));
+    assert.ok(await page.getByRole('heading',{name:'Fixture A',exact:true}).isVisible(),'the heading names the displayed preview');
     assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {chatRow:Element}).chatRow),true,'cached Markdown DOM is retained');
     assert.equal(await page.locator('#message-text').inputValue(),'Draft A');
     const warmDraft=page.locator('#message-text');
@@ -197,6 +198,7 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     await page.locator('#show-sidebar').click();const mobile=hold();await recent('B').click();await notice.waitFor();
     assert.equal(await page.locator('#show-sidebar').getAttribute('aria-expanded'),'false');
     await page.locator('#sidebar').waitFor({state:'hidden'});
+    assert.ok(await page.getByRole('heading',{name:'Fixture B',exact:true}).isVisible());
     await screenshot(page,screenshots,'chat-restoring-mobile.png');mobile();await ready('B');
     const controls:string[]=[],bar=page.locator('#conversation-content .input-recovery');
     const draft=page.locator('#message-text'),submit=page.getByRole('button',{name:'Send message',exact:true});

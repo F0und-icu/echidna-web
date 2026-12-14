@@ -82,7 +82,17 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       await search.fill('');
       const providers=picker.getByRole('combobox',{name:'Filter by connection'});
       const toolbar=(await providers.boundingBox())!;
-      if(await providers.evaluate(()=>CSS.supports('appearance','base-select'))) {
+      const customPicker=await providers.evaluate(()=>CSS.supports('appearance','base-select'));
+      const compactLabel=()=>providers.evaluate((el:HTMLSelectElement)=>{
+        const trigger=el.getBoundingClientRect(),range=new Range();
+        range.selectNodeContents(el.querySelector('selectedcontent')!);
+        const text=range.getBoundingClientRect(),arrow=getComputedStyle(el,'::picker-icon');
+        const start=text.left-trigger.left,end=trigger.right-text.right-parseFloat(getComputedStyle(el).columnGap)
+          -parseFloat(arrow.width)-parseFloat(arrow.borderRightWidth);
+        return text.width>0&&start>0&&start<1.6*parseFloat(getComputedStyle(el).fontSize)&&Math.abs(start-end)<1;
+      });
+      if(customPicker) {
+        assert.ok(await compactLabel(),'the label and chevron share even, compact insets');
         await providers.click();
         assert.ok(await providers.evaluate((el:HTMLSelectElement)=>{
           const trigger=el.getBoundingClientRect();
@@ -99,6 +109,7 @@ export async function catalogChecks(workspace:Page,folder?:string) {
         assert.ok(await picker.isVisible(),'Escape closes just the connection menu');
       }
       await providers.selectOption('__proto__');
+      if(customPicker)assert.ok(await compactLabel(),'a short connection does not reserve space for a longer label');
       assert.equal(await picker.locator('.picker-models button').count(),1);
       assert.ok(Math.abs((await providers.boundingBox())!.y-toolbar.y)<1,'narrowing results keeps the toolbar still');
       await providers.selectOption(longProvider);
@@ -165,6 +176,11 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     const results=picker.locator('.picker-models'),effort=picker.getByRole('group',{name:'Reasoning effort'});
     const rows=(await results.boundingBox())!;
     assert.ok(rows.y+rows.height<=(await effort.boundingBox())!.y,'the manual ID form keeps results above reasoning controls');
+    assert.ok(await results.locator('.picker-choice').evaluateAll(cards=>cards.every(card=>
+      card.scrollWidth<=card.clientWidth+1&&card.scrollHeight<=card.clientHeight+1)),
+      'each card contains its wrapped model name and metadata on mobile');
+    assert.ok(await results.locator('.picker-window').first().evaluate(badge=>
+      badge.clientHeight<2*parseFloat(getComputedStyle(badge).lineHeight)),'a context size and its unit stay together');
     await effort.scrollIntoViewIfNeeded();
     assert.ok(await effort.evaluate(el=>{
       const box=el.getBoundingClientRect();
@@ -210,6 +226,12 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     assert.ok(await picker.locator('.picker-models').evaluate(element=>element.scrollHeight>element.clientHeight),'a long catalog uses its own scroll region');
     assert.equal(await picker.locator('.picker-match-count').textContent(),String(models.length));
     assert.equal(await picker.locator('.picker-models .picker-choice').count(),48);
+    await search.press('ArrowDown');
+    for(const [key,expected] of [['ArrowRight','fixture-text'],['ArrowDown','catalog-extra-1'],
+      ['ArrowLeft','catalog-extra-0'],['ArrowUp','catalog-image']]) {
+      await page.keyboard.press(key);
+      assert.equal(await page.evaluate(()=>document.activeElement!.getAttribute('aria-label')),expected);
+    }
     await picker.locator('.picker-more').click();
     await picker.getByRole('button',{name:'catalog-extra-63',exact:true}).waitFor();
     await search.fill('extra-63');

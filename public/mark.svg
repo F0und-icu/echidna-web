@@ -3,6 +3,7 @@
   <desc id="description">An ivory E with two flowing curves and a four-wing butterfly ornament, on ink black. Inspired by Echidna's white hair and butterfly hair ornament in Re:Zero.</desc>
   <view id="light" viewBox="0 0 160 160"/>
   <view id="workspace" viewBox="0 0 160 160"/>
+  <view id="ornament" viewBox="82 7 65 65"/>
   <view id="mono" viewBox="0 0 160 160"/>
   <style>
     .surface { fill: #19171f; }
@@ -13,6 +14,9 @@
     #workspace:target ~ .mark .letter { stroke: #fffdf7; }
     #workspace:target ~ .mark .wing { fill: #fffdf7; }
     #workspace:target ~ .mark .body { fill: #e8bb73; }
+    #ornament:target ~ .mark .surface, #ornament:target ~ .mark .letter { display: none; }
+    #ornament:target ~ .mark .wing { fill: #fffdf7; }
+    #ornament:target ~ .mark .body { fill: #e8bb73; }
     #light:target ~ .mark .surface { fill: #ece6db; }
     #light:target ~ .mark .letter { stroke: #19171f; }
     #light:target ~ .mark .wing { fill: #19171f; }

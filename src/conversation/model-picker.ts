@@ -46,11 +46,19 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
     }
   });
   fields.onkeydown = event => {
-    if(!(event.target instanceof HTMLButtonElement)||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
-    const buttons = [...fields.querySelectorAll<HTMLButtonElement>('button:enabled')].filter(button=>button.checkVisibility());
-    const index = buttons.indexOf(event.target);
-    const keys: Record<string, number> = {ArrowDown:(index + 1) % buttons.length, ArrowUp:(index + buttons.length - 1) % buttons.length, Home:0, End:buttons.length - 1};
-    event.preventDefault(); buttons[keys[event.key]].focus();
+    const current=event.target,key=event.key;
+    if(!(current instanceof HTMLButtonElement))return;
+    const cardSelector='.picker-library .picker-choice',card=current.matches(cardSelector);
+    const vertical=key==='ArrowDown'||key==='ArrowUp';
+    const horizontal=card&&(key==='ArrowLeft'||key==='ArrowRight');
+    if(!vertical&&!horizontal&&key!=='Home'&&key!=='End')return;
+    const controls=[...fields.querySelectorAll<HTMLButtonElement>('button:enabled')].filter(button=>button.checkVisibility());
+    // The grid can fold to one column. Up and down stay in the current column until leaving the grid.
+    const buttons=card&&vertical?controls.filter(button=>!button.matches(cardSelector)||button.offsetLeft===current.offsetLeft):controls;
+    const step=key==='ArrowUp'||key==='ArrowLeft'?-1:1;
+    const index=buttons.indexOf(current);
+    const next=key==='Home'?0:key==='End'?buttons.length-1:(index+step+buttons.length)%buttons.length;
+    event.preventDefault();buttons[next].focus();
   };
   const close = () => panel.hidePopover();
   async function populate(button:HTMLButtonElement,target:string,role:ModelRole,force:boolean) {

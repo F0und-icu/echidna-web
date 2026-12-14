@@ -148,7 +148,6 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
     }
   }
   const longList=candidates.length>5;
-  list.toggleAttribute('data-long',longList);
   candidates.sort((a,b)=>Number(b.active)-Number(a.active)||Number(b.compatible)-Number(a.compatible)||
     Number(b.item.model===b.model.slug)-Number(a.item.model===a.model.slug));
   function render() {
@@ -177,14 +176,14 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
       button.dataset.modelChoice=JSON.stringify(['model',item.id,model.slug]);
       button.title=[model.display_name,item.id,model.context_window?model.context_window.toLocaleString()+' token context':null,
         model.input_modalities?.join(' + ')].filter(Boolean).join(' · ');
-      button.prepend(icon(active?'check':role));
+      if(active)button.prepend(icon('check'));
       const meta=node('small');
       if(providers.length>1)meta.append(node('span','picker-owner',item.id));
       if(model.input_modalities?.includes('image'))meta.append(icon('vision'));
       if(model.context_window)meta.append(node('span','picker-window',compactTokens.format(model.context_window)));
       if(item.retained){meta.append('Session only');button.disabled=true;button.title='This connection is retained only in this Session.';}
       if(!compatible){button.disabled=true;button.title='This model does not accept '+modality+' input.';}
-      button.append(meta);
+      if(meta.hasChildNodes())button.append(meta);
       content.append(button);
     }
     if(matches.length>limit) {
@@ -201,7 +200,7 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
   search.oninput=filter.onchange=()=>{
     // The picker opens above the composer. Keep the toolbar in place as results shrink.
     if(!filter.value&&!search.value)list.style.height='';
-    else if(!longList)list.style.height ||= getComputedStyle(list).height;
+    else list.style.height ||= getComputedStyle(list).height;
     limit=pageSize;render();list.scrollTop=0;
   };
   search.onkeydown=event=>{

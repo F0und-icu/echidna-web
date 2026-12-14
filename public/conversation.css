@@ -38,11 +38,14 @@
   .timing-body { padding-inline: .84rem; }
 }
 .conversation-log .chat-entry.user {
-  padding: .62rem .88rem; margin: 0 .38rem .78rem; background: var(--tint); border-radius: .82rem;
-  border-left: 3px solid #a2c8bb;
+  width:fit-content; max-width:93%; margin:0 .38rem .78rem auto; padding:.7rem 1rem;
+  border:1px solid #d2e7de; border-radius:1.1rem 1.1rem .26rem 1.1rem;
+  background:linear-gradient(112deg,#f0f8f4,#e2f2eb);
 }
-.chat-entry.assistant > header strong { display: flex; align-items: center; gap: .48rem; color: var(--accent-hover); }
-.chat-entry.assistant > header strong::before { content: ""; width: 1.47rem; height: 1.47rem; background: url('/mark.svg#workspace') center / cover; border-radius: .42rem; }
+.chat-entry.user > header strong { display:flex; align-items:center; gap:.5rem; color:var(--accent-hover); }
+.chat-entry.user > header strong::before { content:""; width:.42rem; height:.42rem; rotate:45deg; background:#bf9045; }
+.chat-entry.assistant > header strong { display:flex; align-items:center; gap:.48rem; color:var(--accent-hover); font:600 1.15rem/1.25 var(--serif); letter-spacing:-.015em; }
+.chat-entry.assistant > header strong::before { content: ""; width: 1.6rem; height: 1.6rem; background: url('/mark.svg#workspace') center / cover; border-radius: .42rem; }
 .message-copy { display: inline-grid; place-items: center; padding: .32rem; border-radius: .42rem; background: transparent; color: var(--muted); border: 0; }
 .message-copy .icon { width: 1.1rem; height: 1.1rem; }
 .message-copy:hover, .message-copy.copied { color: var(--sage); background: var(--tint); }
