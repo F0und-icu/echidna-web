@@ -62,29 +62,38 @@ select:disabled { opacity:.65; }
 @supports (appearance:base-select) {
   select,select::picker(select) { appearance:base-select; }
   select::picker(select) {
-    padding:.32rem; margin-block:.3rem; width:max-content; min-width:anchor-size(width);
-    max-width:min(29rem,calc(100dvw - 1rem)); max-height:min(21rem,46dvh); overflow:auto;
+    padding:.3rem; margin-block:.42rem; width:anchor-size(width);
+    max-height:min(21rem,46dvh); overflow:auto;
     overscroll-behavior:contain; scrollbar-width:thin; border:1px solid var(--edge); border-radius:var(--menu-radius);
     background:var(--panel); color:var(--ink); box-shadow:var(--menu-shadow);
   }
-  select::picker-icon { content:""; flex:none; width:.46rem; height:.46rem; margin:0 .14rem .25rem;
+  /* Compact connection names fit the trigger. Longer ones grow equally on both sides. */
+  .picker-library select::picker(select) {
+    width:max-content; min-width:anchor-size(width); max-width:min(16rem,calc(100dvw - 2rem));
+    position-area:block-end span-all; justify-self:anchor-center; position-try-fallbacks:flip-block;
+  }
+  select::picker-icon { content:""; grid-area:1/3; justify-self:center; width:.46rem; height:.46rem; margin-bottom:.25rem;
     border:solid var(--sage); border-width:0 1.6px 1.6px 0; rotate:45deg; }
   select:open::picker-icon { rotate:225deg; margin-block:.25rem 0; }
   :is(.config-sheet,.picker-library) select {
-    display:flex; align-items:center; gap:.35rem; justify-content:space-between;
+    display:grid; align-items:center; grid-template-columns:1rem minmax(0,1fr) 1rem; gap:.25rem;
     background:var(--panel); border:1px solid var(--edge); border-radius:var(--control-radius); font-weight:540;
   }
-  select::before { content:""; width:.84rem; flex:none; }
+  :is(.config-sheet,.picker-library) select>button { display:contents; font:inherit; color:inherit; }
+  select selectedcontent { grid-area:1/2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   :is(.config-sheet,.picker-library) select:enabled:is(:hover,:open) { border-color:var(--sage); box-shadow:0 0 0 2px var(--sage-soft); }
   select option {
-    display:grid; align-items:center; grid-template-columns:1.2rem minmax(0,1fr) 1.2rem;
-    gap:.4rem; min-height:2.6rem; padding:.46rem .54rem; border-radius:var(--control-radius);
+    display:grid; align-items:center; grid-template-columns:1rem minmax(0,1fr) 1rem;
+    gap:.25rem; min-height:2.5rem; padding:.42rem .25rem; border-radius:var(--control-radius);
     white-space:normal; overflow-wrap:anywhere; text-align:center; text-wrap:balance;
-    color:var(--ink); font:510 .88rem/1.35 var(--sans);
+    color:var(--ink); font:520 .86rem/1.4 var(--sans);
   }
   select option::before { content:""; }
-  select option::checkmark { grid-area:1/3; color:var(--sage); font-weight:700; }
-  select option:enabled:hover { background:var(--tint); }
+  select option::checkmark {
+    grid-area:1/3; display:grid; place-items:center; width:1rem; height:1rem; border-radius:50%;
+    background:var(--sage); color:var(--panel); font:700 .7rem/1 var(--sans);
+  }
+  select option:enabled:hover:not(:checked) { background:var(--tint); }
   select option:checked { background:var(--sage-soft); color:var(--accent-hover); }
   select option:focus-visible { outline:2px solid var(--sage); outline-offset:-2px; }
   select option:disabled { color:var(--muted); opacity:.65; }
@@ -157,22 +166,34 @@ select:disabled { opacity:.65; }
   font:550 .815rem/1.24 var(--sans); overflow-wrap:anywhere; text-wrap:balance;
 }
 .workspace-nav .icon { width: 1.35rem; height: 1.35rem; stroke-width: 1.65; color: var(--sage); }
-.workspace-nav [data-view]:hover, .sidebar-foot button:hover, .recent-session:hover { background: var(--panel); }
+.workspace-nav [data-view]:hover, .sidebar-foot button:hover, .recent-session:enabled:hover { background: var(--panel); }
 .workspace-nav > [data-view]:hover { border-color:var(--edge); }
 .workspace-nav > [data-view][aria-current="page"] { background:var(--panel); border-color:#95beb0; box-shadow:0 3px 8px #153d3010; color:var(--accent-hover); font-weight:650; }
 .workspace-nav > [aria-current="page"]::before { content:""; position:absolute; inset:.48rem .48rem auto auto; width:.35rem; height:.35rem; border-radius:50%; background:var(--sage); }
-.recents { margin: 1rem 0 .6rem; padding: .44rem 0 0; border-top: 1px solid var(--edge); min-height: 8rem; overflow: auto; scrollbar-width:thin; }
+.recents { display:flex; flex-direction:column; margin:1rem 0 .6rem; padding-top:.44rem; border-top:1px solid var(--edge); min-height:8rem; }
 .recent-heading { display:flex; justify-content:space-between; align-items:center; gap:.25rem; margin-bottom:.29rem; }
 .recent-heading .side-heading { margin-bottom:0; }
+.session-list { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+#recent-sessions { display:grid; grid-template-columns:minmax(0,1fr); gap:.22rem; padding-bottom:.3rem; }
 .recent-session {
-  display: flex; width: 100%; align-items: center; gap: .65rem; padding: .55rem .46rem; font-size: .89rem; min-height: 2.45rem;
-  border: 0; border-radius: var(--control-radius); text-align: left; background: transparent; overflow: hidden;
+  display:grid; grid-template-columns:.5rem minmax(0,1fr) auto; align-items:center; gap:.5rem;
+  min-height:2.8rem; padding:.54rem .55rem; border:0; border-radius:.76rem;
+  background:transparent; font-size:.89rem; text-align:start;
 }
-.recent-session::before { content: ""; width: .46rem; height: .46rem; flex: none; border: 1px solid #728780; border-radius: 50%; }
-.recent-session[aria-current="true"]::before { border-color: var(--sage); background: var(--sage); }
+.session-list button:focus-visible,.session-manage-trigger:focus-visible { outline-offset:-2px; }
+.recent-session::before { content:""; box-sizing:border-box; width:.5rem; height:.5rem; border:1px solid #728780; border-radius:50%; }
+.recent-session[aria-current="true"]::before { border-color:var(--sage); background:var(--sage); box-shadow:0 0 0 3px var(--sage-soft); }
 .recent-session[aria-current="true"] { font-weight: 590; color: var(--accent-hover); background: var(--panel); box-shadow:var(--choice-shadow); }
-.recent-session span { display:-webkit-box; min-width:0; overflow:hidden; overflow-wrap:anywhere; line-height:1.38; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
-.recent-session time, .recent-session small { margin-left: auto; color: var(--muted); font-size: .75rem; font-weight: 400; white-space: nowrap; }
+.recent-name,.quick-option span,.mission-tree-item strong,.mission-session-words strong {
+  display:-webkit-box; min-width:0; overflow:hidden; overflow-wrap:anywhere; text-wrap:balance;
+  line-height:1.44; -webkit-box-orient:vertical; -webkit-line-clamp:2;
+}
+.recent-session time, .recent-session small { color:var(--muted); font:450 .75rem/1.4 var(--sans); white-space:nowrap; }
+.recent-session time { min-width:2.1em; font-variant-numeric:tabular-nums; text-align:end; }
+@media (pointer:coarse) {
+  .recent-session,.recent-heading .session-manage-trigger { min-height:44px; }
+  .recent-heading .session-manage-trigger { width:44px; }
+}
 .recent-session[data-background] small { padding:.12rem .42rem; border-radius:1rem; color:var(--sage); background:var(--sage-soft); font-weight:560; }
 .recent-session:is([data-background=running],[data-background=jobs])::before { border-color:var(--sage); background:var(--sage); }
 .recent-session[data-background=done] small { background:var(--panel); }
@@ -541,7 +562,7 @@ h1 { margin: 0; font: 550 2.03rem/1.12 var(--serif); letter-spacing: -.032em; wh
 .quick-option:hover { background: var(--tint); }
 .quick-option[aria-selected=true] { background: var(--sage-soft); color: var(--accent-hover); }
 .quick-option[aria-disabled=true] { opacity: .58; cursor: default; }
-.quick-option span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.quick-option span { flex:1; }
 .quick-option small { max-width:38%; overflow-wrap:anywhere; text-align:center; text-wrap:balance; color:var(--muted); font-size:.75rem; }
 .quick-option[data-scope=page] small { display:none; }
 .quick-option[data-scope=page]+.quick-option:not([data-scope=page]) { margin-top:.5rem; }

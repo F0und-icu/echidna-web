@@ -523,7 +523,7 @@
 .mission-tree-toggle[aria-expanded=false] .icon { rotate:-90deg; }
 .mission-tree-item { display:flex; align-items:flex-start; gap:9px; width:100%; min-width:0; border:0; border-radius:var(--control-radius); background:none; text-align:left; padding:10px 8px; color:var(--ink); cursor:pointer; }
 .mission-tree-item:hover { background:var(--panel); }.mission-tree-item[aria-current=page] { background:var(--panel); box-shadow:var(--choice-shadow); color:var(--accent-hover); }.mission-tree-item>span { min-width:0; flex:1; }
-.mission-tree-item strong { display:block; font:600 12px/1.5 var(--sans); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }.mission-tree-item small { display:block; font:10px/1.6 ui-monospace,monospace; color:var(--muted); }
+.mission-tree-item strong { font:600 12px/1.5 var(--sans); }.mission-tree-item small { display:block; font:10px/1.6 ui-monospace,monospace; color:var(--muted); }
 .mission-tree-item i { width:7px; height:7px; margin-top:6px; flex:none; border:1px solid var(--edge); border-radius:50%; }.mission-tree-item i[data-state=ready] { background:var(--sage); border-color:var(--sage); }.mission-tree-item i[data-state=working] { background:#b69a5f; border-color:#b69a5f; }
 .mission-tree-children { border-left:1px solid var(--edge); margin:0 0 12px 20px; padding-left:7px; }.mission-tree-children .mission-tree-item { position:relative; }.mission-tree-children .mission-tree-item::before { content:''; position:absolute; left:-8px; top:19px; width:8px; border-top:1px solid var(--edge); }
 #mission-sessions:not(:empty) { border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:10px; }

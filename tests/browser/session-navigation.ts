@@ -83,12 +83,24 @@ export async function sessionNavigationChecks(workspace:Page) {
     assert.deepEqual(posts,[null,original.session],'creation and restoration each send one mutation before showing their dialogue');
 
     const ready=await state(page);
-    await page.route(stateEndpoint,route=>route.fulfill({json:{...ready,ready:false,revision:ready.revision+1}}));
+    const sessions=ready.sessions.map(row=>row.id===original.session?{...row,title:'生成一张春日花园漫画插画图'}:
+      row.id===empty.session?{...row,title:'整理本周的 API 接入文档与常见问题，更新项目说明',background:'running'}:row);
+    await page.route(stateEndpoint,route=>route.fulfill({json:{...ready,sessions,ready:false,revision:ready.revision+1}}));
     await page.locator('.workspace-nav [data-view=requests]').click();
     await page.locator('#requests-content .prompt-message').first().waitFor();
     assert.equal(await page.locator('#requests-content .request-item[aria-pressed=true]').getAttribute('data-id'),ready.requests.at(-1)!.id);
     await page.evaluate(()=>window.dispatchEvent(new Event('online')));
     await page.locator('#connection-status[data-state=busy]').waitFor();
+    const lines=await recent(original.session).locator('.recent-name').evaluate(title=>{
+      const range=new Range();range.selectNodeContents(title);
+      return [...range.getClientRects()].map(rect=>rect.width);
+    });
+    assert.ok(lines.length>0&&lines.length<=2&&Math.min(...lines)>Math.max(...lines)/2,'a Chinese title avoids a lone character on the last line');
+    assert.ok(await recent(empty.session).evaluate(row=>{
+      const title=row.querySelector('.recent-name')!,status=row.querySelector('small')!;
+      return title.clientHeight<=2*parseFloat(getComputedStyle(title).lineHeight)+1&&
+        title.getBoundingClientRect().right<status.getBoundingClientRect().left&&row.scrollWidth<=row.clientWidth;
+    }),'long titles leave the background status intact');
     assert.ok(await recent(original.session).isEnabled(),'a running current Session can still be viewed');
     assert.ok(await recent(empty.session).isEnabled(),'another Chat can open while this Session runs');
     assert.ok(await page.locator('#new-session').isEnabled());

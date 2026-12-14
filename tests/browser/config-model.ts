@@ -39,10 +39,13 @@ export async function configModelChecks(workspace:Page,folder?:string) {
     await model.locator('option[value=catalog-config-test]').waitFor({state:'attached'});
     assert.equal(await editor.getByRole('textbox',{name:'Model',exact:true}).count(),0);
     const search=editor.getByRole('searchbox',{name:'Filter available models'});
+    const initialHeight=(await model.boundingBox())!.height;
     await search.fill('示例模型 11');
     await search.press('Enter');
     assert.equal(await model.inputValue(),models.at(-1)!.slug);
     assert.equal(await search.inputValue(),'');
+    assert.equal((await model.boundingBox())!.height,initialHeight,'a long model ID does not move the next field');
+    assert.ok(await model.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'the model label leaves room for its arrow');
     assert.ok(await model.evaluate(el=>el.getBoundingClientRect().right<=el.parentElement!.getBoundingClientRect().right+1));
     await search.fill('unlisted model');
     await search.press('Enter');

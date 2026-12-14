@@ -4,7 +4,7 @@ import type {SubscriptionAttempt} from './subscription.js';
 import type {GuidanceCatalog} from '../../shared/guidance.js';
 import type {CatalogModel} from '../../shared/model-catalog.js';
 import {api} from '../api.js';
-import {at, icon, node, revealPaperContent, waitMark, loadingPreview} from '../dom.js';
+import {at, icon, node, revealPaperContent, selectControl, waitMark, loadingPreview} from '../dom.js';
 import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
 
@@ -175,7 +175,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
 
   function catalogModel(field:SettingField,provider:string,manual:boolean) {
     const wrapper=row(field),input=wrapper.querySelector('input')!,control=input.parentElement!;
-    const picker=node('select'),notice=node('small','config-model-status');
+    const picker=selectControl(),notice=node('small','config-model-status');
     const search=node('input','config-model-search');
     search.type='search';search.autocomplete='off';search.spellcheck=false;
     search.setAttribute('aria-label','Filter available models');
@@ -211,7 +211,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     };
     const select=(models:CatalogModel[])=>{
       const current=selected();
-      picker.replaceChildren();
+      picker.options.length=0;
       if(!models.some(model=>model.slug===current)){
         const saved=new Option(current+(models.length?' · not in this catalog':''),current);
         saved.disabled=true;picker.add(saved);
@@ -417,7 +417,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       input.type = 'text';
       input.autocomplete = 'off';
       input.placeholder = noun + ' name';
-      const preset=node('select','config-preset');
+      const preset=selectControl('config-preset');
       if(group.id==='providers'){
         preset.setAttribute('aria-label','Connection preset');preset.add(new Option('Custom API',''));
         for(const [service,url] of presets)preset.add(new Option(service,url));

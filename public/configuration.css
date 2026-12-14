@@ -306,5 +306,5 @@
   .config-sheet input:not([type=radio]) { font-size: 16px; }
 }
 @media (pointer: coarse) {
-  .config-sheet :is(button,input:not([type=radio])), .config-segments input + span { min-height: 40px; }
+  .config-sheet :is(button,input:not([type=radio]),select), .config-segments input + span { min-height: 40px; }
 }

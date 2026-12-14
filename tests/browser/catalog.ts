@@ -81,8 +81,26 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       assert.equal(await picker.locator('.picker-models .picker-choice').count(),1);
       await search.fill('');
       const providers=picker.getByRole('combobox',{name:'Filter by connection'});
+      const toolbar=(await providers.boundingBox())!;
+      if(await providers.evaluate(()=>CSS.supports('appearance','base-select'))) {
+        await providers.click();
+        assert.ok(await providers.evaluate((el:HTMLSelectElement)=>{
+          const trigger=el.getBoundingClientRect();
+          return [...el.options].every(option=>{
+            const row=option.getBoundingClientRect(),range=new Range();
+            range.selectNodeContents(option);
+            const text=range.getBoundingClientRect();
+            return row.left>=0&&row.right<=innerWidth&&text.width>0&&text.height<=row.height&&
+              Math.abs(text.left+text.width/2-trigger.left-trigger.width/2)<1;
+          });
+        }),'connection labels stay centered under the trigger, including the selected option');
+        await screenshot(page,folder,'composer-provider-menu.png');
+        await page.keyboard.press('Escape');
+        assert.ok(await picker.isVisible(),'Escape closes just the connection menu');
+      }
       await providers.selectOption('__proto__');
       assert.equal(await picker.locator('.picker-models button').count(),1);
+      assert.ok(Math.abs((await providers.boundingBox())!.y-toolbar.y)<1,'narrowing results keeps the toolbar still');
       await providers.selectOption(longProvider);
       assert.equal(await providers.getAttribute('title'),longProvider);
       assert.ok(await providers.evaluate(el=>el.scrollHeight<=el.clientHeight+1&&el.scrollWidth<=el.clientWidth+1),
@@ -142,6 +160,17 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).waitFor();
     assert.ok(await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).isEnabled(),'prototype-like provider IDs retain successful catalogs');
     assert.equal(await picker.getByRole('status').filter({hasText:'Offline companion catalog unavailable.'}).count(),0);
+    await page.setViewportSize({width:375,height:667});
+    await picker.locator('.picker-add-id').click();
+    const results=picker.locator('.picker-models'),effort=picker.getByRole('group',{name:'Reasoning effort'});
+    const rows=(await results.boundingBox())!;
+    assert.ok(rows.y+rows.height<=(await effort.boundingBox())!.y,'the manual ID form keeps results above reasoning controls');
+    await effort.scrollIntoViewIfNeeded();
+    assert.ok(await effort.evaluate(el=>{
+      const box=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(box.left+box.width/2,box.top+box.height/2));
+    }),'reasoning controls remain reachable on short screens');
+    await page.setViewportSize({width:1672,height:941});
     await page.keyboard.press('Escape');companion=false;idOnly=true;await text.click();
     await picker.getByText('This model does not advertise reasoning levels. Only the provider default can be selected here.',{exact:true}).waitFor();
     assert.deepEqual(await effortButtons().allTextContents(),['Provider default','High'],'ID-only catalogs do not invent effort choices');

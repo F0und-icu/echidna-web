@@ -2,7 +2,7 @@ import type {ComposerEdit, ComposerProvider, ComposerSelection, ComposerSettings
 import {mediaOptions} from './media-options.js';
 import type {CatalogModel,ModelCatalogs} from '../../shared/model-catalog.js';
 import {effortLabel, effortScale} from '../configuration/fields.js';
-import {icon, node,waitMark} from '../dom.js';
+import {icon, node, selectControl, waitMark} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision' | MediaRole;
 export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
@@ -74,13 +74,8 @@ const pageSize=48;
 type ChooseModel=(item:ComposerProvider,model:string,effort:string|null,manual?:true)=>void;
 
 function connectionPicker(providers:ComposerProvider[],label:string,key:string) {
-  const menu=node('select');
+  const menu=selectControl();
   menu.setAttribute('aria-label',label);menu.dataset.modelChoice=key;
-  // The closed control needs its own truncation box so the chevron stays visible.
-  if(CSS.supports('appearance','base-select')){
-    const face=node('button');face.type='button';
-    face.append(document.createElement('selectedcontent'));menu.append(face);
-  }
   for(const item of providers)menu.add(new Option(item.id,item.id));
   return menu;
 }
@@ -152,7 +147,8 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
       candidates.push({item,model,active,compatible,terms:[item.id,model.slug,model.display_name].join(' ').toLocaleLowerCase()});
     }
   }
-  list.toggleAttribute('data-long',candidates.length>5);
+  const longList=candidates.length>5;
+  list.toggleAttribute('data-long',longList);
   candidates.sort((a,b)=>Number(b.active)-Number(a.active)||Number(b.compatible)-Number(a.compatible)||
     Number(b.item.model===b.model.slug)-Number(a.item.model===a.model.slug));
   function render() {
@@ -160,7 +156,7 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
     const words=search.value.trim().toLocaleLowerCase().split(/\s+/);
     const visible=(id:string)=>!filter.value||filter.value===id;
     const matches=candidates.filter(row=>visible(row.item.id)&&words.every(word=>row.terms.includes(word)));
-    count.hidden=candidates.length<=5;
+    count.hidden=!longList;
     count.textContent=String(matches.length);
     count.title=matches.length===1?'1 matching model':matches.length+' matching models';
     list.dataset.limit=String(limit);
@@ -202,7 +198,12 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
     if(!content.childNodes.length)content.append(node('p','picker-note','No matching models.'));
     list.replaceChildren(content);
   }
-  search.oninput=filter.onchange=()=>{limit=pageSize;render();list.scrollTop=0;};
+  search.oninput=filter.onchange=()=>{
+    // The picker opens above the composer. Keep the toolbar in place as results shrink.
+    if(!filter.value&&!search.value)list.style.height='';
+    else if(!longList)list.style.height ||= getComputedStyle(list).height;
+    limit=pageSize;render();list.scrollTop=0;
+  };
   search.onkeydown=event=>{
     if(event.isComposing||event.keyCode===229)return;
     if(event.key==='ArrowDown'||event.key==='Enter'){

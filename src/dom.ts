@@ -12,6 +12,18 @@ export function node<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', te
   return element;
 }
 
+// Only the closed label truncates. The native picker still shows the full option.
+export function selectControl(cls = '') {
+  const menu = node('select', cls);
+  if (CSS.supports('appearance', 'base-select')) {
+    const face = node('button');
+    face.type = 'button';
+    face.append(document.createElement('selectedcontent'));
+    menu.append(face);
+  }
+  return menu;
+}
+
 export function readable(name: string): string {
   return name.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
 }
