@@ -1,7 +1,7 @@
 import type { TokenCounts } from '../../shared/workbench.js';
 import type {ModelRequest,ModelResponse} from '../../shared/model-observation.js';
 import type {MediaReference} from '../../shared/media.js';
-import type {McpConnection} from '../../shared/settings.js';
+import type {McpConnection,McpScope} from '../../shared/settings.js';
 
 export function object(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a CLI record.');
@@ -20,16 +20,20 @@ export function numberField(record: Record<string, unknown>, key: string): numbe
   return value;
 }
 
-export function mcpConnections(raw:unknown):McpConnection[] {
+export function mcpConnections(raw:unknown):(McpConnection & {scope:McpScope})[] {
   if(!Array.isArray(raw))throw new Error('Expected the active MCP catalog.');
   return raw.map(item=>{
     const row=object(item),name=stringField(row,'name'),{enabled,connection,transport}=row;
+    const version=numberField(row,'active_version');
+    // Older drivers only supported TOML connections (v0) and project registrations.
+    const scope=row.scope===undefined?(version===0?'session':'project'):row.scope;
     if(!/^[A-Za-z0-9_-]{1,32}$/.test(name)||typeof enabled!=='boolean'||(transport!=='stdio'&&transport!=='http')||
+       (scope!=='session'&&scope!=='project')||
        (connection!=='ready'&&connection!=='closed'&&connection!=='unknown'&&connection!=='disconnected')) {
       throw new Error('Invalid active MCP server observation.');
     }
-    return {name,enabled,connection,transport,protocol:stringField(row,'protocol_version'),
-      version:numberField(row,'active_version'),tools:numberField(row,'tool_count')};
+    return {name,scope,enabled,connection,transport,protocol:stringField(row,'protocol_version'),
+      version,tools:numberField(row,'tool_count')};
   });
 }
 

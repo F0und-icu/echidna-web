@@ -364,13 +364,14 @@ export class Workbench {
 
   mcpServers(id:string|undefined):McpInventory {
     if(id!==undefined)this.active(id);
-    const project=projectMcp(this.runtime.project);
+    const project=projectMcp(this.runtime.project,id);
     if(id===undefined)return {...project,session:'none'};
     if(!this.runtime.acceptingCommands)return {...project,session:'disconnected'};
     if(!this.runtime.mcp)return {...project,session:'unreported'};
-    const servers=new Map<string,McpServer>(project.servers.map(server=>[server.name,server]));
-    for(const active of this.runtime.mcp) {
-      servers.set(active.name,{...servers.get(active.name),name:active.name,active});
+    const servers=new Map<string,McpServer>(project.servers.map(server=>[server.scope+'/'+server.name,server]));
+    for(const {scope,...active} of this.runtime.mcp) {
+      const key=scope+'/'+active.name;
+      servers.set(key,{...servers.get(key),scope,name:active.name,active});
     }
     return {version:project.version,session:'running',servers:[...servers.values()]};
   }

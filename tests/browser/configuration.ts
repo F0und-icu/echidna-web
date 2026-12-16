@@ -14,7 +14,7 @@ const primary = (page: Page, field: string) => setting(page, 'providers', 'prima
 const status = (page: Page) => page.locator('#config-status');
 const selectCategory = (page: Page, id: string) => page.locator('[data-category=' + id + ']').click();
 const pick = (group: Locator, value: string) => group.locator('input[type=radio][value="' + value + '"]').check();
-const projectServer:McpServer={name:'notes-local',applied:{version:1,enabled:true,endpoint:{transport:'stdio',protocol:'2025-11-25'}}};
+const projectServer:McpServer={name:'notes-local',scope:'project',applied:{version:1,enabled:true,endpoint:{transport:'stdio',protocol:'2025-11-25'}}};
 const inventoryEndpoint=(url:URL)=>url.pathname==='/api/mcp/servers';
 
 async function save(page: Page, code = 200) {
@@ -378,21 +378,47 @@ async function mcpDialogChecks(page: Page, path: string,folder?:string) {
   const disk = async () => (parse(await readFile(path, 'utf8')).mcp_servers as Record<string,Record<string,unknown>> | undefined)?.[server];
   const service:McpServer={...projectServer,active:{name:'notes-local',version:1,enabled:true,
     transport:'stdio',protocol:'2025-11-25',connection:'ready',tools:2}};
-  await page.route(inventoryEndpoint,route=>route.fulfill({json:{session:'running',version:2,servers:[service]}}));
+  const local:McpServer={...projectServer,name:'chat-only',scope:'session',
+    active:{...service.active!,name:'chat-only',tools:7}};
+  const servers=[service,local];
+  await page.route(inventoryEndpoint,route=>route.fulfill({json:{session:'running',version:2,servers}}));
   await selectCategory(page, 'mcp');
-  const card=page.locator('.mcp-server').filter({hasText:'notes-local'});
+  const connections=page.locator('.mcp-group[data-scope=session]');
+  const shared=page.locator('.mcp-group[data-scope=project]');
+  const card=shared.locator('.mcp-server').filter({hasText:'notes-local'});
   await card.getByText('Ready',{exact:true}).waitFor();
   assert.equal(await card.getByText('2 tools',{exact:true}).count(),1);
+  await connections.getByRole('heading',{name:'Session connections'}).waitFor();
+  const sessionCard=connections.locator('.mcp-server').filter({hasText:'chat-only'});
+  await sessionCard.getByText('This session',{exact:true}).waitFor();
+  assert.equal(await sessionCard.getByText('7 tools',{exact:true}).count(),1);
+  assert.equal(await sessionCard.getByText('Ready',{exact:true}).count(),1);
+  assert.equal(await shared.getByText('chat-only').count(),0);
+  assert.equal(await connections.getByText('notes-local').count(),0);
   await screenshot(page,folder,'mcp-status.png');
+  servers[0]={...projectServer,name:local.name};
+  const refresh=page.getByRole('button',{name:'Refresh MCP status'});
+  await refresh.click();
+  await shared.getByText('Overridden',{exact:true}).waitFor();
+  assert.equal(await sessionCard.getByText('Ready',{exact:true}).count(),1);
+  servers.shift();
+  await refresh.click();
+  await shared.waitFor({state:'hidden'});
+  assert.equal(await connections.locator('.mcp-count').innerText(),'1');
+  servers.unshift(service);
+  await refresh.click();
+  await card.getByText('Ready',{exact:true}).waitFor();
   const add = page.getByRole('button', {name:'Add server',exact:true});
   await add.click();
   const dialog = page.getByRole('dialog');
   const transport = dialog.getByRole('radiogroup', {name:'Transport'}), version = dialog.getByRole('radiogroup', {name:'Protocol version'});
   const input = (label: string) => dialog.getByRole('textbox', {name:label,exact:true});
-  await input('Server name').fill('notes-local');
   await input('Stdio command').fill('/usr/bin/true');
-  await dialog.getByRole('button',{name:'Add server',exact:true}).click();
-  assert.equal(await input('Server name').evaluate(el=>(el as HTMLInputElement).validationMessage),'This server name is already in use.');
+  for(const name of [service.name,local.name]) {
+    await input('Server name').fill(name);
+    await dialog.getByRole('button',{name:'Add server',exact:true}).click();
+    assert.equal(await input('Server name').evaluate(el=>(el as HTMLInputElement).validationMessage),'This server name is already in use.');
+  }
   await input('Server name').fill(server);
   await pick(transport,'http');
   await pick(version,'2026-07-28');
@@ -434,13 +460,18 @@ async function mcpDialogChecks(page: Page, path: string,folder?:string) {
   await input('Working directory').fill('/tmp');
   await dialog.getByRole('button', {name:'Add server',exact:true}).click();
   assert.equal(await disk(), undefined);
+  const manual=connections.locator('.mcp-server').filter({hasText:server});
+  await manual.getByText('Unsaved',{exact:true}).waitFor();
   service.pending={version:2,enabled:false,endpoint:service.applied!.endpoint};
-  await page.getByRole('button',{name:'Refresh MCP status'}).click();
+  await refresh.click();
   await card.getByText(/Pending v2.*Disabled/).waitFor();
+  assert.equal(await sessionCard.locator('.mcp-note').count(),0);
+  assert.equal(await manual.getByText('Unsaved',{exact:true}).count(),1);
   assert.equal(await card.getByText('Ready',{exact:true}).count(),1);
   assert.ok(await page.getByRole('button',{name:'Save changes'}).isEnabled(),'refresh keeps the unsaved Session connection');
   await save(page);
   assert.deepEqual((await disk())?.args, [arg]);
+  await manual.getByText('Not loaded',{exact:true}).waitFor();
   assert.equal((await disk())?.protocol_version, '2025-11-25');
   const edit = page.getByRole('button', {name:'Edit server',exact:true});
   await edit.click();
@@ -456,6 +487,7 @@ async function mcpDialogChecks(page: Page, path: string,folder?:string) {
   await page.setViewportSize({width:390,height:844});
   await card.getByText(/Pending v2/).waitFor();
   assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.ok(await connections.evaluate(el=>el.scrollWidth<=el.clientWidth));
   await screenshot(page,folder,'mcp-status-mobile.png');
   await page.unroute(inventoryEndpoint);
   await edit.click();

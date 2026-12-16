@@ -46,6 +46,7 @@ export interface McpEndpoint {
   transport: 'stdio' | 'http';
   protocol: string;
 }
+export type McpScope = 'project' | 'session';
 export interface McpRegistration {
   version: number;
   enabled: boolean;
@@ -60,6 +61,7 @@ export interface McpConnection extends McpEndpoint {
 }
 export interface McpServer {
   name: string;
+  scope: McpScope;
   // Absent leaves the inherited setting alone. Null explicitly masks it.
   applied?: McpRegistration | null;
   pending?: McpRegistration | null;

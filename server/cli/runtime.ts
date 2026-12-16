@@ -7,7 +7,6 @@ import type {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
 import {mcpConnections,mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
-import type {McpConnection} from '../../shared/settings.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configTable,parseConfig} from '../config.js';
 import {runtimeSettings} from '../settings/composer.js';
@@ -58,7 +57,7 @@ export class Runtime {
   recovery?: InputRecovery;
   turnInProgress = false;
   activeProcesses = false;
-  mcp?:McpConnection[];
+  mcp?:ReturnType<typeof mcpConnections>;
   private display = new TurnDisplay();
   private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
   private responses?: {id:string;session:string;events:ModelResponse[]};

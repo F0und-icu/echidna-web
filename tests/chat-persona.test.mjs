@@ -217,9 +217,9 @@ test('Agent-registered MCP servers appear in the same Chat, survive model change
   const transport={transport:'http',protocol:'2026-07-28'};
   const applied={version:1,enabled:true,endpoint:transport};
   const active={name:'notes',version:1,enabled:true,...transport,connection:'ready',tools:1};
-  const loaded={session:'running',version:1,servers:[{name:'notes',applied,active}]};
+  const loaded={session:'running',version:1,servers:[{name:'notes',scope:'project',applied,active}]};
   assert.deepEqual(await read(session),loaded);
-  assert.deepEqual(await read(),{session:'none',version:1,servers:[{name:'notes',applied}]});
+  assert.deepEqual(await read(),{session:'none',version:1,servers:[{name:'notes',scope:'project',applied}]});
   assert.equal((await fetch(endpoint+'?session=wrong')).status,409);
   assert.equal(parse(bench.runtime.configuration.read().text).mcp_servers,undefined);
   const before=wires.length,settings=await bench.composer(session);
@@ -237,12 +237,27 @@ test('Agent-registered MCP servers appear in the same Chat, survive model change
     ['mcp_reload',{name:'notes',scope:'project',session:'current'}]);
   await bench.send(session,'Disable notes in this Chat.');await wait(()=>bench.runtime.ready);
   const disabled={version:2,enabled:false,endpoint:transport};
-  assert.deepEqual(await read(session),{session:'running',version:2,servers:[{name:'notes',applied:disabled,
+  assert.deepEqual(await read(session),{session:'running',version:2,servers:[{name:'notes',scope:'project',applied:disabled,
     active:{...active,version:2,enabled:false,connection:'disconnected',tools:0}}]});
   await open(other.session);
-  assert.deepEqual(await read(other.session),{session:'running',version:2,servers:[{name:'notes',applied:disabled,active}]},
+  assert.deepEqual(await read(other.session),{session:'running',version:2,servers:[{name:'notes',scope:'project',applied:disabled,active}]},
     'a parked Chat still reports its own ready version even when the project was disabled elsewhere');
   assert.equal(methods.length,3,'only the additional Chat creates a new connection');
+
+  await open(session);
+  actions.push(['tool_search',{query:'mcp server management'}],
+    ['mcp_register',{scope:'session',name:'personal',transport:'http',url,protocol_version:'2026-07-28'}],
+    ['mcp_reload',{name:'personal',scope:'session'}]);
+  await bench.send(session,'Keep the personal server in this Session.');await wait(()=>bench.runtime.ready);
+  assert.equal(bench.runtime.lastTurn,'completed');
+  const personal={name:'personal',scope:'session',applied,active:{...active,name:'personal'}};
+  assert.deepEqual((await read(session)).servers.find(row=>row.name==='personal'),personal);
+  assert.deepEqual((await read()).servers.map(row=>row.name),['notes']);
+  await open(other.session);
+  assert.deepEqual((await read(other.session)).servers.map(row=>row.name),['notes']);
+  await open(session);
+  assert.deepEqual((await read(session)).servers.find(row=>row.name==='personal'),personal);
+  assert.equal(methods.length,5,'switching Sessions neither starts nor re-probes the session-only server');
 });
 
 test('neutral Chat exposes general tools and discovers background, terminal, output and artifact tools through native search',options,async t=>{

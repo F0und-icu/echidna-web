@@ -7,7 +7,7 @@ import {api} from '../api.js';
 import {at, icon, node, revealPaperContent, selectControl, waitMark, loadingPreview} from '../dom.js';
 import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
-import {mcpInventory} from './mcp-inventory.js';
+import {mcpInventory, type EditableServer} from './mcp-inventory.js';
 
 const descriptions: Record<string,string> = {
   providers:'Connections are shared across Chat and Command Map. Each session keeps its own model and effort.',
@@ -16,7 +16,7 @@ const descriptions: Record<string,string> = {
   rsi:'RSI switches belong to the Agent definition. This view shows the source file, not the saved binding of an existing session.',
   context:'Drag a slider or enter a percentage to two decimal places.',
   prompts:'Choose the agent definition and files used to assemble instructions.',
-  mcp:'The Agent manages project servers. Status and tool counts come from this session’s latest report.',
+  mcp:'Session connections stay with this chat. Project servers are shared across chats.',
 };
 const singular: Record<string,string> = {
   providers:'Provider', capabilities:'Mapping', mcp:'Server',
@@ -393,28 +393,70 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     body.append(details);
   }
 
-  function entityBar(group: SettingGroup, names: string[], name: string | undefined) {
-    const noun = singular[group.id], bar = node('div', 'config-entities');
+  function removeEntry(group:SettingGroup,name:string,bar:HTMLElement) {
+    const noun=singular[group.id];
+    const remove = action('Remove', () => {
+      const question = node('p', '', 'Remove ' + noun.toLowerCase() + ' “' + name + '” when you save?');
+      bar.replaceChildren(question, action('Cancel', renderSection), action('Remove ' + noun.toLowerCase(), () => {
+        const path = [group.collection!, name];
+        for (const [id, edit] of changes) if (edit.path[0] === path[0] && edit.path[1] === name) changes.delete(id);
+        if (group.fields.some(f => f.path[0] === path[0] && f.path[1] === name)) changes.set(key(path), {path, value:null});
+        if (group.id === 'providers') auth.delete(name);
+        changed();
+        renderSection();
+      }));
+    });
+    remove.classList.add('config-remove');remove.prepend(icon('trash'));
+    remove.setAttribute('aria-label', 'Remove ' + noun.toLowerCase());
+    return remove;
+  }
+
+  function mcpFields(group:SettingGroup) {
+    const inventory=mcp??=mcpInventory(endpoint('/api/mcp/servers?'+new URLSearchParams({session})));
+    const names=entityNames(group),servers=new Map<string,EditableServer>();
     async function editServer(id?: string) {
       try {
         const {editMcpServer} = await import('./mcp-dialog.js');
-        if (!bar.isConnected || root.parentElement?.hidden || root.querySelector('dialog[open]')) return;
+        if (!inventory.root.isConnected || root.parentElement?.hidden || root.querySelector('dialog[open]')) return;
         const occupied = new Set([...names, ...group.fields.map(field => field.path[1])]);
-        editMcpServer(root, session, doc!.revision, id, name => occupied.has(name) || mcp!.has(name), fieldsOf(group, id ?? ''), field => changes.get(key(field.path))?.value, (server, edits) => {
+        editMcpServer(root, session, doc!.revision, id, name => occupied.has(name) || inventory.has(name), fieldsOf(group, id ?? ''), field => changes.get(key(field.path))?.value, (server, edits) => {
           const path = [group.collection!, server];
           if (!id) changes.set(key(path), {path, value:{}});
           for (const field of fieldsOf(group, server)) change(field, edits.get(field.path.at(-1)!));
-          selected.set(group.id, server);
           renderSection();
-          find<HTMLButtonElement>('.mcp-edit').focus();
+          inventory.root.querySelector<HTMLButtonElement>('.mcp-edit[data-server="'+CSS.escape(server)+'"]')?.focus();
         },endpoint,scope);
       } catch (cause) {
         error = cause instanceof Error ? cause.message : String(cause);
         updateStatus();
       }
     }
+    const add=action('Add server',()=>void editServer(),'config-add');
+    add.prepend(icon('plus'));
+    for(const name of names) {
+      const controls=node('div','mcp-row-actions');
+      const edit=action('Edit server',()=>void editServer(name),'config-text-action mcp-edit');
+      edit.dataset.server=name;
+      controls.append(edit,removeEntry(group,name,controls));
+      const fields=fieldsOf(group,name);
+      const value=(keyName:string)=>{
+        const field=fields.find(field=>field.path[2]===keyName)!;
+        const draft=changes.get(key(field.path));
+        return draft?draft.value:field.value;
+      };
+      const url=value('url');
+      servers.set(name,{controls,address:String(url||value('command')),
+        endpoint:{transport:url?'http':'stdio',protocol:String(value('protocol_version'))},
+        dirty:fields.some(field=>changes.has(key(field.path)))});
+    }
+    inventory.configure(add,servers);
+    body.append(inventory.root);
+    void inventory.load();
+  }
+
+  function entityBar(group: SettingGroup, names: string[], name: string | undefined) {
+    const noun = singular[group.id], bar = node('div', 'config-entities');
     const add = action('Add ' + noun.toLowerCase(), () => {
-      if (group.id === 'mcp') { editServer(); return; }
       const editor = node('div', 'config-entity-prompt'), input = node('input');
       input.type = 'text';
       input.autocomplete = 'off';
@@ -475,24 +517,8 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         renderSection();
         find('#config-entity input:checked').focus();
       },()=>icon(categoryIcons[group.id]));
-      const remove = action('Remove', () => {
-        const question = node('p', '', 'Remove ' + noun.toLowerCase() + ' “' + name + '” when you save?');
-        bar.replaceChildren(question, action('Cancel', renderSection), action('Remove ' + noun.toLowerCase(), () => {
-          const path = [group.collection!, name];
-          for (const [id, edit] of changes) if (edit.path[0] === path[0] && edit.path[1] === name) changes.delete(id);
-          if (group.fields.some(f => f.path[0] === path[0] && f.path[1] === name)) changes.set(key(path), {path, value:null});
-          if (group.id === 'providers') auth.delete(name);
-          changed();
-          renderSection();
-        }));
-      });
-      remove.classList.add('config-remove');remove.prepend(icon('trash'));
-      remove.setAttribute('aria-label', 'Remove ' + noun.toLowerCase());
-      bar.append(label, picker);
-      if (group.id === 'mcp') bar.append(action('Edit server', () => editServer(name), 'config-text-action mcp-edit'));
-      bar.append(add, remove);
-    } else if(group.id==='mcp')bar.append(node('p','mcp-local-hint','Only used in this session.'),add);
-    else bar.append(node('span', '', 'No ' + group.title.toLowerCase() + ' configured.'), add);
+      bar.append(label,picker,add,removeEntry(group,name,bar));
+    } else bar.append(node('span', '', 'No ' + group.title.toLowerCase() + ' configured.'), add);
     return bar;
   }
 
@@ -524,11 +550,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     find('#config-section-title').textContent = group.title;
     find('.config-description').textContent = descriptions[section];
     body.replaceChildren();
-    if(section==='mcp') {
-      mcp??=mcpInventory(endpoint('/api/mcp/servers?'+new URLSearchParams({session})));
-      body.append(mcp.root,node('h3','mcp-session-title','Session connections'));
-      void mcp.load();
-    }
+    if(section==='mcp')return mcpFields(group);
     if (group.collection) {
       const general = group.fields.filter(f => f.path[0] !== group.collection);
       if (general.length) body.append(...general.map(row));
@@ -538,13 +560,6 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       if (name === undefined) return;
       const fields = fieldsOf(group, name);
       if (section === 'providers') providerFields(name, fields);
-      else if (section === 'mcp') {
-        const endpoints = fields.filter(field => ['command','url'].includes(field.path[2]));
-        for (const field of endpoints) {
-          const edit = changes.get(key(field.path)), value = edit ? edit.value : field.value;
-          if (value) body.append(node('p', 'mcp-address', (field.path[2] === 'command' ? 'Stdio · ' : 'HTTP · ') + value));
-        }
-      }
       else body.append(...fields.map(row));
     } else if (section === 'context') body.append(...budgetFields(group.fields, row));
     else body.append(...group.fields.map(row));

@@ -31,14 +31,23 @@ test('project MCP inventory reads applied and staged changes without exposing la
   await writeFile(path,content);
   const stdio={transport:'stdio',protocol:'2025-11-25'},http={transport:'http',protocol:'2026-07-28'};
   const expected={version:5,servers:[
-    {name:'notes',applied:{version:1,enabled:true,endpoint:stdio},pending:{version:4,enabled:true,endpoint:http}},
-    {name:'inherited',applied:{version:2,enabled:false,endpoint:null},pending:null},
-    {name:'masked',applied:null},{name:'offline',pending:{version:5,enabled:false,endpoint:stdio}},
+    {name:'notes',scope:'project',applied:{version:1,enabled:true,endpoint:stdio},pending:{version:4,enabled:true,endpoint:http}},
+    {name:'inherited',scope:'project',applied:{version:2,enabled:false,endpoint:null},pending:null},
+    {name:'masked',scope:'project',applied:null},{name:'offline',scope:'project',pending:{version:5,enabled:false,endpoint:stdio}},
   ]};
+  assert.deepEqual(projectMcp(root),expected);
+  const owner=join(dir,'sessions','first'),other=join(dir,'sessions','other');
+  await mkdir(owner,{recursive:true});await mkdir(other);
+  const local={name:'private',scope:'session',applied:{version:1,enabled:true,endpoint:stdio}};
+  await writeFile(join(owner,'mcp.json'),JSON.stringify({version:1,applied:{private:{version:1,enabled:true,config}},pending:{}}));
+  const scoped={...expected,servers:[...expected.servers,local]};
+  assert.deepEqual(projectMcp(root,'first'),scoped);
+  assert.deepEqual(projectMcp(root,'other'),expected);
   assert.deepEqual(projectMcp(root),expected);
   assert.equal(await readFile(path,'utf8'),content);
   await rename(dir,join(root,'.cyber-agent'));
   assert.deepEqual(projectMcp(root),expected);
+  assert.deepEqual(projectMcp(root,'first'),scoped);
 });
 
 test('invalid or linked project data is a visible registry error and does not echo the file',async t=>{
@@ -58,6 +67,9 @@ test('invalid or linked project data is a visible registry error and does not ec
   const server={name:'toolbox',active_version:0,enabled:true,transport:'stdio',protocol_version:'2025-11-25',tool_count:1};
   assert.throws(()=>mcpConnections([{...server,connection:'invalid'}]),/MCP server observation/);
   assert.throws(()=>mcpConnections([{...server,connection:'ready',tool_count:-1}]),/tool_count/);
+  assert.throws(()=>mcpConnections([{...server,connection:'ready',scope:'other'}]),/MCP server observation/);
+  assert.equal(mcpConnections([{...server,connection:'ready'}])[0].scope,'session');
+  assert.equal(mcpConnections([{...server,connection:'ready',active_version:2}])[0].scope,'project');
 });
 
 test('legacy HTTP discovery uses the selected bearer, session header and SSE response',

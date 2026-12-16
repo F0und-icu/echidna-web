@@ -306,7 +306,7 @@ for await (const line of createInterface({input:process.stdin})) {
     {path:['mcp_servers','fixture','protocol_version'],value:'2025-11-25'},
   ]});
   assert.equal(added.update.status,'applied');assert.equal(added.pendingReopen,false);
-  assert.deepEqual(workbench.mcpServers(session).servers,[{name:'fixture',active:{
+  assert.deepEqual(workbench.mcpServers(session).servers,[{name:'fixture',scope:'session',active:{
     name:'fixture',version:0,enabled:true,transport:'stdio',protocol:'2025-11-25',connection:'ready',tools:1,
   }}]);
   const observed=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
