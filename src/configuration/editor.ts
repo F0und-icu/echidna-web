@@ -7,6 +7,7 @@ import {api} from '../api.js';
 import {at, icon, node, revealPaperContent, selectControl, waitMark, loadingPreview} from '../dom.js';
 import {action, fieldRow, segments, type DraftValue} from './fields.js';
 import {budgetFields} from './budget.js';
+import {mcpInventory} from './mcp-inventory.js';
 
 const descriptions: Record<string,string> = {
   providers:'Connections are shared across Chat and Command Map. Each session keeps its own model and effort.',
@@ -15,7 +16,7 @@ const descriptions: Record<string,string> = {
   rsi:'RSI switches belong to the Agent definition. This view shows the source file, not the saved binding of an existing session.',
   context:'Drag a slider or enter a percentage to two decimal places.',
   prompts:'Choose the agent definition and files used to assemble instructions.',
-  mcp:'Connect tools through local processes or HTTP endpoints. Changes apply when this Session’s current task completes.',
+  mcp:'The Agent manages project servers. Status and tool counts come from this session’s latest report.',
 };
 const singular: Record<string,string> = {
   providers:'Provider', capabilities:'Mapping', mcp:'Server',
@@ -87,6 +88,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
   let restoreTop:number|undefined;
   const logins = new Map<string, SubscriptionAttempt>();
   let syncCatalog: (()=>void) | undefined;
+  let mcp:ReturnType<typeof mcpInventory>|undefined;
 
   function markDrafts() {
     const local=[...changes.values()];
@@ -398,7 +400,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
         const {editMcpServer} = await import('./mcp-dialog.js');
         if (!bar.isConnected || root.parentElement?.hidden || root.querySelector('dialog[open]')) return;
         const occupied = new Set([...names, ...group.fields.map(field => field.path[1])]);
-        editMcpServer(root, session, doc!.revision, id, [...occupied], fieldsOf(group, id ?? ''), field => changes.get(key(field.path))?.value, (server, edits) => {
+        editMcpServer(root, session, doc!.revision, id, name => occupied.has(name) || mcp!.has(name), fieldsOf(group, id ?? ''), field => changes.get(key(field.path))?.value, (server, edits) => {
           const path = [group.collection!, server];
           if (!id) changes.set(key(path), {path, value:{}});
           for (const field of fieldsOf(group, server)) change(field, edits.get(field.path.at(-1)!));
@@ -489,7 +491,8 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       bar.append(label, picker);
       if (group.id === 'mcp') bar.append(action('Edit server', () => editServer(name), 'config-text-action mcp-edit'));
       bar.append(add, remove);
-    } else bar.append(node('span', '', 'No ' + group.title.toLowerCase() + ' configured.'), add);
+    } else if(group.id==='mcp')bar.append(node('p','mcp-local-hint','Only used in this session.'),add);
+    else bar.append(node('span', '', 'No ' + group.title.toLowerCase() + ' configured.'), add);
     return bar;
   }
 
@@ -521,6 +524,11 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     find('#config-section-title').textContent = group.title;
     find('.config-description').textContent = descriptions[section];
     body.replaceChildren();
+    if(section==='mcp') {
+      mcp??=mcpInventory(endpoint('/api/mcp/servers?'+new URLSearchParams({session})));
+      body.append(mcp.root,node('h3','mcp-session-title','Session connections'));
+      void mcp.load();
+    }
     if (group.collection) {
       const general = group.fields.filter(f => f.path[0] !== group.collection);
       if (general.length) body.append(...general.map(row));
@@ -586,7 +594,7 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
       const button = action('', () => { if (group.id !== section) choose(group.id); }, 'config-nav-item');
       button.dataset.category = group.id;
       if(group.id==='providers'||group.id==='runtime')nav.append(node('span','config-nav-group',group.id==='providers'?'Shared resources':'Session'));
-      button.title=settingsScope(group.id)==='resources'?'Shared by Chat and Command Map':'Applies to this Session';
+      button.title=group.id==='mcp'?'Project servers and Session connections':settingsScope(group.id)==='resources'?'Shared by Chat and Command Map':'Applies to this Session';
       button.append(icon(categoryIcons[group.id]),node('span','',group.title));
       if(compactTitles[group.id]){
         button.setAttribute('aria-label',group.title);
@@ -716,11 +724,15 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
     root,
     get dirty() { return changes.size > 0||[...drafts].some(([scope,draft])=>scope!==doc?.scope&&draft.changes.length>0); },
     get signingIn() { return logins.size > 0; },
-    show() { if (!busy && !changes.size && !logins.size) void load(); },
-    describe(title: string | undefined, sessionReady: boolean, update?:ConfigurationUpdate|null) {
+    show() {
+      if (!busy && !changes.size && !logins.size) void load();
+      else if(section==='mcp')void mcp?.load();
+    },
+    describe(title: string | undefined, sessionReady: boolean, update?:ConfigurationUpdate|null, connectionsChanged=false) {
       const label = title || session, id = title && title !== session ? session : '';
       if (sessionTitle.textContent !== label) sessionTitle.textContent = label;
       if (sessionId.textContent !== id) sessionId.textContent = id;
+      if(section==='mcp'&&(connectionsChanged||(!ready&&sessionReady))&&mcp?.root.getClientRects().length)void mcp.load();
       ready=sessionReady;
       if(doc&&update&&(doc.scope==='session'?update.revision===doc.revision:update.revision===doc.update.revision)&&
         (doc.update.status!==update.status||doc.update.message!==update.message)) {
@@ -736,7 +748,8 @@ export function createSessionConfiguration(session: string, source?: {endpoint:(
 export function setupConfiguration(root: HTMLElement) {
   root.classList.add('config-stage');
   const empty = node('section', 'config-empty');
-  empty.append(node('h2', '', 'No active session'), node('p', '', 'Open a recent session or start a new one to edit its settings.'));
+  const project=mcpInventory('/api/mcp/servers',true);
+  empty.append(node('h2', '', 'No active session'), node('p', '', 'Open a session to see its connections and edit its settings.'),project.root);
   let id: string | null | undefined, current: ReturnType<typeof createSessionConfiguration> | undefined;
   const drafts = new Map<string, ReturnType<typeof createSessionConfiguration>>();
   root.replaceChildren(loadingPreview('Loading session…'));
@@ -750,7 +763,7 @@ export function setupConfiguration(root: HTMLElement) {
     if (current?.dirty || current?.signingIn || [...drafts.values()].some(draft => draft.dirty || draft.signingIn)) { event.preventDefault(); event.returnValue = ''; }
   });
   return {
-    setSession(next: string | null, title?: string, ready = false, update?:ConfigurationUpdate|null) {
+    setSession(next: string | null, title?: string, ready = false, update?:ConfigurationUpdate|null, connectionsChanged=false) {
       if (next !== id) {
         // An in-flight reply can only update the editor for its originating session.
         current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close();
@@ -759,11 +772,18 @@ export function setupConfiguration(root: HTMLElement) {
         current = id ? drafts.get(id) ?? createSessionConfiguration(id) : undefined;
         if (id) drafts.delete(id);
         root.replaceChildren(current?.root ?? empty);
-        if (!root.hidden) current?.show();
+        if (!root.hidden) {
+          if(current)current.show();
+          else void project.load();
+        }
       }
-      current?.describe(title, ready,update);
+      current?.describe(title, ready,update,connectionsChanged);
     },
-    show() { root.hidden = false; current?.show(); },
+    show() {
+      root.hidden = false;
+      if(current)current.show();
+      else if(id===null)void project.load();
+    },
     hide() { current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close(); root.hidden = true; },
   };
 }

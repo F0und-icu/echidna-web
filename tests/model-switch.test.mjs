@@ -306,11 +306,15 @@ for await (const line of createInterface({input:process.stdin})) {
     {path:['mcp_servers','fixture','protocol_version'],value:'2025-11-25'},
   ]});
   assert.equal(added.update.status,'applied');assert.equal(added.pendingReopen,false);
+  assert.deepEqual(workbench.mcpServers(session).servers,[{name:'fixture',active:{
+    name:'fixture',version:0,enabled:true,transport:'stdio',protocol:'2025-11-25',connection:'ready',tools:1,
+  }}]);
   const observed=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
   assert.deepEqual(observed.map(row=>row.method),['initialize','notifications/initialized','tools/list']);
   process.kill(observed[0].pid,0);
   const removed=await workbench.settings(session,{revision:added.revision,changes:[{path:['mcp_servers','fixture'],value:null}]});
   assert.equal(removed.update.status,'applied');assert.equal(runtime.session,session);assert.equal(runtime.state().requests.length,0);
+  assert.deepEqual(workbench.mcpServers(session).servers,[]);
   assert.deepEqual((await readFile(log,'utf8')).trim().split('\n').map(JSON.parse),observed,'the removed server is not discovered again');
   assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
 });

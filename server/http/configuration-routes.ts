@@ -57,6 +57,7 @@ export function configurationRoutes(app:FastifyInstance,prefix:string,
     if(typeof revision!=='string')throw new BadRequest('Expected the settings revision.');
     return (await select(request,true)).settings(session,{revision,changes},settingsScope(scope));
   });
+  app.get<Query>(prefix+'/mcp/servers',async request=>(await select(request,false)).mcpServers(first(request.query.session)));
   app.post(prefix+'/mcp/test',async request=>{
     const {session,revision,server,changes}=payload(request.body);
     if(typeof revision!=='string'||typeof server!=='string'||!/^[A-Za-z0-9_-]{1,32}$/.test(server))throw new BadRequest('Expected an MCP server name and settings revision.');

@@ -41,3 +41,32 @@ export interface SettingChange {
   path: string[];
   value: SettingValue | Record<string, string | null> | null;
 }
+
+export interface McpEndpoint {
+  transport: 'stdio' | 'http';
+  protocol: string;
+}
+export interface McpRegistration {
+  version: number;
+  enabled: boolean;
+  endpoint: McpEndpoint | null;
+}
+export interface McpConnection extends McpEndpoint {
+  name: string;
+  version: number;
+  enabled: boolean;
+  connection: 'ready' | 'closed' | 'disconnected' | 'unknown';
+  tools: number;
+}
+export interface McpServer {
+  name: string;
+  // Absent leaves the inherited setting alone. Null explicitly masks it.
+  applied?: McpRegistration | null;
+  pending?: McpRegistration | null;
+  active?: McpConnection;
+}
+export interface McpInventory {
+  version: number;
+  session: 'none' | 'disconnected' | 'unreported' | 'running';
+  servers: McpServer[];
+}

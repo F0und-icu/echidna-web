@@ -146,7 +146,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 | Agent content | At `/guidance`, click a category icon to open its Markdown. Categories with several files remember the last one you viewed. External definitions support **Edit** and **Preview**. Built-in definitions open read-only. [Watch the file switcher](agent-content.gif) |
 | Command map | At `/missions`, give the persistent commander a goal and acceptance criteria, then continue in its main conversation. Recent sessions nests child Sessions under the commander. Select a child to read its conversation, tool output, results and read-only Markdown memory. |
 
-MCP updates reconnect the changed configuration and discover its tools before applying it. Failed discovery retains the running connections. Tools must still match the Session’s Agent definition: remove an obsolete tool declaration and reload the Agent before removing its MCP server; declare newly added tools and reload the Agent to expose them.
+MCP updates discover tools before applying a new connection. Failed discovery retains the running connections. Project registrations and their tools default to deferred discovery through `tool_search`. Explicit Agent tool declarations take precedence. Remove obsolete declarations and reload the Agent before removing a server that supplies required tools.
 
 **New Session** creates an independent Chat definition and agent memory, then opens its conversation. The first task asks the model to design and save a relevant `persona.md`, validate it, and queue a same-Session reload while completing your task. The initial persona is a neutral bootstrap; the authored persona takes effect after that task finishes and the reload is confirmed. **Agent content → Persona** shows the saved file. A saved file alone does not confirm application. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
 
@@ -167,7 +167,7 @@ to their commander. Existing personas are not overwritten by this update. A rule
 usefulness still needs evaluation during actual work, without an extra automatic
 model turn or a forced rewrite after every task.
 
-New Chats inherit shared provider configuration and the configured model, reasoning effort and runtime defaults. Their own definitions expose general-purpose tools and disable Research and RSI. Configured MCP connections are preserved, but MCP tools are not automatically added to the generated definition. Long historical Sessions still require native recovery validation; **Restoring session** reports the operation without starting a model task.
+New Chats inherit shared provider configuration and the configured model, reasoning effort and runtime defaults. Their own definitions expose general-purpose tools and disable Research and RSI. They load applied project MCP registrations and preserve configured connections. The generated definition leaves inherited MCP tool declarations unchanged. Long historical Sessions still require native recovery validation. **Restoring session** reports the operation without starting a model task.
 
 If a child’s default configuration cannot be synchronized, its error remains visible after a service restart. Correct the reported file error, then have the commander repeat `worker.configure` with the saved selection before opening or dispatching that child.
 
@@ -415,7 +415,11 @@ New Providers use **New text defaults** unless you select an existing capability
 
 **Configuration → Self-improvement (RSI)** shows the selected Agent source’s RSI enablement, persona/method scopes, active improvement switch, fixed rules and manifest path. These switches live in `[rsi]` in `agent.toml`, not the Provider configuration. This page shows the source configuration, not proof of the current Session's RSI binding. The view is read-only. Changing RSI availability or active improvement requires a new Session; a compatible source revision can be applied with `/agent reload`. The native result determines whether a change was applied.
 
-Under **Configuration → MCP servers**, choose **Add server** or **Edit server**. Select **Stdio** for a command, arguments, environment and working directory, or **HTTP** for an endpoint and optional bearer credential reference. **Test connection** runs Echidna’s native discovery using the displayed settings and timeouts, including unsaved edits. A Stdio test starts the configured process. The test reads the tool list. Existing argument and environment values stay masked. Finish the dialog and use **Save changes** to write the configuration for this session. [MCP server dialog](mcp-server.png)
+Open **Configuration → MCP servers** to see servers registered by the Agent and connections loaded in the selected Session. With no Session open, **Configuration** still shows the project list. **Applied** means the project has accepted the registration. **Ready** and the discovered tool count come from the selected Chat’s latest task prompt. Older CLI builds can report only project settings in this view.
+
+**Refresh** reads the project list and the last Session report without starting a process, contacting a server or discarding drafts. If a change is pending or another Chat has applied a newer version, ask the Agent to run `mcp_reload` in this Chat. The current connection stays visible until the change takes effect.
+
+Under **Session connections**, choose **Add server** or **Edit server**. Select **Stdio** for a command, arguments, environment and working directory, or **HTTP** for an endpoint and optional bearer credential reference. **Test connection** runs Echidna’s native discovery using the displayed settings and timeouts, including unsaved edits. A Stdio test starts the configured process. The test reads the tool list. Existing argument and environment values stay masked. Finish the dialog and use **Save changes** to write the configuration for this session. [MCP server dialog](mcp-server.png)
 
 <a id="subscription"></a>
 

@@ -10,7 +10,7 @@ const transports = {
 type Transport = keyof typeof transports;
 const stdioVersion = '2025-11-25';
 
-export function editMcpServer(root: HTMLElement, session: string, revision: string, id: string | undefined, occupied: string[], fields: SettingField[],
+export function editMcpServer(root: HTMLElement, session: string, revision: string, id: string | undefined, occupied: (name:string)=>boolean, fields: SettingField[],
                              draftOf: (field: SettingField) => DraftValue | undefined,
                              stage: (id: string, edits: ReadonlyMap<string, DraftValue>) => void, endpoint=(path:string)=>path,scope='') {
   const byKey = new Map(fields.map(field => [field.path.at(-1)!, field]));
@@ -79,7 +79,7 @@ export function editMcpServer(root: HTMLElement, session: string, revision: stri
   }
   function proposal() {
     const server = name.value.trim();
-    if (!server || (!id && occupied.includes(server))) {
+    if (!server || (!id && occupied(server))) {
       name.setCustomValidity(!server ? 'Enter a server name.' : 'This server name is already in use.');
       name.reportValidity();
       return;

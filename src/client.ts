@@ -272,7 +272,10 @@ function applyState(next: WorkspaceState) {
   const switched = !old || old.session !== next.session;
   at('#project-name').textContent = next.project;
   at('#session-label').textContent = at('#session-label').title = next.session || '';
-  configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title, !next.connected || next.ready,next.configurationUpdate);
+  const connectionsChanged=!switched&&!configurationPage.hidden&&
+    (old.connected!==next.connected||rowsChanged(old.sessions,next.sessions,['background']));
+  configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title,
+    !next.connected || next.ready,next.configurationUpdate,connectionsChanged);
   guidance.setSession(next.session);
   guidance.setReload(next.agentReload);
   if (!guidancePage.hidden && !switched && ((!old.ready && next.ready)

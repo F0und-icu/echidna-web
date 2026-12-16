@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
+import {mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -12,8 +12,54 @@ import {stringify} from 'smol-toml';
 import {testMcp} from '../dist/server/cli/mcp-test.js';
 import {mcpTestConfig} from '../dist/server/settings/index.js';
 import {ConfigurationFile} from '../dist/server/storage/configuration.js';
+import {projectMcp} from '../dist/server/storage/project-mcp.js';
+import {mcpConnections} from '../dist/server/cli/protocol.js';
 
 const binary = process.env.ECHIDNA_BIN;
+test('project MCP inventory reads applied and staged changes without exposing launch settings',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'echidna-mcp-inventory-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=join(root,'.echidna'),path=join(dir,'mcp.json');
+  await mkdir(dir);await writeFile(join(dir,'project.toml'),'');
+  assert.deepEqual(projectMcp(root),{version:0,servers:[]});
+  const secret='private-sentinel';
+  const config={command:secret,args:[secret],cwd:secret,env:{TOKEN:secret},protocol_version:'2025-11-25'};
+  const replacement={url:'https://example.invalid/'+secret,credential_ref:secret,protocol_version:'2026-07-28'};
+  const content=JSON.stringify({version:5,applied:{
+    notes:{version:1,enabled:true,config},inherited:{version:2,enabled:false,config:null},masked:null,
+  },pending:{notes:{version:4,enabled:true,config:replacement},inherited:null,offline:{version:5,enabled:false,config}}});
+  await writeFile(path,content);
+  const stdio={transport:'stdio',protocol:'2025-11-25'},http={transport:'http',protocol:'2026-07-28'};
+  const expected={version:5,servers:[
+    {name:'notes',applied:{version:1,enabled:true,endpoint:stdio},pending:{version:4,enabled:true,endpoint:http}},
+    {name:'inherited',applied:{version:2,enabled:false,endpoint:null},pending:null},
+    {name:'masked',applied:null},{name:'offline',pending:{version:5,enabled:false,endpoint:stdio}},
+  ]};
+  assert.deepEqual(projectMcp(root),expected);
+  assert.equal(await readFile(path,'utf8'),content);
+  await rename(dir,join(root,'.cyber-agent'));
+  assert.deepEqual(projectMcp(root),expected);
+});
+
+test('invalid or linked project data is a visible registry error and does not echo the file',async t=>{
+  const root=await realpath(await mkdtemp(join(tmpdir(),'echidna-mcp-error-')));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=join(root,'.echidna'),path=join(dir,'mcp.json');
+  await mkdir(dir);await writeFile(join(dir,'project.toml'),'');
+  for(const invalid of ['private-sentinel',JSON.stringify({version:1,applied:{notes:{version:1,enabled:true,
+    config:{command:'private-sentinel',protocol_version:'private-sentinel'}}},pending:{}})]){
+    await writeFile(path,invalid);
+    assert.throws(()=>projectMcp(root),error=>{
+      assert.match(error.message,/mcp.json/);assert.doesNotMatch(error.message,/sentinel/);return error.statusCode===400;
+    });
+  }
+  await rm(path);await symlink('project.toml',path);
+  assert.throws(()=>projectMcp(root),/regular file/);
+  const server={name:'toolbox',active_version:0,enabled:true,transport:'stdio',protocol_version:'2025-11-25',tool_count:1};
+  assert.throws(()=>mcpConnections([{...server,connection:'invalid'}]),/MCP server observation/);
+  assert.throws(()=>mcpConnections([{...server,connection:'ready',tool_count:-1}]),/tool_count/);
+});
+
 test('legacy HTTP discovery uses the selected bearer, session header and SSE response',
   {skip:!binary && 'Set ECHIDNA_BIN for native discovery'}, async () => {
     const observed = [];

@@ -6,7 +6,7 @@ import type {AddressInfo} from 'node:net';
 import {json} from 'node:stream/consumers';
 import type {Locator, Page} from 'playwright-core';
 import {parse} from 'smol-toml';
-import type {SessionSettingsDoc} from '../../shared/settings.js';
+import type {McpServer, SessionSettingsDoc} from '../../shared/settings.js';
 import {resourceFixture, screenshot, state, stateEndpoint} from './support.ts';
 
 const setting = (page: Page, ...path: string[]) => page.locator(`[data-setting='${JSON.stringify(path)}']`);
@@ -14,6 +14,8 @@ const primary = (page: Page, field: string) => setting(page, 'providers', 'prima
 const status = (page: Page) => page.locator('#config-status');
 const selectCategory = (page: Page, id: string) => page.locator('[data-category=' + id + ']').click();
 const pick = (group: Locator, value: string) => group.locator('input[type=radio][value="' + value + '"]').check();
+const projectServer:McpServer={name:'notes-local',applied:{version:1,enabled:true,endpoint:{transport:'stdio',protocol:'2025-11-25'}}};
+const inventoryEndpoint=(url:URL)=>url.pathname==='/api/mcp/servers';
 
 async function save(page: Page, code = 200) {
   const [response] = await Promise.all([
@@ -259,14 +261,17 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.equal((await sessionDisk()).runtime?.compaction_reasoning_effort, undefined);
     assert.equal(reset.capability_mappings.fixture.reasoning_effort, undefined);
     await providerCreationChecks(page);
-    await mcpDialogChecks(page, sessionDoc.path);
+    await mcpDialogChecks(page, sessionDoc.path,folder);
     const unbound = await workspace.context().newPage();
     try {
       await unbound.route(stateEndpoint, route => route.fulfill({json:{...current, session:null, connected:false, ready:false}}));
+      await unbound.route(inventoryEndpoint,route=>route.fulfill({json:{session:'none',version:1,servers:[projectServer]}}));
       const reads: string[] = [];
       unbound.on('request', request => { if (new URL(request.url()).pathname === '/api/settings') reads.push(request.url()); });
       await unbound.goto('/configuration');
       await unbound.getByRole('heading', {name:'No active session'}).waitFor();
+      await unbound.locator('.mcp-server').filter({hasText:'notes-local'}).getByText('Applied',{exact:true}).waitFor();
+      assert.equal(await unbound.locator('.mcp-badge[data-state=ready]').count(),0);
       await unbound.locator('#connection-label').filter({hasText:'Disconnected'}).waitFor();
       assert.deepEqual(reads, []);
       assert.equal(await unbound.locator('#config-save').count(), 0);
@@ -368,15 +373,26 @@ async function providerCreationChecks(page:Page) {
   assert.deepEqual((await state(page)).composer,composer,'editing shared defaults leaves the current Session selection unchanged');
 }
 
-async function mcpDialogChecks(page: Page, path: string) {
+async function mcpDialogChecks(page: Page, path: string,folder?:string) {
   const server = 'field-notes', arg = 'example-argument', secret = 'example-secret';
   const disk = async () => (parse(await readFile(path, 'utf8')).mcp_servers as Record<string,Record<string,unknown>> | undefined)?.[server];
+  const service:McpServer={...projectServer,active:{name:'notes-local',version:1,enabled:true,
+    transport:'stdio',protocol:'2025-11-25',connection:'ready',tools:2}};
+  await page.route(inventoryEndpoint,route=>route.fulfill({json:{session:'running',version:2,servers:[service]}}));
   await selectCategory(page, 'mcp');
+  const card=page.locator('.mcp-server').filter({hasText:'notes-local'});
+  await card.getByText('Ready',{exact:true}).waitFor();
+  assert.equal(await card.getByText('2 tools',{exact:true}).count(),1);
+  await screenshot(page,folder,'mcp-status.png');
   const add = page.getByRole('button', {name:'Add server',exact:true});
   await add.click();
   const dialog = page.getByRole('dialog');
   const transport = dialog.getByRole('radiogroup', {name:'Transport'}), version = dialog.getByRole('radiogroup', {name:'Protocol version'});
   const input = (label: string) => dialog.getByRole('textbox', {name:label,exact:true});
+  await input('Server name').fill('notes-local');
+  await input('Stdio command').fill('/usr/bin/true');
+  await dialog.getByRole('button',{name:'Add server',exact:true}).click();
+  assert.equal(await input('Server name').evaluate(el=>(el as HTMLInputElement).validationMessage),'This server name is already in use.');
   await input('Server name').fill(server);
   await pick(transport,'http');
   await pick(version,'2026-07-28');
@@ -418,6 +434,11 @@ async function mcpDialogChecks(page: Page, path: string) {
   await input('Working directory').fill('/tmp');
   await dialog.getByRole('button', {name:'Add server',exact:true}).click();
   assert.equal(await disk(), undefined);
+  service.pending={version:2,enabled:false,endpoint:service.applied!.endpoint};
+  await page.getByRole('button',{name:'Refresh MCP status'}).click();
+  await card.getByText(/Pending v2.*Disabled/).waitFor();
+  assert.equal(await card.getByText('Ready',{exact:true}).count(),1);
+  assert.ok(await page.getByRole('button',{name:'Save changes'}).isEnabled(),'refresh keeps the unsaved Session connection');
   await save(page);
   assert.deepEqual((await disk())?.args, [arg]);
   assert.equal((await disk())?.protocol_version, '2025-11-25');
@@ -433,6 +454,10 @@ async function mcpDialogChecks(page: Page, path: string) {
   assert.deepEqual((await disk())?.args, [arg]);
   assert.equal(((await disk())?.env as Record<string,string>).EXAMPLE, secret);
   await page.setViewportSize({width:390,height:844});
+  await card.getByText(/Pending v2/).waitFor();
+  assert.ok(await card.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await screenshot(page,folder,'mcp-status-mobile.png');
+  await page.unroute(inventoryEndpoint);
   await edit.click();
   for (const control of [dialog, dialog.getByRole('button', {name:'Keep changes'})]) {
     const bounds = await control.boundingBox();

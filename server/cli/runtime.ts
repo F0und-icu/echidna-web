@@ -6,7 +6,8 @@ import type {Archive} from '../storage/archive.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
 import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
-import {mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
+import {mcpConnections,mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
+import type {McpConnection} from '../../shared/settings.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configTable,parseConfig} from '../config.js';
 import {runtimeSettings} from '../settings/composer.js';
@@ -57,6 +58,7 @@ export class Runtime {
   recovery?: InputRecovery;
   turnInProgress = false;
   activeProcesses = false;
+  mcp?:McpConnection[];
   private display = new TurnDisplay();
   private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
   private responses?: {id:string;session:string;events:ModelResponse[]};
@@ -71,6 +73,7 @@ export class Runtime {
     running:RunningConfiguration;
     snapshot:ConfigSnapshot;
     revision:string;
+    servers?:string[];
     result?:{status:'applied'|'rejected';message:string};
   };
   private agentReload?: {
@@ -203,6 +206,7 @@ export class Runtime {
       this.lastTurn = null;
       this.turnInProgress = false;
       this.session = this.agentId = this.effectiveScope = this.appliedRevision = null;
+      this.mcp=undefined;
       this.agentSource = this.researchEnabled = null;
       this.appliedSnapshot = undefined;
       this.file = undefined;
@@ -326,7 +330,7 @@ export class Runtime {
     });
   }
 
-  private async input(mode: string, recovery: unknown, activeProcesses: unknown) {
+  private async input(mode: string, recovery: unknown, activeProcesses: unknown, mcp:unknown) {
     if (this.closing) return;
     if (mode === 'paste' || mode === 'task') this.paste?.resolve(mode === 'paste');
     this.inputReady = false;
@@ -335,6 +339,7 @@ export class Runtime {
     if(activeProcesses!==undefined&&typeof activeProcesses!=='boolean')throw new Error('Invalid Echidna background process state.');
     this.recovery=recovery;
     this.activeProcesses=activeProcesses===true;
+    this.mcp=mcp===undefined?undefined:mcpConnections(mcp);
     // A recovery prompt accepts commands but cannot answer a binding probe.
     if(recovery && this.binding==='needed')this.bindingUnavailable();
     if(this.restoring) {
@@ -362,6 +367,13 @@ export class Runtime {
     } else if(this.modelReload) {
       const reload=this.modelReload;
       if(!reload.result)throw new Error('Echidna did not confirm the model update.');
+      const {servers}=reload;
+      if(servers) {
+        const active=this.mcp?.filter(server=>server.enabled).map(server=>server.name);
+        if(!active||active.length!==servers.length||active.some((name,index)=>name!==servers[index])) {
+          throw new Error('Echidna confirmed a different active MCP catalog.');
+        }
+      }
       if(reload.result.status==='applied') {
         const previous=this.running!;
         this.running=reload.running;
@@ -497,7 +509,7 @@ export class Runtime {
         this.archive.session(id);
         break;
       }
-      case 'input': await this.input(stringField(row, 'mode'),row.recovery,row.active_processes); break;
+      case 'input': await this.input(stringField(row, 'mode'),row.recovery,row.active_processes,row.mcp); break;
       case 'resume_history_start': {
         const restore=this.restoring;
         if(!restore||row.session_id!==this.session||row.session_id!==restore.session||restore.items!==null)throw new Error('Unexpected restored transcript start.');
@@ -552,8 +564,14 @@ export class Runtime {
         }
         for(const [key,value] of Object.entries(runtimeSettings(config)))if(row[key]!==value)throw new Error('Echidna confirmed a different Runtime setting: '+key+'.');
         const servers=Object.keys(config.mcp_servers===undefined?{}:configTable(config.mcp_servers)).sort();
-        if(!Array.isArray(row.mcp_servers)||row.mcp_servers.length!==servers.length||row.mcp_servers.some((name,index)=>name!==servers[index])) {
+        // Newer drivers distinguish the Session TOML from the connections after project overrides.
+        const configured=row.configured_mcp_servers===undefined?row.mcp_servers:row.configured_mcp_servers;
+        if(!Array.isArray(configured)||configured.length!==servers.length||configured.some((name,index)=>name!==servers[index])) {
           throw new Error('Echidna confirmed different MCP servers.');
+        }
+        if(row.configured_mcp_servers!==undefined) {
+          if(!Array.isArray(row.mcp_servers))throw new Error('Missing active MCP server list.');
+          reload.servers=row.mcp_servers;
         }
         if(!Array.isArray(row.mcp_tools)||row.mcp_tools.some((name,index,tools)=>typeof name!=='string'||!name||index>0&&String(tools[index-1])>=name)) {
           throw new Error('Echidna did not confirm a sorted MCP tool catalog.');

@@ -1,7 +1,8 @@
 import {isAbsolute} from 'node:path';
 import type {AgentReload, MemoryDoc, MemoryScope, SessionSummary, WorkspaceState} from '../shared/workbench.js';
 import type {AppliedConfiguration, ComposerEdit, ComposerSettings, ConfigurationUpdate} from '../shared/composer.js';
-import type {SettingsScope} from '../shared/settings.js';
+import type {McpInventory, McpServer, SettingsScope} from '../shared/settings.js';
+import {projectMcp} from './storage/project-mcp.js';
 import type {Archive} from './storage/archive.js';
 import {configTable, parseConfig} from './config.js';
 import {CommandOutput} from './storage/command-output.js';
@@ -359,6 +360,19 @@ export class Workbench {
         status:this.runtime.lastTurn==='stopped'||this.runtime.lastTurn==='cancelled'?'rejected':'failed',
         message:'Shared resources were saved, but this Session was not refreshed: '+errorMessage(error)}};
     }
+  }
+
+  mcpServers(id:string|undefined):McpInventory {
+    if(id!==undefined)this.active(id);
+    const project=projectMcp(this.runtime.project);
+    if(id===undefined)return {...project,session:'none'};
+    if(!this.runtime.acceptingCommands)return {...project,session:'disconnected'};
+    if(!this.runtime.mcp)return {...project,session:'unreported'};
+    const servers=new Map<string,McpServer>(project.servers.map(server=>[server.name,server]));
+    for(const active of this.runtime.mcp) {
+      servers.set(active.name,{...servers.get(active.name),name:active.name,active});
+    }
+    return {version:project.version,session:'running',servers:[...servers.values()]};
   }
 
   async testMcp(id: unknown, revision: string, server: string, changes: unknown) {

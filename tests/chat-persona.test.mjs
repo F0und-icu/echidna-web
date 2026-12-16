@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
+import {createServer} from 'node:http';
+import {json} from 'node:stream/consumers';
 import {mkdtemp,readFile,readdir,realpath,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
@@ -179,6 +181,68 @@ test('first-task fixture authors and checks persona, queues native reload, then 
   const saved={...parse(bench.runtime.configuration.read().text)},expected={...parse(await readFile(demo.config,'utf8'))};
   delete saved.agent_definition;delete expected.agent_definition;assert.deepEqual(saved,expected);
   assert.equal(bench.state().messages.filter(row=>row.role==='user'&&row.text!=='/agent reload').length,2,'no replay or synthetic follow-up task input');
+});
+
+test('Agent-registered MCP servers appear in the same Chat, survive model changes and stay scoped to the selected driver',options,async t=>{
+  const methods=[];
+  const peer=createServer(async(req,res)=>{
+    const {id,method}=await json(req);
+    methods.push(method);
+    const tools=[{name:'notes.read',description:'Read local notes',inputSchema:{type:'object',properties:{}}}];
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({jsonrpc:'2.0',id,result:{tools}}));
+  });
+  peer.listen(0,'127.0.0.1');await once(peer,'listening');
+  t.after(()=>{peer.close();peer.closeAllConnections();});
+  const url='http://127.0.0.1:'+peer.address().port+'/mcp';
+  const actions=[
+    ['tool_search',{query:'mcp server management'}],
+    ['mcp_register',{scope:'project',name:'notes',transport:'http',url,protocol_version:'2026-07-28',enabled:true}],
+    ['mcp_reload',{name:'notes',scope:'project',session:'current'}],
+  ];
+  const {base,bench,wait,create,open,wires}=await fixture(t,(wire,n)=>{
+    if(!wire.tools?.length||!actions.length)return demoEvents(wire,n);
+    const [name,args]=actions.shift();
+    return [{type:'response.output_item.done',item:{type:'function_call',call_id:'manage-'+n,name,arguments:JSON.stringify(args)}},
+      {type:'response.completed',response:{id:'mcp-'+n,usage:{input_tokens:400,output_tokens:20}}}];
+  });
+  const endpoint=base+'/api/mcp/servers';
+  const read=async id=>{
+    const response=await fetch(endpoint+(id?'?session='+id:''));
+    const body=await response.json();assert.equal(response.status,200,body.error);return body;
+  };
+  assert.deepEqual(await read(),{session:'none',version:0,servers:[]});
+  const {session}=await create();
+  await bench.send(session,'Register and load the notes server.');await wait(()=>bench.runtime.ready);
+  assert.equal(bench.runtime.lastTurn,'completed');
+  const transport={transport:'http',protocol:'2026-07-28'};
+  const applied={version:1,enabled:true,endpoint:transport};
+  const active={name:'notes',version:1,enabled:true,...transport,connection:'ready',tools:1};
+  const loaded={session:'running',version:1,servers:[{name:'notes',applied,active}]};
+  assert.deepEqual(await read(session),loaded);
+  assert.deepEqual(await read(),{session:'none',version:1,servers:[{name:'notes',applied}]});
+  assert.equal((await fetch(endpoint+'?session=wrong')).status,409);
+  assert.equal(parse(bench.runtime.configuration.read().text).mcp_servers,undefined);
+  const before=wires.length,settings=await bench.composer(session);
+  const saved=await bench.composer(session,{revision:settings.revision,resourcesRevision:settings.resourcesRevision,
+    provider:settings.provider,model:'fixture-alternate',effort:'high'});
+  assert.equal(saved.update.status,'applied');
+  assert.deepEqual(await read(session),loaded);
+  assert.equal(wires.length,before);
+  assert.deepEqual(methods,['tools/list','tools/list'],'only registration and reload invoke discovery');
+  const other=await create();
+  assert.deepEqual(await read(other.session),loaded);
+  await open(session);
+  assert.deepEqual(await read(session),loaded);
+  actions.push(['tool_search',{query:'mcp server management'}],['mcp_enable',{name:'notes',enabled:false}],
+    ['mcp_reload',{name:'notes',scope:'project',session:'current'}]);
+  await bench.send(session,'Disable notes in this Chat.');await wait(()=>bench.runtime.ready);
+  const disabled={version:2,enabled:false,endpoint:transport};
+  assert.deepEqual(await read(session),{session:'running',version:2,servers:[{name:'notes',applied:disabled,
+    active:{...active,version:2,enabled:false,connection:'disconnected',tools:0}}]});
+  await open(other.session);
+  assert.deepEqual(await read(other.session),{session:'running',version:2,servers:[{name:'notes',applied:disabled,active}]},
+    'a parked Chat still reports its own ready version even when the project was disabled elsewhere');
+  assert.equal(methods.length,3,'only the additional Chat creates a new connection');
 });
 
 test('neutral Chat exposes general tools and discovers background, terminal, output and artifact tools through native search',options,async t=>{
