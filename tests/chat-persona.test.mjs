@@ -199,7 +199,7 @@ test('Agent-registered MCP servers appear in the same Chat, survive model change
     ['mcp_register',{scope:'project',name:'notes',transport:'http',url,protocol_version:'2026-07-28',enabled:true}],
     ['mcp_reload',{name:'notes',scope:'project',session:'current'}],
   ];
-  const {base,bench,wait,create,open,wires}=await fixture(t,(wire,n)=>{
+  const {base,bench,wait,create,open,wires,demo,archive}=await fixture(t,(wire,n)=>{
     if(!wire.tools?.length||!actions.length)return demoEvents(wire,n);
     const [name,args]=actions.shift();
     return [{type:'response.output_item.done',item:{type:'function_call',call_id:'manage-'+n,name,arguments:JSON.stringify(args)}},
@@ -258,6 +258,18 @@ test('Agent-registered MCP servers appear in the same Chat, survive model change
   await open(session);
   assert.deepEqual((await read(session)).servers.find(row=>row.name==='personal'),personal);
   assert.equal(methods.length,5,'switching Sessions neither starts nor re-probes the session-only server');
+
+  const revision=bench.runtime.configuration.read().revision;
+  await bench.runtime.close();
+  const restored=new Workbench(binary,demo.project,demo.config,archive,true);
+  try {
+    await restored.runtime.discover();
+    await assert.rejects(restored.switch(session,false,'stale'),/saved settings changed before the session could reopen/);
+    assert.equal(methods.length,5,'a stale revision is rejected before discovery');
+    await restored.switch(session,false,revision);
+    assert.deepEqual(restored.mcpServers(session).servers.find(row=>row.name==='personal'),personal);
+    assert.equal(methods.length,6,'a fresh driver discovers the Session registration once');
+  } finally {await restored.runtime.close();}
 });
 
 test('neutral Chat exposes general tools and discovers background, terminal, output and artifact tools through native search',options,async t=>{

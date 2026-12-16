@@ -49,9 +49,13 @@ export class SessionConfigurations {
     return {file:new ConfigurationFile(this.startup,this.binary,this.project),archived:false};
   }
 
-  snapshot(session: string | null): ConfigSnapshot {
+  snapshot(session: string | null, expectedRevision?:string): ConfigSnapshot {
     const {file,archived}=this.selected(session);
-    return {bytes:archived?Buffer.from(file.read().text):readFileSync(file.info().path),origin:file.origin,archived};
+    const bytes=archived?Buffer.from(file.read().text):readFileSync(file.info().path);
+    // Revisions include the destination path. The driver may still own a different Session.
+    if(expectedRevision!==undefined&&file.revision(bytes)!==expectedRevision)
+      throw new Conflict('The saved settings changed before the session could reopen.');
+    return {bytes,origin:file.origin,archived};
   }
 
   prepareRemoval(session:string,files:ProjectFiles,pending:boolean):()=>void {

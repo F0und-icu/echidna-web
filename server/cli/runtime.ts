@@ -180,10 +180,7 @@ export class Runtime {
       if (this.active && id === this.session && !reopen) return;
       if(id!==null){this.archive.assertReadable(id);if(this.archive.status(id)==='archived')throw new Conflict('Restore this archived Session before opening it.');}
       if (id !== null && !this.history.sessions.has(id)) throw new BadRequest('Unknown session in this project.');
-      let snapshot = this.configurations.snapshot(id);
-      if (expectedRevision !== undefined && this.configuration.revision(snapshot.bytes) !== expectedRevision) {
-        throw new Conflict('The saved settings changed before the session could reopen.');
-      }
+      let snapshot = this.configurations.snapshot(id,expectedRevision);
       const definition=newChat?createChatDefinition(this.archive.directory):null;
       let running:RunningConfiguration;
       try {
