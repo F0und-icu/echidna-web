@@ -3,7 +3,7 @@ export interface ComposerProvider extends ComposerSelection {id: string; catalog
 export type MediaRole = 'image'|'speech'|'transcription';
 export interface MediaSelection {provider:string|null;model:string|null;capability_mapping:string|null}
 export interface MediaSettings {
-  image_route:'text_model'|'dedicated'|'unavailable';
+  image_route:'text_model'|'codex'|'dedicated'|'unavailable';
   image_capabilities:{generation:boolean;editing:boolean};
   hosted_image:{model:string|null;available:boolean;availability:'ready'|'shared'|'undeclared'|'api_required'};
   image:MediaSelection;

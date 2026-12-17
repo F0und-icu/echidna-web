@@ -5,7 +5,7 @@ import {effortLabel, effortScale} from '../configuration/fields.js';
 import {icon, node, selectControl, waitMark} from '../dom.js';
 
 export type ModelRole = 'text' | 'vision' | MediaRole;
-export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>}
+export interface CatalogRead {catalogs:ModelCatalogs; errors:Record<string,string>;pending:Set<string>;loadThirdParty?:()=>void}
 
 // Several saved connections can finish in one frame. Show partial results on
 // the next paint, or render the complete directory immediately if it is ready.

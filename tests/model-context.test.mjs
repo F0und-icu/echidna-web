@@ -91,10 +91,16 @@ test('media task context exposes Hosted readiness and catalog choices without gr
   assert.match(context,/The commander selects this child Session/);
   assert.equal(data(context).current.media.hosted_image_model,null);
   assert.equal(data(context).current.media.image_route,'unavailable');
-  assert.match(context,/current model or configured image provider does not support image generation/);
+  assert.match(context,/image generation is unavailable in this Session/);
   assert.match(context,/Do not replace requested model-generated images with Python/);
   source.media.image_route='text_model';
   assert.equal(data(withModelContext('Draw a picture.',source,'chat')).current.media.image_route,'text_model');
+  source.media.image_route='codex';
+  source.media.image_capabilities.generation=true;
+  const codex=withModelContext('Draw a picture.',source,'chat');
+  assert.equal(data(codex).current.media.image_route,'codex');
+  assert.match(codex,/Codex subscription images call generate_image/);
+  source.media.image_capabilities.generation=false;
   source.media.image_route='dedicated';
   source.media.image_capabilities.editing=true;
   const editOnly=withModelContext('Draw a picture.',source,'commander');

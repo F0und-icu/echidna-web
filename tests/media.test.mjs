@@ -128,6 +128,35 @@ test('media choices expose catalog availability and distinguish local, shared an
   assert.throws(()=>composerEdit({...edit,model:null}),/only be selected while enabling/);
 });
 
+test('Codex subscription images use only the current declaration and yield to dedicated images',()=>{
+  const config={providers:{main:{wire_api:'responses',model:'selected',capability_mapping:'current',codex_subscription:{account:'fixture'}},
+    api:{wire_api:'responses',model:'other',capability_mapping:'pictures',api_key:'fake'}},
+    capability_mappings:{current:{image_input:true,hosted_image_generation:true},pictures:{image_edit:true}},
+    agent_profiles:{main:{primary:'main',vision_mode:'disabled'}}};
+  const profile=config.agent_profiles.main,library=structuredClone(config);
+  const read=()=>mediaSettings(config,profile,library);
+  assert.equal(read().image_route,'codex');
+  assert.deepEqual(read().image_capabilities,{generation:true,editing:true});
+  assert.deepEqual(read().providers.map(row=>row.id),['api']);
+  assert.throws(()=>applyMediaSelection(config,profile,library,{role:'image',provider:'main',model:'other'}),/API provider/);
+  assert.throws(()=>applyMediaSelection(config,profile,library,{role:'hosted_image',model:'override'}),/API-key/);
+  applyMediaSelection(config,profile,library,{role:'image',provider:'api',model:'edit-model'});
+  assert.equal(read().image_route,'dedicated');
+  assert.deepEqual(read().image_capabilities,{generation:false,editing:true});
+  applyMediaSelection(config,profile,library,{role:'image',provider:null});
+  assert.equal(read().image_route,'codex');
+  assert.equal(profile.vision_mode,'disabled');
+  config.capability_mappings.current.image_input=false;
+  assert.deepEqual(read().image_capabilities,{generation:true,editing:false});
+  config.capability_mappings.current.hosted_image_generation=false;
+  assert.equal(read().image_route,'unavailable');
+  assert.equal(read().hosted_image.availability,'shared');
+  config.providers.main.chatgpt_subscription=config.providers.main.codex_subscription;
+  delete config.providers.main.codex_subscription;
+  config.capability_mappings.current.hosted_image_generation=true;
+  assert.equal(read().image_route,'unavailable');
+});
+
 test('dedicated image choices reuse compatible mappings, take priority, and reset to the text model without an old override',()=>{
   const config={providers:{api:{wire_api:'responses',model:'text-model',api_key:'fake',capability_mapping:'text'}},
     capability_mappings:{text:{hosted_image_generation:true},pictures:{image_generation:true,image_edit:true}},

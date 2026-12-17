@@ -297,6 +297,11 @@ html[data-show-reasoning=false] .reasoning-summary { display: none; }
 .media-model-candidates { max-height: 10rem; overflow-y: auto; overscroll-behavior: contain; }
 .media-model-candidates .picker-choice { overflow-wrap: anywhere; }
 .media-route,.media-model-selection { font-size: .85rem; overflow-wrap: anywhere; }
+.media-built-in { display:grid; gap:.32rem; padding:.75rem; background:var(--sage-soft); border:1px solid var(--edge); border-radius:.82rem; }
+.media-built-in .picker-note,.media-built-in .media-route[role=status] { display:flex; gap:.42rem; margin:0; align-items:center; }
+.media-built-in .media-route[role=status] { color:var(--sage); font-weight:650; font-size:.89rem; }
+.media-built-in .icon { flex:0 0 1rem; width:1rem; height:1rem; color:var(--sage); }
+.media-built-in .picker-note:has(.icon) { border-top:1px solid var(--edge); margin-top:.18rem; padding-top:.45rem; }
 .media-third-party,.media-advanced { margin-top: .65rem; }
 .media-advanced[open] { display:grid; grid-template-columns:minmax(0,1fr); gap:.65rem; }
 .media-advanced[open]::details-content { display:grid; gap:.65rem; min-width:0; }

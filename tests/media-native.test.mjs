@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
-import {readFile,writeFile} from 'node:fs/promises';
+import {readFile,realpath,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {join} from 'node:path';
 import {json} from 'node:stream/consumers';
@@ -8,12 +8,53 @@ import test from 'node:test';
 import {parse,stringify} from 'smol-toml';
 import {jsonCommand} from '../dist/server/cli/process.js';
 import {startDemo,demoEvents} from '../dist/server/demo/project.js';
+import {application} from '../dist/server/http/routes.js';
 import {Archive} from '../dist/server/storage/archive.js';
 import {Workbench} from '../dist/server/workbench.js';
 
 const binary=process.env.ECHIDNA_BIN;
 const options={skip:!binary&&'Set ECHIDNA_BIN for durable Native media recovery',timeout:60000};
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64');
+
+test('an offline Codex Session applies dedicated images and restores the built-in route without changing vision',options,async t=>{
+  const demo=await startDemo(binary);
+  let archive,app;
+  t.after(async()=>{try{await app?.close();}finally{archive?.close();await demo.close();}});
+  const config=parse(await readFile(demo.config,'utf8'));
+  const {api_key,...primary}=config.providers.primary;
+  config.providers.codex={...primary,base_url:'https://chatgpt.com/backend-api/codex',capability_mapping:'subscription',
+    codex_subscription:{account:'fixture',auth_store:join(await realpath(demo.root),'unused-store')}};
+  config.capability_mappings.subscription={...config.capability_mappings.fixture,hosted_image_generation:true,structured_output:false};
+  config.capability_mappings.fixture.image_edit=true;
+  config.agent_profiles.default.primary='codex';
+  config.agent_profiles.default.vision_mode='disabled';
+  await writeFile(demo.config,stringify(config));
+  archive=new Archive(join(demo.root,'live','display.sqlite3'));
+  const bench=new Workbench(binary,demo.project,demo.config,archive,true);
+  app=application(bench);
+  const base=await app.listen({host:'127.0.0.1',port:0});
+  await bench.switch(null);
+  const session=bench.runtime.session;
+  async function read(route) {
+    const state=await fetch(base+'/api/state?messages=delta').then(r=>r.json());
+    const doc=await fetch(base+'/api/composer?session='+session).then(r=>r.json());
+    assert.equal(state.session,session);assert.equal(state.ready,true);
+    assert.equal(state.media.image_route,route);assert.equal(doc.media.image_route,route);
+    assert.equal(doc.provider,'codex');assert.equal(doc.vision.route,'disabled');
+    assert.deepEqual(doc.media.image_capabilities,{generation:route==='codex',editing:true});
+    return doc;
+  }
+  async function select({revision,resourcesRevision},choice){
+    const response=await fetch(base+'/api/composer',{method:'PUT',headers:{'content-type':'application/json'},
+      body:JSON.stringify({session,role:'image',revision,resourcesRevision,...choice})});
+    const result=await response.json();assert.equal(response.status,200,result.error);
+    assert.equal(result.update.status,'applied');
+  }
+  await select(await read('codex'),{provider:'primary',model:'picture',capability_mapping:'fixture'});
+  await select(await read('dedicated'),{provider:null});
+  await read('codex');
+  assert.deepEqual(bench.state().requests,[]);
+});
 
 test('actual Native Session exports restore successful and failed media operations into a fresh cache',options,async t=>{
   const requests=[];

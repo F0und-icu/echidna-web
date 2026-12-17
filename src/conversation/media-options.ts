@@ -15,7 +15,9 @@ export function mediaButtons(options:HTMLElement,open:(button:HTMLButtonElement,
 export function mediaLabelsUpdate(options:HTMLElement,settings:MediaSettings|undefined) {
   for(const role of ['image','speech','transcription'] as const) {
     const button=options.querySelector<HTMLButtonElement>(`[data-role=${role}]`);if(!button)continue;
-    const detail=role==='image'?!settings?.image_capabilities.generation?settings?.image_capabilities.editing?'Edit only':'Unavailable':settings.image_route==='text_model'?'Text model':settings.image.model!:settings?.[role].model??'Off';
+    const detail=role!=='image'?settings?.[role].model??'Off':
+      !settings?.image_capabilities.generation?settings?.image_capabilities.editing?'Edit only':'Unavailable':
+      settings.image_route==='codex'?'Built-in':settings.image_route==='text_model'?'Text model':settings.image.model!;
     button.title=mediaLabels[role]+' · '+detail;button.dataset.active=String(role==='image'?!!settings&&settings.image_route!=='unavailable':!!settings?.[role].model);
     if(role==='image')button.querySelector('.composer-option-detail')!.textContent=detail;
   }
@@ -64,10 +66,11 @@ export function mediaOptions(root:HTMLElement,doc:ComposerSettings,role:MediaRol
     normal.replaceChildren();custom.replaceChildren();
     advanced.ontoggle=search.oninput=null;
     const current=settings!.providers.find(item=>item.id===provider);
-    const notice=!current?'Choose a connection in Advanced.':!current.catalog?'Enter a custom model ID in Advanced.':catalogs.pending.has(current.id)?'Reading models…':Object.hasOwn(catalogs.errors,current.id)?catalogs.errors[current.id]:undefined;
     search.disabled=!current?.catalog;
+    if(!current){updateSelection();return;}
+    const notice=!current.catalog?'Enter a custom model ID in Advanced.':catalogs.pending.has(current.id)?'Reading models…':Object.hasOwn(catalogs.errors,current.id)?catalogs.errors[current.id]:undefined;
     if(notice!==undefined){const status=node('p','picker-note',notice);status.setAttribute('role','status');normal.append(status);updateSelection();return;}
-    const entries=catalogs.catalogs[current!.id],presets=entries.filter(item=>settings!.presets[role].includes(item.slug));
+    const entries=catalogs.catalogs[current.id],presets=entries.filter(item=>settings!.presets[role].includes(item.slug));
     if(!modelChosen&&!model.value)model.value=presets[0]?.slug??'';
     const button=(item:typeof entries[number],kind:string)=>{const row=choice(item.slug,model.value===item.slug,JSON.stringify([kind,provider,item.slug]),()=>{model.value=item.slug;modelChosen=true;updateSelection();},role);row.title=item.display_name;return row;};
     normal.append(...presets.map(item=>button(item,'preset')));
@@ -93,13 +96,37 @@ export function mediaOptions(root:HTMLElement,doc:ComposerSettings,role:MediaRol
   form.onsubmit=event=>{event.preventDefault();if(!submit.disabled)save({role,provider,model:model.value.trim(),capability_mapping:mapping,revision,resourcesRevision});};
   root.replaceChildren();
   if(role==='image') {
-    const status=node('p','media-route',settings.image_route==='text_model'?'Using text model · '+doc.current.model:settings.image_route==='dedicated'?'Third-party · '+settings.image.model:'The current text model cannot generate images.');status.setAttribute('role','status');root.append(status);
-    if(settings.image_route==='unavailable')root.append(node('p','picker-note','Choose a text model with image generation, or configure a third-party image model.'));
+    const route=settings.image_route;
+    const status=node('p','media-route',route==='codex'?'Built-in · Codex subscription':
+      route==='text_model'?'Using text model · '+doc.current.model:route==='dedicated'?'Third-party · '+settings.image.model:'No image generator is active in this session.');
+    status.setAttribute('role','status');
+    if(route==='codex') {
+      const card=node('div','media-built-in');
+      status.prepend(icon('check'));
+      const action=settings.image_capabilities.editing?'Generate or edit images':'Generate images';
+      card.append(status,node('p','picker-note',action+' in chat using your Codex plan.'));
+      if(doc.vision.route==='disabled'&&doc.vision.primaryImage) {
+        const hint=node('p','picker-note','For references, choose Vision → Use text model.');
+        hint.prepend(icon('vision'));card.append(hint);
+      }
+      root.append(card);
+    } else root.append(status);
+    if(route==='unavailable') {
+      const reason=settings.hosted_image.availability==='api_required'?'This connection has no built-in image route.':
+        settings.hosted_image.availability==='shared'?'Image generation is enabled in shared settings only.':
+        'Image generation is off in this session’s capability mapping.';
+      root.append(node('p','picker-note',reason+' Choose a compatible connection or a third-party image model.'));
+    }
     if(settings.image_capabilities.editing&&!settings.image_capabilities.generation)root.append(node('p','picker-note','This third-party model supports image editing only. New image generation is unavailable.'));
     if(settings.image_route==='text_model'&&settings.hosted_image.model!==null)root.append(node('p','picker-note','Saved image model override · '+settings.hosted_image.model+'. Use text model to restore the provider default.'));
     if(selected.provider||settings.hosted_image.model!==null)root.append(choice('Use text model',false,'image-reset',()=>save({role:'image',provider:null,revision,resourcesRevision}),'text'));
     const thirdParty=node('details','media-third-party');thirdParty.dataset.mediaDetails='third-party';thirdParty.open=details.get('third-party')??false;
     const summary=node('summary','','Third-party image model');summary.prepend(icon('image'));summary.dataset.mediaFocus='third-party';thirdParty.append(summary,form);root.append(thirdParty);
+    if(catalogs.loadThirdParty) {
+      updateSelection();
+      thirdParty.addEventListener('toggle',catalogs.loadThirdParty,{once:true});
+      return;
+    }
   }else root.append(form,choice('Off',!selected.provider,'dedicated-off',()=>save({role,provider:null,revision,resourcesRevision}),'close'));
   renderModels();
   if(focus){const next=root.querySelector<HTMLElement>('[data-media-focus="'+CSS.escape(focus)+'"]');next?.focus({preventScroll:true});

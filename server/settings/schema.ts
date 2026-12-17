@@ -111,7 +111,8 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
     spec('streaming', 'Streaming', 'boolean',false,{defaultValue:true}), spec('tool_call', 'Tool calls', 'boolean',false,{defaultValue:true}),
     spec('structured_output', 'Structured output', 'boolean',false,{defaultValue:false}), spec('incremental_input', 'Incremental input', 'boolean',false,{defaultValue:false}),
     spec('usage_reporting', 'Usage reporting', 'boolean',false,{defaultValue:true}),
-    spec('hosted_image_generation','Hosted image generation','boolean',true),
+    spec('hosted_image_generation','Hosted image generation','boolean',true,{
+      description:'Use built-in images with Codex subscriptions or API-key Responses. Enable Image input for edits. A dedicated image model takes priority.'}),
     spec('image_generation','Image generation','boolean',true),spec('image_edit','Image editing','boolean',true),
     spec('speech_generation','Speech generation','boolean',true),spec('audio_transcription','Audio transcription','boolean',true),
   ]);

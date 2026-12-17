@@ -24,7 +24,7 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       mappings:[{id:'image-map',image:true,speech:false,transcription:false},{id:'image-alternate',image:true,speech:false,transcription:false},
         {id:'speech-map',image:false,speech:true,transcription:false},{id:'transcription-map',image:false,speech:false,transcription:true}]};
     const media=doc.media,writes:ComposerEdit[]=[],refreshes:string[]=[];
-    let hold:Promise<void>|undefined,release=()=>{},fail=false,empty=false,omitPreset=false;
+    let hold:Promise<void>|undefined,release=()=>{},fail=false,empty=false,omitPreset=false,catalogReads=0;
     const fixture:MissionSnapshot={revision:1,sourceProject:'/offline/media-selection',controlCommand:[],defaults:doc,missions:[],items:[],attempts:[],reports:[],lessons:[],evaluations:[],inbox:[],events:[],workers:[{
       id:'main',name:'Main Session',purpose:'Offline media selection',commander:true,project:'/offline/media-selection',definition:'fixture',config:'fixture',session:doc.session,sessions:[doc.session],created:'2026-12-04T00:00:00Z',sessionStates:{[doc.session]:'active'},connected:true,ready:true,recoveryRequired:false,activity:'',activityTime:null,settings:doc,
     }]};
@@ -40,13 +40,14 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       }
     }
     async function catalog(route:Route) {
+      catalogReads++;
       const query=new URL(route.request().url()).searchParams,provider=query.get('provider')!;
       if(query.get('refresh')==='true')refreshes.push(provider);
       if(provider==='__proto__')await hold;
       await route.fulfill(fail&&provider==='primary'?{status:400,json:{error:'Offline catalog unavailable.'}}:{json:empty?[]:omitPreset?models.filter(item=>!Object.values(presets).flat().includes(item.slug)):models});
     }
     try {
-      await page.route(url=>url.pathname==='/api/state',async route=>{const response=await route.fetch(),snapshot=await response.json();await route.fulfill({json:{...snapshot,media,revision:snapshot.revision+writes.length}});});
+      await page.route(url=>url.pathname==='/api/state',async route=>{const response=await route.fetch(),snapshot=await response.json();await route.fulfill({json:{...snapshot,media,vision:doc.vision,revision:snapshot.revision+writes.length}});});
       await page.route(url=>url.pathname==='/api/composer',async route=>{
         if(route.request().method()==='PUT'){const {session,...edit}=route.request().postDataJSON();assert.equal(session,doc.session);await save(edit);}
         await route.fulfill({json:doc});
@@ -76,6 +77,7 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       assert.equal(await picker.getByRole('button',{name:/Enable|Disable|Off/}).count(),0,'automatic image generation has no enable/off setup');
       assert.equal(await picker.getByRole('button',{name:'Use text model',exact:true}).count(),0,'the default route needs no setup action');
       assert.equal(writes.length,0,'opening automatic image status never saves configuration');
+      assert.equal(catalogReads,0,'automatic image status does not fetch optional catalogs');
       await screenshot(page,folder,'media-automatic-'+entrance+'-desktop.png');await page.keyboard.press('Escape');
 
       media.hosted_image.model='obsolete-text-model';await open('image');
@@ -119,7 +121,8 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
 
       for(const availability of ['shared','undeclared','api_required'] as const) {
         media.image_route='unavailable';media.image_capabilities={generation:false,editing:false};media.hosted_image={model:null,available:false,availability};await open('image');
-        await picker.getByText('The current text model cannot generate images.',{exact:true}).waitFor();
+        await picker.getByText('No image generator is active in this session.',{exact:true}).waitFor();
+        await picker.getByText({shared:/shared settings only/,undeclared:/capability mapping/,api_required:/connection has no built-in image route/}[availability]).waitFor();
         assert.equal(await picker.getByRole('button',{name:/Enable|shared capability/}).count(),0,'shared-only capability does not enable the current text model');
         await page.keyboard.press('Escape');
       }
@@ -179,6 +182,36 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       await expandThirdParty();await form.locator('.media-presets button').waitFor();
       await form.getByRole('button',{name:'Use third-party model',exact:true}).scrollIntoViewIfNeeded();
       await screenshot(page,folder,'media-third-party-'+entrance+'-mobile.png');await page.keyboard.press('Escape');
+      const beforeCodex=writes.length,beforeCatalogs=catalogReads;
+      const bundledCatalogs:string[]=[];
+      page.on('request',request=>{
+        const url=new URL(request.url());
+        if(url.pathname.endsWith('/composer')&&url.searchParams.get('catalogs')==='media')bundledCatalogs.push(url.pathname);
+      });
+      media.image_route='codex';
+      doc.vision.primaryImage=true;doc.vision.route='disabled';doc.vision.mode='disabled';doc.vision.model=null;doc.vision.current=null;
+      fixture.revision++;
+      await page.reload();
+      await imageButton.locator('.composer-option-detail').filter({hasText:'Built-in'}).waitFor({state:'attached'});
+      for(const width of [390,1440]){
+        await page.setViewportSize({width,height:width===390?640:900});
+        await open('image');
+        await picker.getByText('Built-in · Codex subscription',{exact:true}).waitFor();
+        await picker.getByText(/using your Codex plan/).waitFor();
+        await picker.getByText(/Vision → Use text model/).waitFor();
+        assert.equal(await thirdParty.evaluate(el=>(el as HTMLDetailsElement).open),false);
+        assert.equal(await picker.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+        await screenshot(page,folder,'media-codex-'+entrance+'-'+width+'.png');
+        assert.equal(catalogReads,beforeCatalogs,'the subscription route does not load third-party catalogs');
+        assert.deepEqual(bundledCatalogs,[],'the subscription status does not bundle cached third-party catalogs');
+        if(width===1440){
+          await expandThirdParty();
+          await form.locator('.media-presets button').first().waitFor();
+          assert.ok(catalogReads>beforeCatalogs);
+        }
+        await page.keyboard.press('Escape');
+      }
+      assert.equal(writes.length,beforeCodex);
       assert.deepEqual(errors,[]);
     }catch(error){await screenshot(page,folder,'media-automatic-'+entrance+'-failure.png');throw error;}
     finally {release();await page.close();}

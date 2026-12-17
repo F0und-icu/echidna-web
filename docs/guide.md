@@ -488,7 +488,9 @@ A dedicated vision model requires declared text, image and streaming support. JS
 媒体功能需要配套支持媒体协议的 Harness；旧版二进制不提供生成和转写能力。
 文字、视觉与媒体模型使用同一 Provider 配置库，每个 Session 保存独立选择；媒体设置不会改动文字模型。主控由用户选择，子 Session 由主控通过 `worker.settings` / `worker.configure` 管理。能力来自当前配置的明确声明，不能从模型名称或视觉输入能力推断。
 
-**生图默认跟随当前文字模型。** 当前文字模型声明了生图能力时，直接使用其内置图片工具，不需要额外选图片模型、映射或点击启用。输入框旁的 **Images** 显示 **Text model**、第三方模型名、**Edit only** 或 **Unavailable**。没有生图能力且未配置第三方时，会明确提示当前模型不能生图。
+**生图默认跟随当前会话的主连接。** 在 **Configuration → Capabilities** 中确认对应映射已开启 **Hosted image generation**。支持该功能的 API Key Responses 连接显示 **Images · Text model**。**Unavailable** 会说明当前连接或会话配置缺少哪项能力。
+
+**Images · Built-in** 表示该会话使用 Codex 订阅。直接在对话里描述想生成的图片即可，生成会使用订阅额度。配套 Harness 通过订阅图片接口调用 `gpt-image-2`，每次生成一张 PNG。编辑还需要开启 **Image input**。要发送参考图，在 **Vision** 里选择 **Use text model**，再粘贴或拖入图片。图片目录仅在展开 **Third-party image model** 或主动刷新时读取。实际可用额度和账号权限以服务返回为准。
 
 需要专用图片服务时，展开 **Third-party image model**，选择模型并点击 **Use third-party model**。连接和兼容能力映射复用已有配置；已配置第三方时优先使用它，失败不会自动改走文字模型。仅支持编辑的第三方选择会显示 **Edit only** 并明确提示不能生成新图，即使文字模型支持生图也不会自动切换。点击 **Use text model** 移除第三方选择并恢复自动规则；旧 Session 如果保存了图片模型覆盖值，也会显示说明及同一重置入口，点击后恢复服务默认图片模型。
 

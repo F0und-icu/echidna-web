@@ -49,8 +49,10 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
     + 'Current selections and available presets below are distinct. These values do not establish model quality, price or unsupported capabilities. '
     + 'For catalog providers use advertised choices; when effort support is unknown, retain the configured effort. '
     + (settings.media?'Image operations follow current.media.image_route and image_capabilities: dedicated uses only its configured generation or editing tools; '
-      + 'text_model uses the current text model\'s built-in image generation tool automatically. '
-      + 'If generation is false, tell the user that the current model or configured image provider does not support image generation. '
+      + (settings.media.image_route==='codex'
+        ? 'For Codex subscription images call generate_image for new images and edit_image with image Artifact IDs for edits when available. '
+        : 'text_model uses the current text model\'s built-in image generation tool automatically. ')
+      + 'If generation is false, report that image generation is unavailable in this Session. '
       + 'An edit-only third-party provider stays selected for editing; do not fall back to the text model to generate. '
       + 'Do not replace requested model-generated images with Python, SVG or other programmatic drawing unless the user asks for that method. '
       + 'Report actual generation errors instead of silently switching methods. ':'')

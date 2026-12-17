@@ -67,7 +67,8 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
     reload.onclick=()=>{void populate(button,target,role,true);};
     status.replaceChildren(waitMark(),'Reading model settings…');
     try {
-      const doc = await source.read(target,force?undefined:role==='text'||role==='vision'?role:'media');
+      // An image status read needs no third-party catalog, including warm caches.
+      const doc = await source.read(target,force||role==='image'?undefined:role==='text'||role==='vision'?role:'media');
       if (request !== load) return;
       let catalogs:CatalogRead,saving=false;
       reload.disabled=false;
@@ -79,7 +80,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
         fields.inert=doc.pendingReopen||doc.update.status==='applying';
         status.textContent=doc.update.status!=='applied'&&doc.update.status!=='saved'?doc.update.message:next.pending.size
           ? role==='text'||role==='vision'?'Reading '+next.pending.size+' connection'+(next.pending.size===1?'':'s')+'… Available models can be selected now.':'Reading optional media models…'
-          : Object.keys(next.errors).length?'Some catalogs failed to load. Refresh to retry.'
+          : Object.keys(next.errors).length?role==='image'?'Some third-party catalogs failed to load. Refresh to retry.':'Some catalogs failed to load. Refresh to retry.'
           : doc.update.status==='saved'?doc.update.message:'';
         if(next.pending.size||doc.update.status==='applying')status.prepend(waitMark());
         if(top)panel.scrollTop=top;
@@ -114,7 +115,11 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
           } else if (anchor===button && button.checkVisibility() && document.activeElement === document.body) button.focus({preventScroll:true});
         }
       }
-      await readModelCatalogs(doc,role,provider=>source.models(target,provider,force),catalogFrames(render));
+      const readCatalogs=()=>readModelCatalogs(doc,role,provider=>source.models(target,provider,force),catalogFrames(render));
+      if(!force&&role==='image') {
+        // Image choices stay collapsed until the user wants a dedicated model.
+        render({catalogs:{},errors:{},pending:new Set(),loadThirdParty:()=>{if(request===load)void readCatalogs();}});
+      } else await readCatalogs();
     } catch (error) {
       if (request === load) {reload.disabled=false;status.textContent = error instanceof Error ? error.message : String(error);}
     }
