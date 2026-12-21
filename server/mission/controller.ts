@@ -28,7 +28,7 @@ import {TaskLedger} from '../storage/task-usage.js';
 import {MissionStore} from './store.js';
 import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
 import {controlCli,provision,writeContext} from './provision.js';
-import {evidence,metrics,submittedReport,verifyReport} from './reports.js';
+import {assertAwaitingReport,clearMissingReport,discardSnapshots,evidence,metrics,queueReview,resolveReview,submittedReport,verifyReport} from './reports.js';
 import type {Attachment} from '../http/image-upload.js';
 
 type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
@@ -258,7 +258,7 @@ export class MissionControl {
       const directory=join(this.root,'uploads');await mkdir(directory,{recursive:true,mode:0o700});
       const path=join(directory,randomUUID()+extname(attachment.name));await copyFile(attachment.path,path,constants.COPYFILE_EXCL);await chmod(path,0o600);
       try {
-        const result=this.addMessage(id,message,'operator',undefined,{...attachment,path});this.schedule();return result;
+        const result=this.addMessage(id,message,'operator',{attachment:{...attachment,path}});this.schedule();return result;
       } catch(error){await rm(path);throw error;}
     });
   }
@@ -412,7 +412,7 @@ export class MissionControl {
       await writeContext(worker,this.origin,this.workbench.runtime.project);
       const archive=new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'));
       const workbench=new Workbench(this.workbench.runtime.binary,worker.project,worker.config,archive,this.workbench.demo,()=>this.observed(worker.id),this.history(worker),
-        this.workbench.sharedResources,worker.commander?'commander':'worker',this.workbench.resourceArchive);
+        this.workbench.sharedResources,worker.commander?'commander':'worker',this.workbench.resourceArchive,new URL(this.origin).port);
       const runtime=workbench.runtime;
       connection={workbench,runtime,archive};this.connections.set(worker.id,connection);
       try {await runtime.discover();}
@@ -486,17 +486,20 @@ export class MissionControl {
     this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
     return this.settings(worker.id);
   }
-  private addMessage(worker:string,message:string,kind:'operator'|'host'|'agent',graph?:InboxMessage['graph'],attachment?:Attachment) {
+  private addMessage(worker:string,message:string|((id:string)=>string),kind:InboxMessage['kind'],
+    details:Pick<InboxMessage,'graph'|'attachment'|'awaitingReport'>={}) {
     const id=randomUUID();
+    const content=typeof message==='string'?message:message(id);
     this.update('message.queued',kind==='host'?'Queued coordinator event':'Queued a message',{worker},data=>{
-      data.inbox.push({id,worker,text:message,kind,state:'queued',created:now(),...(graph?{graph}:{}),...(attachment?{attachment}:{})});
+      data.inbox.push({id,worker,text:content,kind,state:'queued',created:now(),...details});
     });
     return {id,state:'queued'};
   }
-  private notifyCommander(item:WorkItem,message:string) {
+  private notifyCommander(item:WorkItem,message:string,awaitingReport?:string) {
     const mission=member(this.store.read().missions,item.mission,'mission');
     if(mission.state==='active')this.addMessage(mission.commander,
-      '[Echidna host event; not a new operator instruction]\nMission: '+mission.id+'\nTask: '+item.id+'\n'+message+'\nRead the current board, then continue coordination.','host');
+      '[Echidna host event; not a new operator instruction]\nMission: '+mission.id+'\nTask: '+item.id+'\n'+message+'\nRead the current board, then continue coordination.','host',
+      awaitingReport?{awaitingReport}:{});
   }
   private observed(id:string) {
     if(this.closing)return;
@@ -531,8 +534,10 @@ export class MissionControl {
           const row=member(next.attempts,attempt.id,'attempt');row.state=state;row.usage=usage;row.ended=now();
           if(state==='unknown')row.error='CLI disconnected without a confirmed turn boundary.';
           member(next.items,row.item,'task').state=state;
+          if(state==='review')queueReview(next,row);
         });
-        this.notifyCommander(member(this.store.read().items,attempt.item,'task'),'Execution is '+state+'.');
+        if(state!=='review')this.notifyCommander(member(this.store.read().items,attempt.item,'task'),'Execution is '+state+'.',
+          state==='awaiting_report'?attempt.id:undefined);
       }
     }
     this.workbench.events.changed();
@@ -627,7 +632,10 @@ export class MissionControl {
   private async pump() {
     let data=this.store.read();
     // Sort only pending delivery: controls first, then user input; stable ties retain FIFO.
-    for(const message of data.inbox.filter(row=>row.state==='queued').sort((a,b)=>messagePriority(a)-messagePriority(b))) {
+    for(const pending of data.inbox.filter(row=>row.state==='queued').sort((a,b)=>messagePriority(a)-messagePriority(b))) {
+      // Earlier deliveries may continue an attempt or allow other children to finish.
+      const message=pending.reviews||pending.awaitingReport?member(this.store.read().inbox,pending.id,'message'):pending;
+      if(message.state!=='queued')continue;
       if(member(data.workers,message.worker,'worker').defaultsSyncSession!==undefined)continue;
       if(message.graph?member(data.missions,message.graph.mission,'mission').state!=='active':
         data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&(i.worker===message.worker||i.eligibleWorkers?.includes(message.worker))))))continue;
@@ -659,6 +667,7 @@ export class MissionControl {
           if(attempt&&!message.text.trimStart().startsWith('/')) {
             await this.captureConfiguration(this.worker(message.worker),connection,attempt.id);
             this.update('attempt.continued','Delivered follow-up work at the next input boundary',{worker:message.worker,item:attempt.item},next=>{
+              clearMissingReport(next,attempt.id);
               Object.assign(member(next.attempts,attempt.id,'attempt'),{state:'running',ended:null});member(next.items,attempt.item,'task').state='running';
             });
           }
@@ -688,9 +697,8 @@ export class MissionControl {
         !data.inbox.some(message=>message.worker===id&&pendingMessage(message))&&!wakes.some(message=>message.worker===id));
       if(id===undefined)continue;
       const worker=this.worker(id);
-      const wake=this.addMessage(id,'[Echidna graph wake; not a new operator instruction]\n'+JSON.stringify({mission:item.mission,item:item.id,
-        instruction:'Read the shared graph, then call task.claim for this mission and item. Do not perform task work until the claim succeeds. Complete one claimed task, submit its report and end this turn. If no claim is available, end this turn without polling.',
-        sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')},null,2),'host',{mission:item.mission,item:item.id});
+      const wake=this.addMessage(id,wake=>'[Echidna graph wake; not a new operator instruction]\n'+JSON.stringify({wake,mission:item.mission,item:item.id,
+        instruction:'First call task_claim with this wake ID. This replaces older command-context, help, graph and claim-file steps. Only claimed:true grants work. Complete that attempt, call report_submit and end the turn. Otherwise stop without polling.'}),'host',{graph:{mission:item.mission,item:item.id}});
       try {
         if(!this.connections.get(id)?.runtime.active)await this.open(worker);
         this.scheduleRequested=true;
@@ -701,7 +709,7 @@ export class MissionControl {
       }
     }
   }
-  private async captureConfiguration(worker:Worker,connection:Connection,attemptId:string) {
+  private async executionConfiguration(worker:Worker,connection:Connection,attemptId:string) {
     const runtime=connection.runtime,state=runtime.state(),snapshot=runtime.appliedConfiguration;
     const applied=parseConfig(snapshot.bytes),profile=configTable(configTable(applied.agent_profiles)[String(applied.active_agent_profile)]);
     const vision=typeof profile.vision==='string'?providerSelection(applied,configTable(configTable(applied.providers)[profile.vision])):null;
@@ -709,9 +717,14 @@ export class MissionControl {
     const path=join(directory,attemptId+'-'+randomUUID()+'.toml');await writeFile(path,snapshot.bytes,{flag:'wx',mode:0o600});
     const config={time:now(),revision:runtime.appliedRevision!,path,model:state.composer!.model,effort:state.composer!.effort,
       vision:state.vision!.model,visionEffort:state.vision!.route==='primary_direct'?state.composer!.effort:vision?.effort??null};
+    return {configurations:[config],configRevision:config.revision,configPath:path,model:config.model,effort:config.effort,
+      vision:config.vision,visionEffort:config.visionEffort};
+  }
+  private async captureConfiguration(worker:Worker,connection:Connection,attemptId:string) {
+    const {configurations,...current}=await this.executionConfiguration(worker,connection,attemptId);
     this.update('attempt.configuration','Captured configuration at the input boundary',{worker:worker.id},data=>{
-      const attempt=member(data.attempts,attemptId,'attempt');attempt.configurations.push(config);
-      Object.assign(attempt,{configRevision:config.revision,configPath:config.path,model:config.model,effort:config.effort,vision:config.vision,visionEffort:config.visionEffort});
+      const attempt=member(data.attempts,attemptId,'attempt');attempt.configurations.push(...configurations);
+      Object.assign(attempt,current);
     });
   }
   private async dispatch(item:WorkItem) {
@@ -750,32 +763,49 @@ export class MissionControl {
       throw new Conflict('Claim once from the active graph wake turn; do not start another input or claim from an idle Session.');
     }
     const data=this.store.read(),message=member(data.inbox,wake.message,'message');
-    const mission=member(data.missions,input.mission,'mission'),item=member(data.items,message.graph!.item,'task');
+    const native=input.native_session!==undefined;
+    if(native&&input.wake!==message.id)throw new Conflict('Claim only the current graph wake ID.');
+    const mission=member(data.missions,native?message.graph!.mission:input.mission,'mission'),item=member(data.items,message.graph!.item,'task');
     if(item.mission!==mission.id||input.item!==undefined&&input.item!==item.id)throw new Conflict('Claim the exact task supplied by this graph wake.');
     if(!item.eligibleWorkers?.includes(worker.id))throw new Conflict('This child is not eligible for the graph task.');
     const reason=this.taskReason(item,data)??this.workerReason(worker.id,data,true);
     if(reason){delete connection.claimWake;this.endWake(message,reason);return {claimed:false,reason};}
     const id=randomUUID();
+    // Stage the applied configuration before publishing ownership. A disconnect
+    // during the file write can end the wake independently of the command queue.
+    let configuration;
+    try {configuration=await this.executionConfiguration(worker,connection,id);}
+    catch(error) {
+      const reason='Could not capture the claim configuration: '+errorMessage(error);
+      if(connection.claimWake===wake){delete connection.claimWake;this.endWake(message,reason);}
+      throw new Conflict(reason,{cause:error});
+    }
+    if(connection.claimWake!==wake||!connection.runtime.turnInProgress) {
+      await rm(configuration.configPath);
+      throw new Conflict('The graph wake ended before the claim could commit.');
+    }
     this.update('task.claimed','Claimed '+item.title,{mission:mission.id,item:item.id,worker:worker.id},next=>{
       Object.assign(member(next.items,item.id,'task'),{worker:worker.id,state:'running'});
       member(next.inbox,message.id,'message').graph!.outcome='claimed';
       next.attempts.push({id,item:item.id,worker:worker.id,session:wake.session,state:'running',started:now(),ended:null,inputStarted:true,
-        configRevision:null,configPath:null,model:null,effort:null,vision:null,visionEffort:null,configurations:[],
+        ...configuration,
         baselineAudits:wake.baselineAudits,usage:[],error:null,report:null});
     });
     delete connection.claimWake;
-    try {await this.captureConfiguration(worker,connection,id);}
-    catch(error) {
-      this.update('attempt.unknown',errorMessage(error),{mission:mission.id,item:item.id,worker:worker.id},next=>{
-        Object.assign(member(next.attempts,id,'attempt'),{state:'unknown',error:errorMessage(error)});member(next.items,item.id,'task').state='unknown';
-      });
-      this.notifyCommander(item,'Claim configuration needs inspection: '+errorMessage(error));throw error;
-    }
+    const previous=data.attempts.findLast(row=>row.item===item.id&&row.report);
+    const prior=previous&&member(data.reports,previous.report,'report');
     return {claimed:true,task:member(this.store.read().items,item.id,'task'),attempt:id,session:wake.session,
+      ...(prior?.decision==='returned'?{correction:prior.review}:{}),
       sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')};
   }
 
   private async perform(action:string,input:Record<string,unknown>):Promise<unknown> {
+    if(input.native_session!==undefined) {
+      const worker=this.worker(input.actor),runtime=this.connections.get(worker.id)?.runtime;
+      if(!runtime?.active||runtime.session!==input.native_session||runtime.agentId!==worker.id||!runtime.turnInProgress) {
+        throw new Conflict('This native tool requires the current active Session turn.');
+      }
+    }
     switch(action) {
       case 'worker.create':return this.createWorker(input);
       case 'worker.settings':return this.settings(text(input.worker,'a worker ID'));
@@ -976,18 +1006,36 @@ export class MissionControl {
         if(item.state==='accepted')throw new Conflict('An accepted task cannot be resolved again.');
         this.update(action,reason,{mission:item.mission,item:item.id},next=>{
           member(next.items,item.id,'task').state=outcome;
-          const attempt=next.attempts.findLast(a=>a.item===item.id);if(attempt)Object.assign(attempt,{state:outcome,ended:attempt.ended??now(),error:reason});
+          const attempt=next.attempts.findLast(a=>a.item===item.id);
+          if(attempt) {
+            clearMissingReport(next,attempt.id);
+            if(attempt.report)resolveReview(next,attempt.report);
+            Object.assign(attempt,{state:outcome,ended:attempt.ended??now(),error:reason});
+          }
         });return {ok:true};
       }
       case 'report.submit': {
         const data=this.store.read(),attempt=member(data.attempts,input.attempt,'attempt');
         if(input.actor!==undefined&&input.actor!==attempt.worker)throw new Conflict('Submit the report from its assigned worker.');
+        if(input.native_session!==undefined&&input.native_session!==attempt.session)throw new Conflict('Submit the report from the assigned Session.');
         const report=await submittedReport(data,input,join(this.root,'report-artifacts')),item=member(data.items,attempt.item,'task');
-        this.update(action,'Report submitted',{mission:item.mission,item:item.id,worker:attempt.worker},data=>{
-          data.reports.push(report);const row=member(data.attempts,attempt.id,'attempt');row.report=report.id;row.state='review';
-          member(data.items,row.item,'task').state='review';
-        });
-        if(attempt.ended)this.notifyCommander(item,'A report is ready for review.');return report;
+        try {
+          this.update(action,'Report submitted',{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
+            const row=member(next.attempts,attempt.id,'attempt');
+            assertAwaitingReport(row); // The CLI can disconnect while evidence is being captured.
+            next.reports.push(report);row.report=report.id;row.state='review';
+            member(next.items,row.item,'task').state='review';
+            if(row.ended) {
+              clearMissingReport(next,row.id);
+              queueReview(next,row);
+            }
+          });
+        } catch(error) {
+          // update also notifies listeners after commit. Never delete committed evidence.
+          if(!this.store.read().reports.some(row=>row.id===report.id))await discardSnapshots(report.artifacts);
+          throw error;
+        }
+        return input.native_session===undefined?report:{id:report.id,attempt:report.attempt,decision:report.decision};
       }
       case 'report.review': {
         const data=this.store.read(),report=member(data.reports,input.report,'report'),attempt=member(data.attempts,report.attempt,'attempt');
@@ -1003,6 +1051,7 @@ export class MissionControl {
           Object.assign(member(next.reports,report.id,'report'),{decision,review});
           const state=decision==='accepted'?'accepted':'failed';member(next.attempts,attempt.id,'attempt').state=state;
           member(next.items,item.id,'task').state=state;
+          resolveReview(next,report.id);
         });return {decision};
       }
       case 'lesson.record': {

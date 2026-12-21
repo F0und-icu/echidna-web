@@ -98,7 +98,8 @@ export class Runtime {
   private closing = false;
   private pending: Promise<void> = Promise.resolve();
 
-  constructor(binary: string, project: string, config: string, private archive: Archive, private changed: () => void, history?:HistoryCache) {
+  constructor(binary: string, project: string, config: string, private archive: Archive, private changed: () => void, history?:HistoryCache,
+      private readonly commandMapPort?:string) {
     this.binary = realpathSync(binary);
     this.project = realpathSync(project);
     this.config = realpathSync(config);
@@ -213,7 +214,7 @@ export class Runtime {
       this.runningSnapshot = snapshot;
       this.runId=randomUUID();
       try {
-        this.child = startChat(this.binary, this.project, running.config, id);
+        this.child = startChat(this.binary, this.project, running.config, id, this.commandMapPort);
         this.reader = this.observe(this.child, id);
         await this.started.promise;
       } catch (error) {

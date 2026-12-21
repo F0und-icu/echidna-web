@@ -42,7 +42,8 @@ configuration, usage and report references belong to the existing Attempt.
    instead of `worker` for pooled tasks. Dependencies use returned task IDs.
    Declare exclusive writable resources; read-only inputs need no writer lock.
 4. Publish a prepared batch with `task.publish {items:[...]}`. End the turn.
-5. On a report event, inspect evidence and accept or return the report. Acceptance
+5. On a review notice, inspect the cited evidence and call `report_review` to
+   accept or return each report. Acceptance
    automatically makes published dependent nodes eligible for another wake.
 6. Explicitly republish returned/failed work after correction or inspection.
    Finish the mission only with the existing accepted-report criterion mappings.
@@ -58,28 +59,39 @@ sequenceDiagram
     participant Child as Child Session
     participant Store as MissionStore
     participant Main as Main Session
-    Host->>Child: Work available (ordinary host input)
-    Child->>Host: graph --mission ID
-    Child->>Host: task.claim
-    Host->>Store: Validate and persist one claim atomically
+    Host->>Child: Work available with a unique wake ID
+    Child->>Host: task_claim(wake)
+    Host->>Store: Commit owner, wake outcome, attempt and configuration
     Host-->>Child: claimed + task + attempt, or no claim
     Child->>Child: Execute and verify one node
-    Child->>Host: report.submit
+    Child->>Host: report_submit
     Child->>Host: End turn
-    Host->>Main: Report ready for review
-    Main->>Host: report.review
+    Host->>Main: Settled reports, checks and evidence references
+    Main->>Host: report_review after verification
     Host->>Store: Accept and unlock dependents
 ```
 
-A wake is an opportunity to claim, not permission to execute an arbitrary node.
-The host reserves one candidate per wake to avoid waking several models for the
-same node; the child claims that candidate after reading the graph. Reservation
-is not execution or acceptance. The child must receive `claimed:true`. A no-work response ends the turn without
-polling. One wake permits one claim; report submission is followed by the native
-completed-turn boundary. Dependencies require acceptance, not merely a report.
-The host uses event-driven wakes and existing inbox delivery rather than idle
-model calls. It coalesces pending wakes and respects dependency, resource and
-parallelism constraints. No timeout automatically steals a claim.
+Use matching Web and native versions with `chat --command-map-port` support.
+Web supplies the loopback port only to Command Map JSONL drivers. Each child
+gets `task_claim` and `report_submit`. The commander gets `report_review`.
+The native tools bind the acting identity, Session and operation ID. The
+existing control CLI remains available for planning and inspection.
+
+Use `task_claim` with `{"wake":"<current wake ID>"}` as the first tool call.
+The host resolves the reserved node and checks the active turn, worker,
+dependencies, exclusive resources and parallelism. The child starts work only
+on `claimed:true`. A refused claim ends the turn without polling. A new attempt
+after a return receives the prior correction. After checking the work, submit
+the report with its exact attempt ID and end the turn.
+
+The completed child boundary queues a notice with criteria, check results,
+limitations, Session and cited artifact paths and hashes. The count includes
+all attachments. Use the graph to inspect additional attachments. The host
+combines adjacent notices while delivery is pending. An earlier decision
+retires only the matching pending report. Sent and uncertain deliveries,
+agent messages and user inputs retain their original records. Each decision
+requires a review. Acceptance rechecks every result and all artifact bytes
+before releasing dependent work. A return requires explicit republication.
 
 ## Failure and recovery
 
@@ -130,7 +142,7 @@ without replacing their personalized source files or memory. New identities
 also receive updated commander/worker templates. `help` is the current command
 reference; `graph --mission ID` is a compact current view.
 
-## Verification and limits
+## Original graph verification and limits
 
 The final isolated build passed TypeScript checks, all **274 Node tests** with
 zero skips/failures, and the complete desktop/mobile browser suite. Eleven

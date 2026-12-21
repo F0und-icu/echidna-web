@@ -1,6 +1,12 @@
 # Echidna command workspace, interface v1
 
-Read `command-context.json` in your execution Project for the absolute Node/CLI
+Use the native Command Map tools first. On a graph wake call `task_claim` with
+the exact `wake` ID. After checking an assigned attempt call `report_submit`.
+The commander inspects the evidence in each review notice and calls
+`report_review`. These tools supply Session, actor and operation identity.
+They need no preliminary reads, command file or shell process.
+
+For other control actions read `command-context.json` in your execution Project for the absolute Node/CLI
 argv, current workspace endpoint, worker ID and source project. Use run_command
 with that argv. Append `graph --mission ID` for the compact task graph,
 `status` for the full board, `help` for this interface,
@@ -9,7 +15,7 @@ Echidna slash commands for coordination.
 This guide is loaded as an Agent method. Use the control CLI's `help` command to
 read its current version; do not guess a capability.md path in either Project.
 
-Every mutation JSON requires a stable, unique `operation_id` and an `action`.
+Every CLI mutation JSON requires a stable, unique `operation_id` and an `action`.
 Reuse that operation_id only to retrieve the outcome of the identical command.
 An unconfirmed outcome needs inspection, never a new automatic dispatch.
 
@@ -171,8 +177,8 @@ after the supplied cursor; continue from its returned cursor to read history.
 ## Shared task graph
 
 The main Session plans a dependency DAG, designs and configures a few persistent
-children, creates pooled nodes, then publishes them once. Children inspect the
-same graph and claim work. Task, claim/attempt, report and acceptance facts live
+children, creates pooled nodes, then publishes them once. Children claim their
+reserved nodes directly. Task, claim/attempt, report and acceptance facts live
 in the existing coordinator store; do not duplicate them in a file-based queue.
 Graph reads are derived current views, not another authority. Published nodes
 unlock only after dependencies are accepted; report submission alone is not
@@ -189,9 +195,7 @@ Example envelopes (replace all IDs with values returned by control commands):
 {"operation_id":"publish-plan-1","action":"task.publish","items":["task-id-1","task-id-2"]}
 ```
 
-```json
-{"operation_id":"claim-wake-1","action":"task.claim","mission":"mission-id"}
-```
+The child's first native `task_claim` arguments are `{"wake":"wake-id"}`.
 
 After publication the commander ends its turn and reviews reports when woken.
 After acceptance, eligible dependent work wakes automatically. Returned work
@@ -275,7 +279,7 @@ actual output paths and limitations through the existing result workflow.
 
 Available provider connections and preset models are shared across the workspace;
 each Session keeps its own selected model and reasoning effort. Shared presets do
-not change an existing Session's selection. Read the current control `help` using
+not change an existing Session's selection. For model setup read the current control `help` using
 the exact argv in command-context.json even when your saved Agent methods are older;
 do not overwrite existing persona or method files to refresh this interface.
 

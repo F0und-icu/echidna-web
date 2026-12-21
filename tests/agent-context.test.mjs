@@ -163,12 +163,16 @@ test('current graph guidance reaches retained mission identities without changin
   const commander=render(binding,'commander'),worker=render(binding,'worker');
   assert.match(commander,/task.create with workers.*task.publish with items/);
   assert.match(commander,/Acceptance unlocks published dependents automatically/);
+  assert.match(commander,/inspect the cited evidence and call report_review immediately/);
   assert.match(commander,/Your own model and effort remain user-owned/);
   assert.match(worker,/Only claimed:true grants the returned task and attempt/);
+  assert.match(worker,/first tool call is task_claim with the exact wake ID/);
+  assert.match(worker,/report_submit with the exact attempt/);
+  assert.doesNotMatch(worker,/then graph --mission|Call task\.claim/);
   assert.match(worker,/Claim at most one node in this wake turn/);
   assert.match(worker,/claimed:false means end the turn without executing or polling/);
   assert.match(worker,/Saved methods may predate this interface/);
-  assert.doesNotMatch(render(binding,'chat'),/task.claim|task.publish|## Coordinate through/);
+  assert.doesNotMatch(render(binding,'chat'),/task.claim|task.publish|report_submit|report_review|## Coordinate through/);
   assert.deepEqual(data(worker).agent,binding,'graph guidance retains the bound identity and memory');
 });
 

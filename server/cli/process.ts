@@ -20,9 +20,10 @@ export async function jsonCommand(binary: string, project: string, config: strin
   return parseRecord(Buffer.concat(out).toString());
 }
 
-export function startChat(binary: string, project: string, config: string, resume: string | null) {
+export function startChat(binary: string, project: string, config: string, resume: string | null, commandMapPort?:string) {
   const bypass = [process.env.no_proxy, process.env.NO_PROXY, '127.0.0.1', 'localhost', '::1'].filter(Boolean).join(',');
   const args = ['--config', config, 'chat', '--debug', '--output-format', 'jsonl'];
+  if(commandMapPort!==undefined)args.push('--command-map-port',commandMapPort);
   if (resume !== null) args.push('--resume', resume);
   // A foreground Ctrl-C goes to the server. The CLI sees EOF and can finish a running turn.
   return spawn(binary, args, {cwd:project, env:{...process.env, NO_PROXY:bypass, no_proxy:bypass}, detached:true, stdio:'pipe'});

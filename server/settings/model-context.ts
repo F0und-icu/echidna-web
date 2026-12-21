@@ -32,7 +32,7 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
   };
   const authority = role === 'commander'
     ? 'The user selects your own text/vision/media models and reasoning effort. Never change them through commands or files. '
-      + 'You select child Sessions within the user\'s constraints. Read command-context.json in your execution Project; '
+      + 'You select child Sessions within the user\'s constraints. For model setup, read command-context.json in your execution Project and '
       + 'append "help" to its exact argv and invoke run_command to read the current control method, even when your saved Agent methods are older. '
       + 'Do not overwrite persona or method files to refresh this interface. Design or inspect the child\'s persona and methods, then call worker.settings; '
       + 'use worker.models only for a catalog provider; call worker.configure with both returned revision and resourcesRevision; '

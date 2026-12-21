@@ -43,6 +43,8 @@ export interface MissionEvent {sequence:number; time:string; mission:string | nu
 export interface InboxMessage {
   id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string;
   graph?:{mission:string;item:string;outcome?:'claimed'|'unclaimed'|'interrupted';resolution?:string};
+  awaitingReport?:string;
+  reviews?:string[];
   attachment?:{path:string;name:string;kind:'image'|'audio'};
 }
 export interface GraphTask {item:string;ready:boolean;reason:string|null;dependencies:string[]}

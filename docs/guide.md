@@ -179,9 +179,10 @@ If a child’s default configuration cannot be synchronized, its error remains v
 
 The main Session plans a shared dependency graph, designs a small pool of child
 personas and methods, chooses their models, then publishes the nodes. Eligible
-children are woken to read and claim work from that single graph. Each claim
-executes one task and submits a report; the main Session's acceptance unlocks
-dependent nodes automatically. Children reuse their Sessions and memory without
+children use `task_claim` to take one reserved node directly. After checks they
+call `report_submit` and finish their turn. The main Session receives pending
+reports together, verifies the cited evidence and uses `report_review` for each
+decision. Acceptance unlocks dependent nodes. Children reuse their Sessions and memory without
 idle model polling or one manual dispatch message per node. The main model and
 effort remain your selection. [Protocol and diagrams →](task-graph.md)
 

@@ -51,7 +51,7 @@ export class Workbench {
   background:false|'idle'|'task'=false;
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
-      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory) {
+      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory,commandMapPort?:string) {
     this.events=new WorkspaceEvents(onChange);
     this.runtime = new Runtime(binary, project, config, archive, () => {
       this.advanceAgentReload();
@@ -59,7 +59,7 @@ export class Workbench {
       // Background deltas stay in this transcript. A foreground tab only
       // needs updates at input, completion and disconnection boundaries.
       if(!this.background||!this.runtime.turnInProgress||!this.runtime.acceptingCommands||this.runtime.ready)this.events.changed();
-    },history);
+    },history,commandMapPort);
     this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
     this.outputs = new CommandOutput(this.runtime.project);
     this.memory = this.configuredMemory(this.runtime.config);
