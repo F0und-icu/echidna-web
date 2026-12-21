@@ -102,10 +102,17 @@ The original download still serves the submitted snapshot.
 
 ## Continue a blocked attempt
 
-A child sends early counterevidence with `worker.send`. When a decision blocks
-all further work, it saves progress, calls `task.block` with the item and a
-specific question, and ends the turn in plain text. The host combines the
-question and missing-report notice. In `awaiting_report`, the same Session
+Include applicable user constraints, read-only inputs, outputs and scratch
+paths in each assignment. Keep control requests beside `command-context.json`
+in the execution Project. Encode multiline text with a JSON serializer.
+
+While work can continue, a child uses `worker.send` for counterevidence that
+affects active or queued work or needs an immediate decision. Routine results
+go directly to review via `report_submit`. When a decision blocks all further
+work, the child saves progress and uses only `task.block` with the item and a
+reason containing one question and its evidence location. It ends the turn
+in plain text. The host combines the question and missing-report notice.
+In `awaiting_report`, the same Session
 and exclusive resources stay reserved while the execution slot becomes free.
 
 Reply with `worker.send` including `worker`, `attempt` and `text`. The host

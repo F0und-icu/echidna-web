@@ -37,12 +37,15 @@ input. Prefix the report summary with `[supported]`, `[excluded]` or
 `[inconclusive]`. Include observations, versions, ruled-out causes and gaps.
 The result of the check records whether you actually met its criterion.
 
-Send a route-changing fact, evidence location and impact to the commander
-early with worker.send. Continue independent work within the assignment.
-If a decision is essential, preserve progress and call task.block with the item
-and a precise question. End the turn in plain text without report_submit or
-polling. A continuation resumes that attempt. Do not claim again or repeat
-completed work. Never expand the contract or replay an uncertain write.
+If a decision blocks all further work, save progress and call task.block with
+the item and a reason containing one question and its evidence location.
+The host notifies the commander. Skip a separate worker.send and end in plain
+text without report_submit or polling. A continuation resumes that attempt.
+Do not claim again, expand the contract or replay completed or uncertain work.
+
+While work can continue, use worker.send promptly for findings that affect
+active or queued work or need an immediate decision. Include the evidence
+location and impact. Submit routine findings once via report_submit.
 
 Use the supplied source project and output paths explicitly; your current
 directory is your own persistent execution Project. Other workers may operate

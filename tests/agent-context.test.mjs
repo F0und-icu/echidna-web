@@ -181,6 +181,19 @@ test('current graph guidance reaches retained mission identities without changin
   assert.deepEqual(data(worker).agent,binding,'graph guidance retains the bound identity and memory');
 });
 
+test('mission handoffs preserve user constraints and choose one notification path',()=>{
+  const commander=render(binding,'commander'),worker=render(binding,'worker');
+  assert.match(commander,/Carry applicable user constraints into each task.*read-only inputs, writable outputs and scratch paths/);
+  for(const guide of [commander,worker]) {
+    assert.match(guide,/control JSON beside command-context\.json.*JSON encoder for multiline values/);
+    assert.match(guide,/inspect_project covers only your execution Project.*absolute path.*run_command for SHA-256/);
+    assert.match(guide,/extract the relevant fields locally/);
+  }
+  assert.match(worker,/task\.block.*without a separate worker\.send/);
+  assert.match(worker,/worker\.send promptly.*active or queued work.*routine findings once via report_submit/);
+  assert.doesNotMatch(render(),/control JSON beside|worker\.send promptly|Carry applicable user constraints/);
+});
+
 test('proactive improvement retains evidence, task and model boundaries without mandatory reflection',()=>{
   for(const role of ['chat','commander','worker']) {
     const text=render(binding,role);
