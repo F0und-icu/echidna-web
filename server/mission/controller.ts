@@ -698,7 +698,7 @@ export class MissionControl {
       if(id===undefined)continue;
       const worker=this.worker(id);
       const wake=this.addMessage(id,wake=>'[Echidna graph wake; not a new operator instruction]\n'+JSON.stringify({wake,mission:item.mission,item:item.id,
-        instruction:'First call task_claim with this wake ID. This replaces older command-context, help, graph and claim-file steps. Only claimed:true grants work. Complete that attempt, call report_submit and end the turn. Otherwise stop without polling.'}),'host',{graph:{mission:item.mission,item:item.id}});
+        instruction:'First call task_claim with no arguments. The driver binds this wake. Skip older command-context, help, graph and claim-file steps. Only claimed:true grants work. Finish with report_submit alone. Otherwise briefly state the reason and stop without polling.'}),'host',{graph:{mission:item.mission,item:item.id}});
       try {
         if(!this.connections.get(id)?.runtime.active)await this.open(worker);
         this.scheduleRequested=true;

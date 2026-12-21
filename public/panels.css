@@ -202,8 +202,9 @@
 .picker-heading .icon,.picker-toolbar .icon { width:1.05rem; height:1.05rem; flex:none; }
 .picker-fields { min-height:0; }
 .composer-picker:is([data-role=text],[data-role=vision]) .picker-fields {
-  overflow:auto; scrollbar-width:thin; padding:.3rem; margin:-.3rem;
+  flex-grow:1; overflow:auto; scrollbar-width:thin; padding:.3rem; margin:-.3rem;
 }
+.composer-picker .picker-library .picker-models { flex-grow:1; }
 .picker-fields h4,.mission-model-options h4 { margin:0; padding:0 .25rem .4rem; font:600 .79rem/1.3 var(--sans); color:var(--muted); }
 .picker-fields>h4:first-child:has(+.picker-selected),.mission-model-options>h4:first-child:has(+.picker-selected) { display:none; }
 /* Let the form, results and effort controls share one column when the toolbar wraps. */

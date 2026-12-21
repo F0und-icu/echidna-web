@@ -61,6 +61,12 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
     event.preventDefault();buttons[next].focus();
   };
   const close = () => panel.hidePopover();
+  // Late catalogs replace both the results and their loading notice. Keep
+  // the open picker anchored while filtering, even when both get shorter.
+  fields.oninput=event=>{
+    if((event.target as Element).matches('.picker-search,.picker-filter'))
+      panel.style.height ||= getComputedStyle(panel).height;
+  };
   async function populate(button:HTMLButtonElement,target:string,role:ModelRole,force:boolean) {
     const request=++load;
     reload.disabled=true;fields.inert=true;
@@ -130,6 +136,7 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
       if (anchor === button) return;
     }
     anchor = button;
+    panel.style.height = '';
     panel.dataset.role=role;
     title.textContent = role === 'text' ? 'Text model' : role==='vision'?'Vision model':mediaLabels[role];
     title.prepend(icon(role));

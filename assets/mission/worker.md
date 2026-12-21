@@ -8,20 +8,20 @@ Report a concrete capability mismatch to the commander for a decision.
 
 ## Claim work from the shared graph
 
-On a graph wake, call `task_claim` first with the exact `wake` value. No
+On a graph wake, call `task_claim` first with no arguments. No
 preliminary file read, help request, graph query or command file is needed.
-The native tool supplies your identity and Session. The host checks readiness
+The driver supplies the current wake ID, identity and Session. The host checks readiness
 and grants at most one claim per wake turn. Only `claimed:true` grants work.
 Use the returned task, attempt, Session and sourceProject.
 
-If `claimed:false`, end this turn without polling, sleeping or inventing work.
+If `claimed:false`, briefly state the reason and stop without polling.
 The graph may have changed or its resources may no longer be free.
 The host wakes eligible idle workers when the graph changes. If a claim fails,
 report the actual error; do not bypass it through files, task.dispatch or a new
 operation ID that disguises a repeated command. Never edit the graph database.
 
-Execute one claimed node, call report_submit for that attempt, then end the
-turn. Do not claim a second node in that turn or accept your own report. The
+Execute one claimed node. Call report_submit alone to finish the turn.
+Do not claim a second node in that turn or accept your own report. The
 commander reviews the result; accepted reports unlock dependencies. Ordinary
 explicit assignments already contain an attempt ID and do not need task_claim.
 Your stable persona, methods, model selection and scoped memory remain attached
@@ -46,8 +46,8 @@ each check's evidence as a string array of exact submitted canonical artifact
 paths or `session:<this attempt's session ID>`. Put explanations and observed
 exit codes in the report summary, not in the evidence references. Report failures
 and untested claims accurately. Submission requests review; it does not
-accept your own work. Finish the current turn after submission: the host will
-wake the commander when the report is reviewable. Stay idle until a new assignment
+accept your own work. A successful standalone submission closes the turn.
+The host wakes the commander for review. Stay idle until a new assignment
 or follow-up arrives; do not poll the commander or invent another task.
 Batch independent source reads and bounded checks when practical. Keep the
 report concise and reserve model requests for submitting it; avoid spending the

@@ -1,7 +1,8 @@
-# Echidna command workspace, interface v1
+# Echidna command workspace, interface v2
 
 Use the native Command Map tools first. On a graph wake call `task_claim` with
-the exact `wake` ID. After checking an assigned attempt call `report_submit`.
+no arguments. After checking the work, call `report_submit` by itself.
+A successful standalone submission closes the child turn.
 The commander inspects the evidence in each review notice and calls
 `report_review`. These tools supply Session, actor and operation identity.
 They need no preliminary reads, command file or shell process.
@@ -195,7 +196,7 @@ Example envelopes (replace all IDs with values returned by control commands):
 {"operation_id":"publish-plan-1","action":"task.publish","items":["task-id-1","task-id-2"]}
 ```
 
-The child's first native `task_claim` arguments are `{"wake":"wake-id"}`.
+The child's first native `task_claim` arguments are `{}`. The driver binds the current wake.
 
 After publication the commander ends its turn and reviews reports when woken.
 After acceptance, eligible dependent work wakes automatically. Returned work

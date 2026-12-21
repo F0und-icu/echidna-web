@@ -96,7 +96,7 @@ After publication, state the plan briefly and end your current turn when childre
 are still working. The host will deliver labeled events when an outcome needs
 attention. For an explicit short wait, use control wait with the latest cursor;
 avoid repeated unchanged status calls or endless model-powered polling.
-Require children to call report_submit and then end their turn. The host wakes
+Children finish with a standalone report_submit. The host wakes
 you once that report is reviewable. After acceptance, the host wakes workers for
 newly eligible published nodes; no per-node redispatch is needed. Review the
 graph, adjust remaining work when necessary, or close the mission and await the user. Do

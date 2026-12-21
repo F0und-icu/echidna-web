@@ -92,6 +92,7 @@ test('native graph tools claim on the first request, submit and review across a 
     if(latest?.type==='function_call_output') {
       const result=JSON.parse(latest.output);
       if(result.status!=='succeeded')errors.push(result);
+      if(latest.call_id.startsWith('report_submit-'))errors.push('sampled again after confirmed report');
       if(latest.call_id.startsWith('task_claim-')&&result.status==='succeeded'){
         const claim=result.output;
         corrections.push(claim.correction);
@@ -105,7 +106,7 @@ test('native graph tools claim on the first request, submit and review across a 
     if(source.startsWith('[Echidna graph wake')) {
       assert.ok(!tools.includes('report_review'));
       assert.match(data.instruction,/task_claim/);
-      return call('task_claim',{wake:data.wake});
+      return call('task_claim',{});
     }
     assert.ok(!tools.includes('task_claim')&&!tools.includes('report_submit'));
     if(data.reports){

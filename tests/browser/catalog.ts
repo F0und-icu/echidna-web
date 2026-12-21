@@ -73,15 +73,17 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       await picker.getByRole('status').filter({hasText:'__proto__ · Reading models…'}).waitFor();
       const high=picker.getByRole('button',{name:'High',exact:true});
       assert.ok(await high.isEnabled(),'a slow connection does not block a loaded model or its reasoning levels');
+      const providers=picker.getByRole('combobox',{name:'Filter by connection'});
+      await picker.evaluate(dialog=>Promise.all(dialog.getAnimations().map(animation=>animation.finished)));
+      const toolbar=(await providers.boundingBox())!;
       await search.fill('companion');
       await high.focus();releaseCompanion();
       await picker.getByRole('button',{name:'companion-only · __proto__',exact:true}).waitFor();
       assert.ok(await high.evaluate(button=>button===document.activeElement),'later connections preserve keyboard focus');
       assert.equal(await search.inputValue(),'companion','the pending directory retains the active query');
       assert.equal(await picker.locator('.picker-models .picker-choice').count(),1);
+      assert.ok(Math.abs((await providers.boundingBox())!.y-toolbar.y)<1,'a late catalog preserves the filtered toolbar position');
       await search.fill('');
-      const providers=picker.getByRole('combobox',{name:'Filter by connection'});
-      const toolbar=(await providers.boundingBox())!;
       const customPicker=await providers.evaluate(()=>CSS.supports('appearance','base-select'));
       const compactLabel=()=>providers.evaluate((el:HTMLSelectElement)=>{
         const trigger=el.getBoundingClientRect(),range=new Range();

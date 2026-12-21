@@ -60,7 +60,7 @@ sequenceDiagram
     participant Store as MissionStore
     participant Main as Main Session
     Host->>Child: Work available with a unique wake ID
-    Child->>Host: task_claim(wake)
+    Child->>Host: task_claim() with the driver-bound wake
     Host->>Store: Commit owner, wake outcome, attempt and configuration
     Host-->>Child: claimed + task + attempt, or no claim
     Child->>Child: Execute and verify one node
@@ -77,12 +77,15 @@ gets `task_claim` and `report_submit`. The commander gets `report_review`.
 The native tools bind the acting identity, Session and operation ID. The
 existing control CLI remains available for planning and inspection.
 
-Use `task_claim` with `{"wake":"<current wake ID>"}` as the first tool call.
+Use `task_claim` with `{}` as the first tool call. The native driver binds
+the ID from the current wake, so a reused Session cannot copy an older ID.
 The host resolves the reserved node and checks the active turn, worker,
 dependencies, exclusive resources and parallelism. The child starts work only
 on `claimed:true`. A refused claim ends the turn without polling. A new attempt
 after a return receives the prior correction. After checking the work, submit
-the report with its exact attempt ID and end the turn.
+the report with its exact attempt ID as a standalone tool call. Success
+closes that turn at the recorded receipt and paired result. A failed
+submission remains visible for correction.
 
 The completed child boundary queues a notice with criteria, check results,
 limitations, Session and cited artifact paths and hashes. The count includes
