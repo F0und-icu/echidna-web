@@ -173,7 +173,20 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       for(const provider of media.providers)provider.default_mappings.image='image-map';
 
       await page.setViewportSize({width:390,height:640});if(entrance==='chat')await page.getByRole('button',{name:'Expand Conversation',exact:true}).click();
+      // Measure the first populated layout before ResizeObserver can mask an overlap.
+      const firstLayout=await picker.evaluateHandle(panel=>{
+        const sample={bottom:NaN};
+        const observer=new MutationObserver(()=>{
+          if(!panel.matches(':popover-open')||!panel.querySelector('[data-media-form=dedicated]'))return;
+          sample.bottom=panel.getBoundingClientRect().bottom;
+          observer.disconnect();
+        });
+        observer.observe(panel,{childList:true,subtree:true});
+        return sample;
+      });
       await open('image');const bounds=(await picker.boundingBox())!,controls=(await composer.locator('.composer-options').boundingBox())!;
+      const {bottom}=await firstLayout.jsonValue();await firstLayout.dispose();
+      assert.ok(bottom<=controls.y,JSON.stringify({entrance,bottom,controls}));
       assert.match(await imageButton.innerText(),/Images/);assert.equal(await imageButton.getAttribute('title'),'Images · Text model');
       await picker.getByText('Using text model · fixture-text',{exact:true}).waitFor();
       assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=390&&bounds.y+bounds.height<=640,JSON.stringify(bounds));

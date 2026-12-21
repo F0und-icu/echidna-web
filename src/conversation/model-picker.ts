@@ -28,13 +28,13 @@ export function setupModelPicker(root: HTMLElement, busy: (value:boolean,target:
     if (!panel.matches(':popover-open') || !anchor) return;
     // Keep every model/display control reachable when the composer wraps on mobile.
     const rect = (anchor.closest('.composer-options') ?? anchor).getBoundingClientRect();
-    // offsetHeight rounds to whole pixels. A rounded-up height would make a full
-    // menu miss the 8px top margin and incorrectly move over its own controls.
-    panel.style.maxHeight = Math.max(0, Math.floor(Math.max(rect.top, innerHeight - rect.bottom)) - 16) + 'px';
-    const height = panel.offsetHeight, width = panel.offsetWidth;
-    const above = rect.top - height - 8;
+    // Anchor the near edge so asynchronous content grows away from the controls.
+    const width = panel.offsetWidth, below = innerHeight - rect.bottom;
+    const above = rect.top >= below;
+    panel.style.maxHeight = Math.max(0, Math.max(rect.top, below) - 16) + 'px';
     panel.style.left = Math.max(8, Math.min(rect.left, innerWidth - width - 8)) + 'px';
-    panel.style.top = (above >= 8 ? above : Math.max(8, Math.min(rect.bottom + 8, innerHeight - height - 8))) + 'px';
+    panel.style.top = above ? '' : rect.bottom + 8 + 'px';
+    panel.style.bottom = above ? innerHeight - rect.top + 8 + 'px' : '';
   }
   new ResizeObserver(position).observe(panel);
   window.addEventListener('resize', position);

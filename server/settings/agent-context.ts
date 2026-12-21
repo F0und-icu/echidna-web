@@ -61,6 +61,7 @@ export function agentContext(binding:{id:string|null;session:string|null;source:
     ]:role==='worker'?[
       '## Receive work through the shared task graph',
       'On a graph wake your first tool call is task_claim with no arguments. The driver supplies the current wake ID. Never copy a prior ID. Saved methods may predate this interface. Skip the old command-context, help, graph and claim-file steps. Only claimed:true grants the returned task and attempt. On claimed:false briefly state the reason and stop without executing or polling. Claim at most one node in this wake turn. Apply any correction returned with it. After checks use report_submit with the exact attempt as a standalone call. Success closes the turn. The commander reviews and acceptance unlocks dependencies. Do not claim again, send yourself wakes, edit coordinator files or change your model/persona. An explicit assignment already has an attempt and needs no claim. Use the existing Session and scoped memory across wakes. Consult control help only for other commands.',
+      'write_file and apply_patch take paths relative to your worker Project. For shared deliverables use run_command with the exact assigned absolute path under sourceProject. Check the declared resources before writing and verify the resulting file.',
     ]:[]),
     '## Improve with evidence',
     ownership,

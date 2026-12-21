@@ -167,6 +167,8 @@ test('current graph guidance reaches retained mission identities without changin
   assert.match(commander,/Your own model and effort remain user-owned/);
   assert.match(worker,/Only claimed:true grants the returned task and attempt/);
   assert.match(worker,/first tool call is task_claim with no arguments/);
+  assert.match(worker,/write_file and apply_patch take paths relative to your worker Project/);
+  assert.match(worker,/run_command with the exact assigned absolute path under sourceProject/);
   assert.match(worker,/report_submit with the exact attempt as a standalone call\. Success closes the turn/);
   assert.doesNotMatch(worker,/then graph --mission|Call task\.claim/);
   assert.match(worker,/Claim at most one node in this wake turn/);

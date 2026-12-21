@@ -85,7 +85,9 @@ test('native graph tools claim on the first request, submit and review across a 
     const tools=wire.tools.map(tool=>tool.name);
     const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user'&&item.content?.some(part=>/Echidna (?:mission|graph)|\[Echidna host/.test(part.text??'')));
     const call=(name,args)=>{
-      assert.ok(tools.includes(name),name+' missing from actual model tools');
+      const tool=wire.tools.find(tool=>tool.name===name);
+      assert.ok(tool,name+' missing from actual model tools');
+      assert.ok(!Object.hasOwn(tool.parameters.properties,'execution'),name+' is single-use');
       actions.push(name);
       return [{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
     };
