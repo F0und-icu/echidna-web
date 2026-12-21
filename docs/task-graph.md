@@ -51,6 +51,77 @@ configuration, usage and report references belong to the existing Attempt.
 The user's main model and effort remain independent and user-owned. The main
 Session retains responsibility for child configuration and source instructions.
 
+## Planning when a result can change the route
+
+Publish routine work immediately. For a question that changes the next action,
+set `task.create.question`. Specify a reproducible comparison, the evidence
+path, possible actions and the stopping point. Start with one or two independent
+questions alongside work that both routes need. Reuse completed checks. If
+results conflict, compare the same version under one independent control.
+Record what remains unknown when the evidence cannot distinguish the options.
+
+For an exploration, prefix the report summary with `[supported]`, `[excluded]`
+or `[inconclusive]`. A diagnostic criterion may be met by ruling something out.
+The prefix is for display. Unperformed or failed checks still use `not_run` or
+`failed`. Only the commander can judge whether the observations warrant a route.
+
+Keep conditional work in drafts or create it when needed. List every question
+that affects it as a direct dependency. Both pooled `task.publish` and assigned
+`task.dispatch` require one decision covering exactly those accepted reports.
+The example below uses placeholder IDs.
+
+```json
+{
+  "action": "task.publish",
+  "operation_id": "choose-filter",
+  "items": ["filter-repair"],
+  "decision": {
+    "reports": ["source-check", "filter-reproduction"],
+    "reason": "The input rows are intact. Only the filter loses the empty owner."
+  }
+}
+```
+
+The host validates the entire batch and records the decision and publication
+together. An ordinary dependency can still be pending at publication. Wake and
+claim both check readiness. A new finding can hold queued nodes via `task.block`.
+If the contract changes, settle any execution, cancel the superseded work and
+replace affected drafts. Cancellation never satisfies a dependency.
+
+List a direct dependency's canonical artifact path as an individual read-only
+input to bind the check to that report and hash. A writer declares the path
+or its directory as a resource instead. When multiple accepted dependencies
+supplied the same path, the most recently submitted report supplies its hash.
+Review checks that version against the actual file.
+
+At `mission.finish`, each referenced path needs an accepted report for the
+current file. Recheck every accepted task that consumed a superseded version.
+List the old check and the current producer as direct dependencies and the
+canonical path as a read-only input. Cite the producer and all the rechecks.
+The original download still serves the submitted snapshot.
+
+## Continue a blocked attempt
+
+A child sends early counterevidence with `worker.send`. When a decision blocks
+all further work, it saves progress, calls `task.block` with the item and a
+specific question, and ends the turn in plain text. The host combines the
+question and missing-report notice. In `awaiting_report`, the same Session
+and exclusive resources stay reserved while the execution slot becomes free.
+
+Reply with `worker.send` including `worker`, `attempt` and `text`. The host
+checks the Session, attempt, turn boundary, active work and reserved wakes.
+It resumes eligible replies before new work. Control and operator inputs keep
+priority. A stale queued reply is withdrawn with a recorded reason. Unconfirmed
+delivery requires inspection. Explicit mission resume can reopen a waiting
+Session for a reply that was never sent.
+
+When a task has a specific deadline for its first result, supply a positive
+integer `checkpoint_seconds` up to 2147483 on creation. A single reminder is
+eligible if no work tool result has been recorded by that point. A claim alone
+does not count. Observed results survive blocked turns and continuations.
+Activity and results are visible without periodic model calls.
+Silence cannot fail a task, cancel a running tool or trigger a replay.
+
 ## Child procedure
 
 ```mermaid
@@ -90,7 +161,9 @@ submission remains visible for correction.
 The completed child boundary queues a notice with criteria, check results,
 limitations, Session and cited artifact paths and hashes. The count includes
 all attachments. Use the graph to inspect additional attachments. The host
-combines adjacent notices while delivery is pending. An earlier decision
+combines adjacent notices while delivery is pending. Reports that clear more
+dependencies come first, followed by those enabling route choices. Each
+retains its own review. An earlier decision
 retires only the matching pending report. Sent and uncertain deliveries,
 agent messages and user inputs retain their original records. Each decision
 requires a review. Acceptance rechecks every result and all artifact bytes
@@ -116,6 +189,11 @@ before releasing dependent work. A return requires explicit republication.
   process-release guards continue to apply to pooled workers.
 
 ## Interface
+
+The map marks exploration findings and pending decisions. Choose a diamond
+link to see the reason and navigate to the supporting reports. The task view
+shows the last tool receipt, checkpoint and declared input versions when
+available. Adding a branch preserves the current camera and selection.
 
 The existing Task Map is the graph workspace: readable task cards sit in
 dependency-depth lanes beside the main Session, report and memory shapes. Each

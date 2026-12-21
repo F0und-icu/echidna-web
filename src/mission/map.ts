@@ -1,4 +1,4 @@
-import type {Mission,MissionSnapshot,WorkItem} from '../../shared/mission.js';
+import type {GraphTask,Mission,MissionSnapshot,Report,WorkerView,WorkItem} from '../../shared/mission.js';
 import {icon,node,readable as label,fadeInPanels} from '../dom.js';
 import {workerStatus} from './session-picker.js';
 
@@ -6,7 +6,7 @@ export type MapSelection={kind:'commander'|'worker'|'task'|'report'|'memory';id:
 type Point={x:number;y:number};
 type MapNode=Point&{kind:Exclude<MapSelection['kind'],'worker'>;id:string;key:string;label:string;subtitle:string;state:string;width:number;height:number;
   phase?:string;owner?:string;reason?:string;evidence?:string;report?:string};
-type Edge={from:string;to:string;kind:'command'|'dependency'|'report'|'memory';active:boolean};
+type Edge={from:string;to:string;kind:'command'|'dependency'|'report'|'memory';active:boolean;route?:'pending'|'chosen'};
 type Lane={depth:number;count:number;x:number};
 type Relation='selected'|'upstream'|'downstream'|'owned'|'eligible';
 const ns='http://www.w3.org/2000/svg',cardWidth=284,cardHeight=190,firstRow=165;
@@ -26,6 +26,25 @@ function lines(value:string,width=32,count=3) {
 }
 const short=(value:string,width=36)=>lines(value,width,1)[0]??'';
 const countLabel=(count:number,one:string,many=one+'s')=>count+' '+(count===1?one:many);
+
+export function taskSignal(task:WorkItem,ready?:GraphTask,report?:Report) {
+  if(task.state==='unknown')return {status:'Verify outcome',detail:'Inspect the Session and effects before continuing.'};
+  if(task.state==='awaiting_report')return {status:'Needs reply',detail:task.blocker??'Resume this attempt to finish the report.'};
+  if(task.blocker&&['queued','running'].includes(task.state))return {status:'Blocked',detail:task.blocker};
+  if(ready?.waitingDecision)return {status:'Awaiting decision',detail:'Choose a route from accepted findings.'};
+  if(task.state==='review'&&ready?.impact) {
+    const {unlocks,choices}=ready.impact;
+    const impact=[unlocks.length?'Clears '+countLabel(unlocks.length,'dependency','dependencies'):'',
+      choices.length?countLabel(choices.length,'route')+' to decide':''].filter(Boolean);
+    if(impact.length)return {status:'In review',detail:impact.join(' · ')};
+  }
+  if(task.question&&task.state==='accepted'&&report?.conclusion)return {status:label(report.conclusion),detail:task.question};
+  if(task.question&&task.state==='running')return {status:'Exploring',detail:task.question};
+}
+
+export function activityLabel(worker:WorkerView) {
+  return (worker.activityTime?new Date(worker.activityTime).toLocaleTimeString([], {hour12:false})+' · ':'')+worker.activity;
+}
 
 export function mapContours(id:string) {
   // Stationary contour lines frame the moving paper grid without competing with routes.
@@ -76,9 +95,13 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   pattern.append(svg('circle',{cx:1,cy:1,r:1,fill:'#799e924f'}));defs.append(pattern);
   const marker=svg('marker',{id:'mission-arrow',viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});
   marker.append(svg('path',{d:'M 1 1 L 9 5 L 1 9',fill:'none',stroke:'context-stroke','stroke-width':1.6}));defs.append(marker);
+  const fork=svg('marker',{id:'mission-fork',viewBox:'0 0 16 16',refX:13,refY:8,markerUnits:'userSpaceOnUse',markerWidth:20,markerHeight:20,orient:'auto'});
+  fork.append(svg('path',{d:'M 1 8 8 1 15 8 8 15 Z',fill:'#fffaf0',stroke:'context-stroke','stroke-width':1.6}));defs.append(fork);
   const world=svg('g',{class:'mission-world'}),grid=svg('rect',{x:-10000,y:-10000,width:200000,height:200000,fill:'url(#mission-grid)'});
   const territories=svg('g',{class:'mission-territories'}),edges=svg('g',{class:'mission-edges',id:'mission-routes'}),nodes=svg('g',{class:'mission-nodes'});
-  world.append(grid,territories,edges,nodes);canvas.append(defs,mapContours('mission-contour'),world);
+  // Keep a finger-sized target at overview zoom without widening the drawn routes.
+  const targets=svg('g',{'aria-hidden':'true',fill:'none',stroke:'transparent','stroke-width':24,cursor:'pointer'});
+  world.append(grid,territories,targets,edges,nodes);canvas.append(defs,mapContours('mission-contour'),world);
   const mini=svg('svg',{class:'mission-minimap','aria-label':'Map overview. Click or drag to pan.',role:'img'}),miniNodes=svg('g'),viewport=svg('rect',{class:'mission-map-window'});
   mini.append(svg('use',{href:'#mission-routes'}),miniNodes,viewport);stage.append(canvas,mini,taskList);
   const footer=node('div','mission-map-footer'),context=node('span','mission-map-context'),help=node('span','mission-map-help','Drag to pan · 0 fit · F active');
@@ -254,7 +277,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     matches=query?graph.filter(item=>{
       if(item.kind!=='task'||(!taskList.hidden&&filter!=='all'&&filter!==item.phase))return false;
       const task=taskLookup.get(item.id)!;
-      return [task.id,task.title,task.objective,task.worker?item.owner:''].join(' ').toLocaleLowerCase().includes(query);
+      return [task.id,task.title,task.objective,task.question,task.decisions?.at(-1)?.reason,task.worker?item.owner:''].join(' ').toLocaleLowerCase().includes(query);
     }):[];
     if(matchIndex>=matches.length)matchIndex=-1;
     searchCount.textContent=query?(matchIndex>=0?`${Math.min(matchIndex+1,matches.length)} / ${matches.length}`:`${matches.length} matches`):'';nextMatch.disabled=!matches.length;
@@ -307,9 +330,9 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     });
     highlight();
   }
-  function draw(){
+  function draw(entering?:Set<string>){
     const focused=nodes.contains(document.activeElement)?(document.activeElement as SVGGElement).dataset.key:undefined;
-    territories.replaceChildren();edges.replaceChildren();nodes.replaceChildren();miniNodes.replaceChildren();
+    territories.replaceChildren();targets.replaceChildren();edges.replaceChildren();nodes.replaceChildren();miniNodes.replaceChildren();
     lookup.clear();
     for(const item of graph)lookup.set(item.key,item);
     progress.replaceChildren();const totals:string[]=[];
@@ -324,14 +347,26 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       territories.append(group);
     }
     for(const edge of links){
-      const path=svg('path',{d:connection(edge),'data-kind':edge.kind,'data-active':String(edge.active),'data-from':edge.from,'data-to':edge.to});
-      if(edge.kind!=='memory')path.setAttribute('marker-end','url(#mission-arrow)');
+      const d=connection(edge),path=svg('path',{d,'data-kind':edge.kind,'data-active':String(edge.active),'data-from':edge.from,'data-to':edge.to});
+      if(edge.kind!=='memory')path.setAttribute('marker-end',edge.route?'url(#mission-fork)':'url(#mission-arrow)');
+      if(edge.route) {
+        const target=lookup.get(edge.to)!,title=svg('title');
+        title.textContent=(edge.route==='pending'?'Awaiting decision':'Route decision')+' · '+target.label;
+        path.append(title);path.dataset.route=edge.route;path.setAttribute('role','button');path.setAttribute('tabindex','0');
+        path.setAttribute('aria-label',title.textContent);
+        const hit=svg('path',{d,'data-edge':edges.childElementCount,'vector-effect':'non-scaling-stroke'});
+        targets.append(hit);
+        path.onpointerdown=hit.onpointerdown=event=>event.stopPropagation();
+        path.onclick=hit.onclick=()=>onSelect(target);
+        path.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onSelect(target);}};
+      }
       edges.append(path);
     }
     for(const item of graph){
       const p=point(item),group=svg('g',{transform:`translate(${p.x} ${p.y})`,class:'mission-map-node'+(item.kind==='task'?' mission-task':''),tabindex:0,role:'button',
         'aria-label':[item.kind+': '+item.label,item.subtitle,item.owner,item.reason,item.evidence].filter(Boolean).join(' · '),'data-kind':item.kind,'data-state':item.state,'data-key':item.key});
       if(item.kind==='task')group.dataset.task=item.id;if(item.phase)group.dataset.phase=item.phase;
+      if(entering?.has(item.id)&&item.kind==='task')group.classList.add('is-new');
       const title=svg('title');title.textContent=[item.label,item.subtitle,item.owner,item.reason,item.evidence].filter(Boolean).join('\n');group.append(title);
       if(item.kind==='task')drawTask(item,group);
       else{
@@ -407,7 +442,9 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     positions.set(id,{x,y});
     for(const layer of [nodes,miniNodes])layer.children[index].setAttribute('transform',`translate(${x} ${y})`);
     links.forEach((edge,i)=>{
-      if(edge.from===id||edge.to===id)edges.children[i].setAttribute('d',connection(edge));
+      if(edge.from!==id&&edge.to!==id)return;
+      const d=connection(edge);edges.children[i].setAttribute('d',d);
+      if(edge.route)targets.querySelector('[data-edge="'+i+'"]')!.setAttribute('d',d);
     });
   };
   canvas.onpointerup=canvas.onpointercancel=event=>{
@@ -467,22 +504,28 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     for(const task of tasks)rank(task.id);
     const commander=workers.get(mission.commander)!,status=workerStatus(commander);
     const waking=new Map(data.graph?.workers.filter(worker=>worker.state==='waking').map(worker=>[worker.item,worker]));
-    const rows=new Map<number,number>();
+    const rows=new Map<number,Set<number>>(),placed=new Map<string,number>();
     for(const task of tasks){
-      const depth=ranks.get(task.id)!,row=rows.get(depth)??0;rows.set(depth,row+1);
+      const depth=ranks.get(task.id)!,taken=rows.get(depth)??new Set<number>();
+      const parent=task.dependencies.find(id=>taskLookup.get(id)!.question);
+      let row=parent?placed.get(parent)??0:0;
+      if(taken.has(row)){row=0;while(taken.has(row))row++;}
+      taken.add(row);rows.set(depth,taken);placed.set(task.id,row);
       const x=400+depth*410,y=firstRow+row*248,attempt=attempts.get(task.id),report=attempt?.report?reports.get(attempt.report):undefined;
       const ready=readiness.get(task.id),owner=task.worker?workers.get(task.worker):undefined,wake=waking.get(task.id);
       const phase=task.state==='queued'?(ready?.ready&&!wake?'ready':'waiting'):task.state==='running'?'running':['review','awaiting_report'].includes(task.state)?'review':['failed','unknown'].includes(task.state)?'attention':task.state==='accepted'?'done':'cancelled';
-      const subtitle=wake?'Wake pending':ready?.ready?(task.eligibleWorkers?'Ready to claim':'Ready to dispatch'):task.blocker?'Blocked':task.state==='queued'&&!task.dispatched?'Draft':task.state==='queued'&&ready?'Waiting':label(task.state);
-      const reason=wake?'Waking '+workers.get(wake.worker)!.name+'; claim pending':ready?.ready?'Dependencies accepted · available':ready?.reason??task.blocker??(task.dependencies.length?countLabel(task.dependencies.length,'dependency','dependencies'):label(task.state));
+      const signal=taskSignal(task,ready,report);
+      const subtitle=signal?.status??(wake?'Wake pending':ready?.ready?(task.eligibleWorkers?'Ready to claim':'Ready to dispatch'):task.state==='queued'&&!task.dispatched?'Draft':task.state==='queued'&&ready?'Waiting':label(task.state));
+      const reason=signal?.detail??task.question??(wake?'Waking '+workers.get(wake.worker)!.name+' · claim pending':ready?.ready?'Dependencies accepted · available':ready?.reason??label(task.state));
       const ownerLabel=owner?owner.name:task.eligibleWorkers?.length?'Unclaimed · '+task.eligibleWorkers.length+' eligible Sessions':'Unclaimed';
       const evidence=report?`${report.checks.filter(check=>check.result==='passed').length}/${countLabel(report.checks.length,'report check')} passed · ${report.decision}`:`${countLabel(task.acceptance.length,'acceptance criterion','acceptance criteria')} · no report`;
       graph.push({key:key('task',task.id),kind:'task',id:task.id,x,y,label:task.title,subtitle,state:task.state,width:cardWidth,height:cardHeight,phase,owner:ownerLabel,reason,evidence,report:report?.id});
       if(!task.dependencies.length)links.push({from:key('commander',commander.id),to:key('task',task.id),kind:'command',active:task.state==='running'});
-      for(const dependency of task.dependencies)links.push({from:key('task',dependency),to:key('task',task.id),kind:'dependency',active:task.state==='running'});
+      for(const dependency of task.dependencies)links.push({from:key('task',dependency),to:key('task',task.id),kind:'dependency',active:task.state==='running',
+        route:ready?.waitingDecision?.includes(dependency)?'pending':taskLookup.get(dependency)!.question&&task.decisions?.length?'chosen':undefined});
       if(report){graph.push({key:key('report',report.id),kind:'report',id:report.id,x:x+197,y:y+4,label:'Report',subtitle:label(report.decision),state:report.decision,width:46,height:62});links.push({from:key('task',task.id),to:key('report',report.id),kind:'report',active:false});}
     }
-    for(const [depth,count] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count,x:258+depth*410});
+    for(const [depth,taken] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count:taken.size,x:258+depth*410});
     graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.state==='completed'?'Mission complete':label(status),state:status,width:128,height:146},
       {key:key('memory',commander.id),kind:'memory',id:commander.id,x:100,y:365,label:'Command memory',subtitle:data.lessons.filter(lesson=>lesson.worker===commander.id).length+' sourced lessons',state:'ready',width:54,height:52});
     links.push({from:key('commander',commander.id),to:key('memory',commander.id),kind:'memory',active:false});
@@ -497,11 +540,20 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
         description.textContent=`${accepted} / ${tasks.length} accepted`;
         dial.style.setProperty('--progress',(tasks.length?accepted/tasks.length:0)+'turn');
         graphRevision=revision;
-        draw();
-        if(viewMode==='overview')fit();
+        const entering=new Set(tasks.filter(task=>!needsView&&!lookup.has(key('task',task.id))).map(task=>task.id));
+        draw(entering);
+        if(viewMode==='overview'&&!entering.size)fit();
+        else if(entering.size)viewMode='manual';
       }else markSelection();
       selectionRevision=focus;
     }else if(search.value)highlight();
+    // Stream activity into the existing cards without rebuilding SVG or restarting routes.
+    graph.forEach((item,index)=>{
+      if(item.kind!=='task'||item.state!=='running')return;
+      const worker=workers.get(taskLookup.get(item.id)!.worker!)!;
+      const current=activityLabel(worker),line=nodes.children[index].querySelector('.mission-task-evidence')!;
+      line.textContent=short(current,32);line.setAttribute('aria-label',current);
+    });
     if(needsView)requestAnimationFrame(initialView);
 
     // Keep pointer targets, keyboard focus and scroll through unrelated updates.

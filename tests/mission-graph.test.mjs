@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {readFile,writeFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -29,7 +29,7 @@ fs.writeFileSync('last-claim.json',JSON.stringify(claim));
 console.log(command({action:'report.submit',attempt:claim.attempt,summary:'Verified the claimed graph task.',artifacts:[artifact],limitations:[],
 checks:claim.task.acceptance.map(criterion=>({criterion,result:'passed',evidence:[artifact]}))}));`;
 
-async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClaim=false,omit=false,failWake=false,parallelism=2,drive}={}) {
+async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClaim=false,omit=false,failWake=false,parallelism=2,drive,observeSelection}={}) {
   let release,held=false;
   const heldTurn=new Promise(resolve=>{release=resolve;});
   const workbenches=new Set(),send=Workbench.prototype.send;
@@ -40,7 +40,7 @@ async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClai
   };
   t.after(()=>{Workbench.prototype.send=send;});
   const events=async(wire,n)=>{
-    if(!wire.tools?.length)return demoEvents(wire,n);
+    if(!wire.tools?.length){observeSelection?.(wire);return demoEvents(wire,n);}
     if(drive)return drive(wire,n);
     const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user'&&item.content?.some(part=>/Echidna (?:mission|graph)|\[Echidna host/.test(part.text??'')));
     if(latest?.type==='function_call_output') {
@@ -141,6 +141,104 @@ test('native graph tools claim on the first request, submit and review across a 
     assert.deepEqual(notice.checks,report.checks);assert.deepEqual(notice.limitations,report.limitations);
     assert.equal(notice.session,board.attempts[i].session);assert.ok(board.attempts[i].ended);
   }
+});
+
+test('a blocked native exploration continues once with its original claim and excludes a hypothesis',options,async t=>{
+  const actions=[],views=[],suffix='CORE-END-命令地图';
+  let claim;
+  const drive=(wire,n)=>{
+    const call=(name,args)=>{
+      actions.push(name);
+      return [{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
+    };
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user'&&item.content?.some(part=>part.text?.includes('[Echidna ')));
+    if(latest?.type==='function_call_output'){
+      const result=JSON.parse(latest.output);
+      assert.equal(result.status,'succeeded',latest.output);
+      if(latest.call_id.startsWith('task_claim-')){
+        claim=result.output;
+        assert.equal(claim.task.question,'Is the input missing?');
+        return call('run_command',{argv:[process.execPath,'-e',script({},`console.log(command({action:'task.block',item:'${claim.task.id}',reason:'Which temporary directory can I use?'}));`)]});
+      }
+      if(latest.call_id.startsWith('run_command-'))return answer(n,'The source is intact. Waiting for a scratch directory.');
+      assert.fail('No additional sampling after a standalone report.');
+    }
+    const body=JSON.stringify(latest);
+    if(body?.includes('[Echidna graph wake'))return call('task_claim',{});
+    if(body?.includes('[Echidna continuation')){
+      assert.ok(body.includes(claim.attempt));
+      return call('report_submit',{attempt:claim.attempt,summary:'[excluded] Original input contains the row.',artifacts:[],limitations:[],
+        checks:[{criterion:'Result checked',result:'passed',evidence:['session:'+claim.session]}]});
+    }
+    return answer(n,'Waiting for a decision.');
+  };
+  const f=await fixture(t,{drive,parallelism:1,observeSelection:wire=>{
+    const input=wire.input.flatMap(row=>row.content??[]).find(part=>part.text?.startsWith('TASK_CONTEXT_CANDIDATES_V1\n'));
+    if(input)views.push(JSON.parse(input.text.split('\n')[1]));
+  }});
+  const worker=await f.worker('explorer'),dir=join(worker.project,'.echidna','memory','agents',worker.id);
+  await mkdir(dir,{recursive:true});
+  await writeFile(join(dir,'core.md'),'# Prior observations\n'+'x'.repeat(1550)+suffix);
+  const task=await f.task(['explorer'],{question:'Is the input missing?',checkpoint_seconds:90,resources:[join(f.demo.project,'scratch')]});
+  const draft=await f.task(['explorer'],{dependencies:[task.id]});
+  await f.command({action:'task.publish',items:[task.id]});
+  const waiting=await f.until(s=>s.items[0].state==='awaiting_report');
+  assert.equal(waiting.items[0].blocker,'Which temporary directory can I use?');
+  assert.equal(waiting.attempts[0].checkpoint.receipt?.name,'run_command');
+  assert.equal(waiting.reports.length,0);
+  assert.equal(waiting.inbox.filter(m=>m.awaitingReport===claim.attempt).length,1);
+  await f.command({action:'mission.pause',mission:f.mission.id});
+  const reply=await f.command({action:'worker.send',actor:'commander',worker:'explorer',attempt:claim.attempt,text:'Use the assigned scratch directory.'});
+  await f.restart();
+  const paused=await f.board();
+  assert.equal(paused.inbox.find(row=>row.id===reply.id).state,'queued');
+  assert.equal(paused.attempts[0].state,'awaiting_report');
+  assert.deepEqual(paused.attempts[0].checkpoint,waiting.attempts[0].checkpoint);
+  await f.command({action:'mission.resume',mission:f.mission.id});
+  const review=await f.until(s=>s.attempts[0].ended&&s.items[0].state==='review');
+  assert.equal(review.attempts.length,1);assert.equal(review.attempts[0].id,claim.attempt);
+  assert.equal(review.attempts[0].session,claim.session);
+  assert.equal(review.inbox.find(row=>row.id===reply.id).state,'sent');
+  assert.equal(review.attempts[0].configurations.length,2);assert.equal(review.items[0].blocker,null);
+  assert.deepEqual(actions,['task_claim','run_command','report_submit']);
+  const selected=views.filter(view=>view.context.some(unit=>unit.core_range));
+  assert.equal(selected.length,2,'one selector each for the claim and continuation');
+  assert.ok(selected.every(view=>view.context.find(unit=>unit.core_range).excerpt.endsWith(suffix)));
+  assert.equal(review.reports[0].conclusion,'excluded');
+  await f.accept(review.reports[0]);
+  const ready=await f.board();
+  assert.equal(ready.items[1].dispatched,false);
+  assert.deepEqual(ready.graph.tasks[1].waitingDecision,[task.id]);
+  await f.command({action:'task.publish',items:[draft.id]},409);
+  await f.command({action:'task.resolve',item:draft.id,outcome:'cancelled',reason:'The input hypothesis was disproved.'});
+  assert.equal((await f.board()).attempts.length,1);
+});
+
+test('an accepted probe releases only the chosen route and a changed input prevents acceptance',options,async t=>{
+  const f=await fixture(t),worker=await f.worker('probe');
+  const question=await f.task(['probe'],{question:'Is the sample intact?'}),path=join(worker.project,question.id+'.md');
+  const chosen=await f.task(['probe'],{title:'Check the sample',inputs:[path],dependencies:[question.id]});
+  const other=await f.task(['probe'],{title:'Replace missing sample',dependencies:[question.id]});
+  await f.command({action:'task.publish',items:[question.id]});
+  const settled=await f.until(s=>s.attempts[0]?.ended);
+  const report=settled.reports[0],decision={reports:[report.id],reason:'The sample exists. Verify it directly.'};
+  const release={action:'task.publish',items:[chosen.id],decision};
+  await f.command(release,409);
+  await f.accept(report);
+  const held=await f.board();
+  assert.equal(held.inbox.filter(m=>m.graph).length,1);
+  assert.deepEqual(held.graph.tasks[1].waitingDecision,[question.id]);
+  await f.command(release);
+  const checked=await f.until(s=>s.attempts[1]?.ended);
+  assert.deepEqual(checked.attempts.map(a=>a.item),[question.id,chosen.id]);
+  assert.deepEqual(checked.items[1].decisions[0].reports,decision.reports);
+  assert.deepEqual(checked.attempts[1].sources,[{report:report.id,path,hash:report.artifacts[0].hash}]);
+  await writeFile(path,'Replaced by later work');
+  await f.command({action:'report.review',report:checked.reports[1].id,decision:'accepted',review:'Earlier bytes only.'},409);
+  await f.command({action:'task.resolve',item:other.id,outcome:'cancelled',reason:'Unneeded branch.'});
+  const final=await f.board();
+  assert.equal(final.reports[0].decision,'accepted');assert.equal(final.reports[1].decision,'pending');
+  assert.equal(final.items[2].state,'cancelled');
 });
 
 test('native children claim a published DAG, retain wake usage and wait for report review before dependency release',options,async t=>{

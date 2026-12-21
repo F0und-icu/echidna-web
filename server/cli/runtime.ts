@@ -21,6 +21,7 @@ import type {InputRecovery,SessionReports} from '../../shared/workbench.js';
 import {createChatDefinition} from '../storage/guidance.js';
 import type {Attachment} from '../http/image-upload.js';
 import type {MediaOperation,MediaOperationCapture,ModelResponse} from '../../shared/model-observation.js';
+import type {ToolObservation} from '../../shared/mission.js';
 
 const refusals = new Set([
   'Task input not accepted or saved: use /resume first, or /context /exit. No old input or Tool will be retried.',
@@ -56,6 +57,7 @@ export class Runtime {
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   recovery?: InputRecovery;
   turnInProgress = false;
+  lastToolResult?:ToolObservation;
   activeProcesses = false;
   mcp?:ReturnType<typeof mcpConnections>;
   private display = new TurnDisplay();
@@ -152,9 +154,10 @@ export class Runtime {
   }
 
   overview() {
+    const activity=this.display.activity;
     return {session:this.session,connected:this.active&&!this.broken,ready:this.ready,
       recovery:this.recovery,
-      activity:this.display.activity?.text,activityTime:this.display.activity?.time};
+      activity:activity?.role==='tool'?activity.name+' · '+(activity.state??activity.stage):activity?.text,activityTime:activity?.time};
   }
 
   conversation(cursor:ConversationCursor|null) { return this.display.read(cursor); }
@@ -639,8 +642,10 @@ export class Runtime {
       case 'tool_result': {
         if(row.session_id!==this.session)throw new Error('Tool result belongs to a different Session.');
         const result=object(row.result),output=object(result.output);
-        this.display.result({role:'tool',name:stringField(result,'tool_name'),call_id:stringField(result,'call_id'),stage:'recorded',
-          state:stringField(result,'status'),time:now(),text:JSON.stringify(output,null,2),result:output,
+        const name=stringField(result,'tool_name'),call=stringField(result,'call_id'),status=stringField(result,'status'),time=now();
+        this.lastToolResult={name,call,status,time};
+        this.display.result({role:'tool',name,call_id:call,stage:'recorded',
+          state:status,time,text:JSON.stringify(output,null,2),result:output,
           ...(Array.isArray(output.media)?{media:output.media.map(mediaReference)}:{})});
         this.archive.restoreMedia(this.session!,[{kind:'tool_result',result}]);break;
       }
@@ -658,8 +663,13 @@ export class Runtime {
         this.display.turn(state);
         break;
       }
-      case 'tool': this.display.tool(stringField(row, 'name'), stringField(row, 'call_id'), stringField(row, 'stage'),
-        row.status == null ? null : stringField(row, 'status'), stringField(row, 'text')); break;
+      case 'tool': {
+        const name=stringField(row,'name'),call=stringField(row,'call_id'),stage=stringField(row,'stage');
+        const status=row.status==null?null:stringField(row,'status');
+        // Ordinary tools report durable outcomes here. Only media also sends tool_result.
+        if(stage==='recorded'&&status!==null)this.lastToolResult={name,call,status,time:now()};
+        this.display.tool(name,call,stage,status,stringField(row,'text'));break;
+      }
       case 'previews_skipped': this.display.skipped(numberField(row, 'count')); break;
       case 'error': case 'diagnostic': case 'mcp':
         this.display.system(stringField(row, 'text'), row.type);
@@ -744,7 +754,10 @@ export class Runtime {
       }
       if (image && text.trimStart().startsWith('/')) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
       if (!this.ready) throw new Conflict('Echidna is not ready for input.');
-      if(!text.trimStart().startsWith('/')||text.trim()==='/resume')this.lastTurn = null;
+      if(!text.trimStart().startsWith('/')||text.trim()==='/resume') {
+        this.lastTurn=null;
+        this.lastToolResult=undefined;
+      }
       if(text.trim()==='/resume')this.turnInProgress=false;
       this.inputReady = false;
       this.changed();

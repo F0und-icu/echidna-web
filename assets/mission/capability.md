@@ -1,4 +1,4 @@
-# Echidna command workspace, interface v2
+# Echidna command workspace, interface v3
 
 Use the native Command Map tools first. On a graph wake call `task_claim` with
 no arguments. After checking the work, call `report_submit` by itself.
@@ -34,6 +34,11 @@ Actions and fields (strings unless indicated):
   dependencies and resources (string arrays). Acceptance must not be empty.
   Resources name exclusive writable files/directories or devices. Use absolute
   file paths. Dependencies contain existing work-item IDs in this mission.
+  Optional `question` marks an exploration whose answer determines a route.
+  Give the alternatives, comparison, evidence and stopping point. List exact
+  canonical artifact paths separately in inputs for versioned dependency checks.
+  Optional integer `checkpoint_seconds` (1–2147483) requests a single reminder
+  if no work result has arrived by that time after the attempt starts.
 - `task.publish`: items (nonempty array of exact pooled task IDs). Validate and
   publish the batch together. The host wakes eligible idle workers only when
   dependencies, resources and the parallelism limit permit work. Queued nodes
@@ -48,10 +53,17 @@ Actions and fields (strings unless indicated):
 - `task.dispatch`: item; optional new_session (boolean). Accepted dependencies,
   free resources and the mission's parallelism determine when it starts. This
   existing path is for an explicitly assigned task, not a pooled graph node.
-- `worker.send`: worker, text. While busy the message is queued until the next
-  input boundary. It is not applied to a running sample.
+- For task.publish and task.dispatch with direct question dependencies, include
+  `decision` with `reports` (exactly their accepted report IDs) and `reason`
+  (why the evidence warrants this route). Publish separate decisions separately.
+  Ordinary dependencies keep automatic release and take no decision.
+- `worker.send`: worker, text. For awaiting_report include the waiting `attempt`
+  ID to resume in the same Session. Plain replies to an active child also bind
+  to that attempt. Delivery waits for an idle boundary and a free execution slot.
+  The host withdraws queued replies when the target turn or attempt changes.
   Pending native controls (exact `/resume`, `/context`, `/agent reload`) run first,
-  then user/operator messages, then ordinary host/agent messages. Each class
+  then user/operator messages, continuations, missing-report notices and other
+  host/agent messages. Each class
   keeps FIFO order. Priority affects only pending delivery; it never interrupts
   an input already sent or replays it. Messages have no automatic expiry.
   Agent-originated text is labeled with its sender and is not a user instruction.
@@ -138,7 +150,9 @@ Actions and fields (strings unless indicated):
   native `auth models` command for that worker's saved configuration. Errors are
   visible; never treat a failed catalog read as an empty list. This read command
   also needs a unique operation_id.
-- `task.block`: item, reason. Preserve the attempt and report the blocker.
+- `task.block`: item, reason. The commander can hold queued work until explicit
+  publication. A blocked child saves progress, asks one concrete question and
+  ends its turn in plain text. It keeps the same attempt and exclusive resources.
 - `task.resolve`: item, outcome (`failed` or `cancelled`), reason. Explicitly
   resolve an unknown or abandoned attempt after inspecting its actual effects.
 - `report.submit`: attempt, summary, artifacts (absolute file paths), limitations
@@ -150,6 +164,9 @@ Actions and fields (strings unless indicated):
   Put explanations and observed tool exit codes in summary, not in evidence;
   objects, prose, Blob IDs and file URIs are not accepted references.
   Host captures artifact hashes.
+  On a question prefix summary with `[supported]`, `[excluded]` or
+  `[inconclusive]`. A properly evidenced exclusion can pass a diagnostic check.
+  Keep failed and unperformed checks explicit.
 - `report.review`: report, decision (`accepted` or `returned`), review. Commander
   or operator only. Verify the criteria and artifacts before acceptance. A
   returned task can receive another attempt; retain its prior report.
@@ -157,6 +174,10 @@ Actions and fields (strings unless indicated):
   been accepted or explicitly cancelled. Include `verification`, an array of
   {criterion,reports}, mapping each exact mission criterion to accepted report
   IDs from this mission. Explain the substantive verification in the report.
+  Cite the current version for each referenced file. For every accepted task
+  that checked a superseded input, cite a recheck that directly depends on
+  that task and the replacement producer. Give the recheck the exact file
+  path as a read-only input and cite the producer too.
 - `mission.pause` / `mission.resume`: mission. Pause holds queued inputs and new
   dispatch; running work continues. Resume reopens the commander without replay
   and does not retry unknown attempts. A restarted workspace begins paused.
@@ -177,8 +198,8 @@ after the supplied cursor; continue from its returned cursor to read history.
 
 ## Shared task graph
 
-The main Session plans a dependency DAG, designs and configures a few persistent
-children, creates pooled nodes, then publishes them once. Children claim their
+The main Session plans a dependency DAG, configures a few persistent children,
+publishes known work and chooses conditional routes after review. Children claim their
 reserved nodes directly. Task, claim/attempt, report and acceptance facts live
 in the existing coordinator store; do not duplicate them in a file-based queue.
 Graph reads are derived current views, not another authority. Published nodes
@@ -194,6 +215,10 @@ Example envelopes (replace all IDs with values returned by control commands):
 
 ```json
 {"operation_id":"publish-plan-1","action":"task.publish","items":["task-id-1","task-id-2"]}
+```
+
+```json
+{"operation_id":"release-ui","action":"task.publish","items":["filter-repair"],"decision":{"reports":["probe-report-id"],"reason":"The rows are intact. Only the UI selects the wrong IDs."}}
 ```
 
 The child's first native `task_claim` arguments are `{}`. The driver binds the current wake.

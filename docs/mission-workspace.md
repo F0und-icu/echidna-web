@@ -707,7 +707,8 @@ binary is never probed with this command because it can treat unknown commands
 as ordinary model input. Historical archiving leaves the current process open.
 
 Pending delivery prioritizes exact Native controls (`/resume`, `/context`,
-`/agent reload`), then user/operator messages, then ordinary host/agent messages.
+`/agent reload`), then user/operator messages, attempt continuations,
+missing-report notices and other host/agent messages.
 Each class retains FIFO order. This does not preempt an already sent input or
 reorder durable history. `message.cancel` lets the commander cancel an exact
 obsolete queued automated message, including its own notifications, with a

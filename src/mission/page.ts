@@ -17,7 +17,7 @@ import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {setupAttachment} from '../conversation/attachment.js';
 import {acceptsDraft,setupRecovery} from '../conversation/recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from '../conversation/media-options.js';
-import {createMissionMap,mapContours,type MapSelection} from './map.js';
+import {activityLabel,createMissionMap,mapContours,taskSignal,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
 import {renderMarkdown} from '../guidance/markdown.js';
 import {memoryDocuments} from '../memory/documents.js';
@@ -611,7 +611,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     commandCard.append(icon('phases'),identity,controls);
     const stats=node('div','mission-stats');
     for(const [value,title] of [[accepted+' / '+tasks.length,'Accepted work items'],[String(tasks.filter(i=>i.state==='running').length),'Executing'],
-      [String(tasks.filter(i=>['review','unknown','failed'].includes(i.state)).length),'Need attention'],
+      [String(tasks.filter(i=>['review','awaiting_report','unknown','failed'].includes(i.state)).length),'Need attention'],
       [count(attempts.flatMap(a=>a.usage).reduce((sum,u)=>sum+u.input_tokens+u.output_tokens,0)),'Child task tokens']]){
       const stat=node('div');stat.append(node('strong','',value),node('span','',title));stats.append(stat);
     }
@@ -649,9 +649,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const readiness=state!.graph?.tasks.find(task=>task.item===item.id),worker=state!.workers.find(worker=>worker.id===item.worker);
     const dependencies=state!.items.filter(task=>item.dependencies.includes(task.id)),dependents=state!.items.filter(task=>task.dependencies.includes(item.id));
     const eligible=state!.workers.filter(worker=>item.eligibleWorkers?.includes(worker.id));
-    const key=JSON.stringify([item,attempt,report,readiness,[...dependencies,...dependents].map(task=>[task.id,task.title,task.state]),worker?.name,eligible.map(worker=>worker.name)]);if(detailKey===key)return;detailKey=key;
+    const activity=worker&&item.state==='running'?activityLabel(worker):undefined;
+    const key=JSON.stringify([item,attempt,report,readiness,[...dependencies,...dependents].map(task=>[task.id,task.title,task.state]),worker?.name,activity,eligible.map(worker=>worker.name)]);if(detailKey===key)return;detailKey=key;
     if(detail.dataset.kind==='session')leaveSessionDetail();
     detail.dataset.kind='task';
+    const expanded=detail.dataset.task===item.id&&detail.querySelector<HTMLDetailsElement>('.mission-task-metadata')?.open;
     if(detail.dataset.task!==item.id){detail.dataset.task=item.id;detail.scrollTop=0;revealPaperContent(detail);}
     detail.replaceChildren(node('span','mission-kicker','TASK GRAPH'),node('h3','',item.title),badge(item.state));
     const overview=node('div','mission-task-overview'),stages=node('ol','mission-task-stages');stages.setAttribute('aria-label','Recorded task stages');
@@ -660,8 +662,45 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     overview.append(stages);
     const progress=node('div','mission-task-readiness');progress.dataset.ready=String(readiness?.ready===true);
-    progress.append(icon(readiness?.ready?'work':'phases'),node('span','',readiness?.ready?(item.eligibleWorkers?'Ready to claim':'Ready to dispatch'):readiness?.reason??item.blocker??label(item.state)));
+    const signal=taskSignal(item,readiness,report);
+    progress.append(icon(readiness?.ready?'work':'phases'),node('span','',signal?signal.status+' · '+signal.detail:
+      readiness?.ready?(item.eligibleWorkers?'Ready to claim':'Ready to dispatch'):readiness?.reason??label(item.state)));
     overview.append(progress,pair(item.eligibleWorkers?'Claimed by':'Assigned to',worker?.name??'Unclaimed'));detail.append(overview);
+    if(activity)overview.append(pair('Activity',activity));
+    const receipt=readiness?.receipt??attempt?.checkpoint?.receipt;
+    if(receipt)overview.append(pair('Tool result',receipt.name+' · '+receipt.status+' · '+new Date(receipt.time).toLocaleTimeString()));
+    if(attempt?.checkpoint)overview.append(pair(attempt.checkpoint.notified?'Checkpoint raised':'Checkpoint',
+      new Date(attempt.checkpoint.notified??attempt.checkpoint.due).toLocaleString()));
+    const inspectTask=(target:WorkItem)=>{
+      mapSelection={kind:'task',id:target.id};detailKey='';
+      const mission=state!.missions.find(mission=>mission.id===item.mission);renderHeader(mission);renderMap(mission);map.focusSelection();
+    };
+    if(item.question) {
+      const finding=node('section','mission-route');
+      finding.append(node('strong','','Exploration'),node('p','',item.question));
+      if(report)finding.append(node('p','',report.summary));
+      detail.append(finding);
+    }
+    if(readiness?.waitingDecision) {
+      const pending=node('section','mission-route');pending.dataset.pending='true';
+      pending.append(node('strong','','Awaiting decision'));
+      for(const source of dependencies.filter(d=>readiness.waitingDecision!.includes(d.id))) {
+        pending.append(button(source.question!,()=>inspectTask(source),'mission-dependency'));
+      }
+      detail.append(pending);
+    }
+    for(const [index,decision] of (item.decisions??[]).toReversed().entries()) {
+      const route=node('section','mission-route');
+      route.append(node('strong','',index||!item.dispatched?'Previous decision':'Route decision'),
+        node('time','',new Date(decision.time).toLocaleString()),node('p','',decision.reason));
+      for(const id of decision.reports) {
+        const source=state!.attempts.find(row=>row.report===id)!;
+        const target=dependencies.find(task=>task.id===source.item)!;
+        const link=button('',()=>inspectTask(target),'mission-dependency');
+        link.append(icon('requests'),node('span','',target.title),node('small','',short(id)));link.title=id;route.append(link);
+      }
+      detail.append(route);
+    }
     const actions=node('div','mission-actions');
     const locate=button('Locate on map',()=>map.focusSelection());locate.prepend(icon('grid'));actions.append(locate);
     if(attempt?.session)actions.append(button('View conversation',()=>{
@@ -678,7 +717,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       if(!tasks.length)continue;
       const links=node('div','mission-dependencies');links.setAttribute('aria-label',description);
       for(const target of tasks){
-        const choice=button('',()=>{mapSelection={kind:'task',id:target.id};detailKey='';const mission=state!.missions.find(mission=>mission.id===item.mission);renderHeader(mission);renderMap(mission);map.focusSelection();},'mission-dependency');
+        const choice=button('',()=>inspectTask(target),'mission-dependency');
         choice.dataset.task=target.id;choice.append(icon('phases'),node('span','',target.title),badge(target.state));links.append(choice);
       }
       detail.append(node('h4','',heading),links);
@@ -687,7 +726,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(item.inputs.length)detail.append(node('h4','','Inputs'),prose(item.inputs.join('\n')));
     if(item.resources.length)detail.append(node('h4','','Exclusive resources'),prose(item.resources.join('\n')));
     const metadata=node('details','mission-task-metadata');metadata.append(node('summary','','Execution details'),pair('Task ID',item.id));
+    if(expanded)metadata.open=true;
     if(attempt){metadata.append(pair('Session',attempt.session??'Unconfirmed'),pair('Configuration',attempt.configRevision??'Unconfirmed'));
+      metadata.append(pair('Attempt',attempt.id));
+      for(const source of attempt.sources??[])metadata.append(pair('Input',source.path),pair('Report',source.report),pair('SHA-256',source.hash));
       detail.append(node('h4','','Latest attempt'),pair('Executed model',attempt.model??'Unconfirmed'));
       if(attempt.model)detail.append(pair('Reasoning effort',attempt.effort?effortLabel(attempt.effort):'Provider default'));
       if(attempt.error)detail.append(node('p','mission-form-error',attempt.error));}

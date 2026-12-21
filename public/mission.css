@@ -197,6 +197,9 @@
 .mission-edges [data-kind=command] { stroke-dasharray:4 6; }
 .mission-edges [data-kind=report] { stroke:#7593aa; }
 .mission-edges [data-kind=memory] { stroke:#9c8eae; stroke-dasharray:3 5; }
+.mission-edges [data-route] { stroke:var(--map-tide); stroke-width:3; cursor:pointer; }
+.mission-edges path[data-route=pending] { stroke:#976119; stroke-dasharray:6 6; }
+.mission-edges [data-route]:is(:focus-visible,:hover) { stroke-width:5; opacity:1; outline:none; }
 .mission-edges [data-related=true] { stroke:var(--sage); stroke-width:3; }
 .mission-edges [data-active=true] { stroke:var(--map-ochre); stroke-width:3; }
 .mission-edges .is-muted { opacity:.22; }
@@ -352,6 +355,8 @@
   .mission-task[data-phase=running] .mission-task-status-dot { animation:mission-running 1.8s ease-in-out infinite; }
   @keyframes mission-running { 50% { opacity:.72; } }
   .mission-task[data-relation=selected] .mission-task-relation { animation:node-enter var(--motion-enter) var(--ease-enter); }
+  .mission-task.is-new { animation:mission-branch var(--motion-enter) var(--ease-enter) backwards; }
+  @keyframes mission-branch { from { opacity:0; translate:-18px 0; } }
   .mission-edges path[data-active=true] { stroke-dasharray:2 8 10 8; animation:mission-flow 1.45s linear infinite; }
   @keyframes mission-flow { to { stroke-dashoffset:-28; } }
   .mission-session-picker:popover-open,.mission-card-picker:popover-open,.mission-window-menu[open] .mission-window-choices {
@@ -375,6 +380,12 @@
 .mission-task-stages [data-observed=true] { color:#3e6338; }.mission-task-stages [data-observed=true] i { background:#dce9d2; border-color:#94b47b; }
 .mission-task-overview .mission-task-readiness { padding:10px 0; margin:0; border:0; border-top:1px solid #d8dfd1; border-radius:0; background:transparent; }
 .mission-task-overview .mission-pair { border:0; padding-bottom:0; }
+.mission-route { display:grid; gap:8px; margin:12px 0; padding:12px 14px; border-left:3px solid var(--sage); background:var(--tint); border-radius:3px 8px 8px 3px; color:#315c4c; font:13px/1.5 var(--sans); overflow-wrap:anywhere; }
+.mission-route[data-pending=true] { color:#825321; border-color:#cb923f; background:#fbf3e0; }
+.mission-route p { margin:0; white-space:pre-wrap; }
+.mission-route time,.mission-route small { font:10px/1.4 var(--mono); color:var(--muted); }
+.mission-route .mission-dependency { flex-wrap:wrap; background:var(--panel); }
+.mission-route .mission-dependency>span { flex-basis:132px; }
 .mission-task-metadata { margin-top:16px; padding:10px 12px; border:1px solid #e0dfd1; border-radius:6px; background:#f5f4eb; }
 .mission-task-metadata>summary { cursor:pointer; color:#758069; font:11px/1.5 var(--mono); }
 .mission-task-metadata .mission-pair { font-family:var(--mono); font-size:10px; }

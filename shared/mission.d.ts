@@ -15,13 +15,18 @@ export interface WorkItem {
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
   dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
   state:WorkState; dispatched:boolean; blocker:string|null; created:string;
+  question?:string; decisions?:RouteDecision[]; checkpointSeconds?:number;
 }
+export interface RouteDecision {reports:string[];reason:string;time:string}
+export interface ToolObservation {name:string;call:string;status:string;time:string}
 export interface Attempt {
   id:string; item:string; worker:string; session:string | null; state:WorkState; started:string; ended:string | null;
   inputStarted:boolean;
   configRevision:string | null; configPath:string|null; model:string | null; effort:string | null; vision:string | null; visionEffort:string|null;
   baselineAudits:string[]; usage:Usage[]; error:string | null; report:string | null;
   configurations:AttemptConfiguration[];
+  checkpoint?:{due:string;notified?:string;receipt?:ToolObservation};
+  sources?:{report:string;path:string;hash:string}[];
 }
 export interface AttemptConfiguration {time:string;revision:string;path:string;model:string;effort:string|null;vision:string|null;visionEffort:string|null}
 export interface Evidence {path:string; hash:string; bytes:number; snapshot:string}
@@ -29,6 +34,7 @@ export interface Report {
   id:string; attempt:string; summary:string; checks:{criterion:string; result:string; evidence:string[]}[];
   artifacts:Evidence[]; limitations:string[]; submitted:string; decision:'pending' | 'accepted' | 'returned';
   review:string | null;
+  conclusion?:'supported'|'excluded'|'inconclusive';
 }
 export interface Lesson {
   id:string; worker:string; report:string; lesson:string; appliesTo:string; counterexample:string;
@@ -44,10 +50,17 @@ export interface InboxMessage {
   id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string;
   graph?:{mission:string;item:string;outcome?:'claimed'|'unclaimed'|'interrupted';resolution?:string};
   awaitingReport?:string;
+  continuation?:{attempt:string;session:string;ended:string|null;turn:number;resolution?:string};
+  checkpoint?:string;
+  cancelReason?:string;
   reviews?:string[];
   attachment?:{path:string;name:string;kind:'image'|'audio'};
 }
-export interface GraphTask {item:string;ready:boolean;reason:string|null;dependencies:string[]}
+export interface ReviewImpact {unlocks:string[];choices:string[]}
+export interface GraphTask {
+  item:string;ready:boolean;reason:string|null;dependencies:string[];
+  waitingDecision?:string[];impact?:ReviewImpact;receipt?:ToolObservation;
+}
 export interface GraphWorker {worker:string;state:'idle'|'waking'|'working'|'review'|'blocked'|'disconnected';item:string|null}
 export interface TaskGraph {revision:number;tasks:GraphTask[];workers:GraphWorker[]}
 export interface MissionData {

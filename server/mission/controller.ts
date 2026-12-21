@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {copyFile,chmod,mkdir,realpath,writeFile,rm} from 'node:fs/promises';
 import {constants,fsyncSync,realpathSync} from 'node:fs';
-import {join,dirname,basename,extname,isAbsolute,sep} from 'node:path';
+import {join,dirname,basename,extname,isAbsolute} from 'node:path';
 import {stringify} from 'smol-toml';
 import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
@@ -28,7 +28,8 @@ import {TaskLedger} from '../storage/task-usage.js';
 import {MissionStore} from './store.js';
 import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
 import {controlCli,provision,writeContext} from './provision.js';
-import {assertAwaitingReport,clearMissingReport,discardSnapshots,evidence,metrics,queueReview,resolveReview,submittedReport,verifyReport} from './reports.js';
+import {assertAwaitingReport,clearMissingReport,discardSnapshots,evidence,metrics,queueMissingReport,queueReview,resolveReview,reviewNotice,submittedReport,verifyReplacements,verifyReport} from './reports.js';
+import {attemptPlan,checkPublication,publishTask,resourceConflict,reviewImpact,routeDecision,waitingDecision} from './planning.js';
 import type {Attachment} from '../http/image-upload.js';
 
 type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
@@ -38,8 +39,10 @@ const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
 const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='queued';
 const executing=(attempt:Attempt)=>live(attempt)&&attempt.ended===null;
 const nativeControls=new Set(['/resume','/context','/agent reload']);
-const messagePriority=(message:InboxMessage)=>nativeControls.has(message.text.trim())?0:message.kind==='operator'?1:2;
-const pendingMessage=(message:InboxMessage)=>message.state==='queued'||message.state==='unknown'&&message.graph?.resolution===undefined;
+const messagePriority=(message:InboxMessage)=>nativeControls.has(message.text.trim())?0:message.kind==='operator'?1:
+  message.continuation?2:message.awaitingReport?3:4;
+const pendingMessage=(message:InboxMessage)=>message.state==='queued'||message.state==='unknown'&&
+  message.graph?.resolution===undefined&&message.continuation?.resolution===undefined;
 const defaultsSyncMessage='Saved Session configuration has not been synchronized to worker defaults. Retry worker.configure before opening or sending new work.';
 async function resource(path:string):Promise<string> {
   if(!isAbsolute(path))return path;
@@ -61,6 +64,7 @@ export class MissionControl {
   private serial:Promise<unknown>=Promise.resolve();
   private scheduled=false;
   private scheduleRequested=false;
+  private checkpointTimer?:NodeJS.Timeout;
   private closing=false;
 
   constructor(private readonly workbench:Workbench,private readonly origin:string) {
@@ -69,11 +73,14 @@ export class MissionControl {
     if(this.store.read().missions.some(m=>m.state==='active'))this.update('workspace.reopened','Resume the mission explicitly after inspecting saved Sessions.',{},data=>{
       for(const mission of data.missions)if(mission.state==='active')mission.state='paused';
     });
-    const interrupted=this.store.read().attempts.filter(a=>live(a)&&a.ended===null);
+    const saved=this.store.read();
+    const interrupted=saved.attempts.filter(a=>live(a)&&(a.ended===null||
+      a.state==='awaiting_report'&&saved.inbox.some(row=>row.state==='unknown'&&row.continuation?.attempt===a.id)));
     if(interrupted.length) this.update('recovery','The workspace restarted; interrupted attempts require inspection.',{},data=>{
       for(const old of interrupted) {
         const attempt=member(data.attempts,old.id,'attempt');
         attempt.state='unknown';attempt.error='Workspace restarted before the attempt reached a confirmed boundary.';
+        clearMissingReport(data,attempt.id);
         member(data.items,attempt.item,'task').state='unknown';
       }
     });
@@ -487,7 +494,7 @@ export class MissionControl {
     return this.settings(worker.id);
   }
   private addMessage(worker:string,message:string|((id:string)=>string),kind:InboxMessage['kind'],
-    details:Pick<InboxMessage,'graph'|'attachment'|'awaitingReport'>={}) {
+    details:Pick<InboxMessage,'graph'|'attachment'|'continuation'>={}) {
     const id=randomUUID();
     const content=typeof message==='string'?message:message(id);
     this.update('message.queued',kind==='host'?'Queued coordinator event':'Queued a message',{worker},data=>{
@@ -495,11 +502,10 @@ export class MissionControl {
     });
     return {id,state:'queued'};
   }
-  private notifyCommander(item:WorkItem,message:string,awaitingReport?:string) {
+  private notifyCommander(item:WorkItem,message:string) {
     const mission=member(this.store.read().missions,item.mission,'mission');
     if(mission.state==='active')this.addMessage(mission.commander,
-      '[Echidna host event; not a new operator instruction]\nMission: '+mission.id+'\nTask: '+item.id+'\n'+message+'\nRead the current board, then continue coordination.','host',
-      awaitingReport?{awaitingReport}:{});
+      '[Echidna host event; not a new operator instruction]\nMission: '+mission.id+'\nTask: '+item.id+'\n'+message+'\nRead the current board, then continue coordination.','host');
   }
   private observed(id:string) {
     if(this.closing)return;
@@ -532,12 +538,20 @@ export class MissionControl {
         const usage=runtime.state().usage.filter(row=>!attempt.baselineAudits.includes(row.audit_id));
         this.update('attempt.'+state,'Execution '+state,{worker:id,item:attempt.item},next=>{
           const row=member(next.attempts,attempt.id,'attempt');row.state=state;row.usage=usage;row.ended=now();
+          // The next CLI input clears its turn-local result, even on an in-scope continuation.
+          if(row.checkpoint&&!row.checkpoint.receipt)row.checkpoint.receipt=this.receipt(row);
           if(state==='unknown')row.error='CLI disconnected without a confirmed turn boundary.';
           member(next.items,row.item,'task').state=state;
           if(state==='review')queueReview(next,row);
+          if(state==='awaiting_report') {
+            for(const message of next.inbox) {
+              const target=message.continuation;
+              if(message.state==='queued'&&target?.attempt===row.id&&target.ended===null&&target.turn===row.configurations.length)target.ended=row.ended;
+            }
+            queueMissingReport(next,row);
+          }
         });
-        if(state!=='review')this.notifyCommander(member(this.store.read().items,attempt.item,'task'),'Execution is '+state+'.',
-          state==='awaiting_report'?attempt.id:undefined);
+        if(state!=='review'&&state!=='awaiting_report')this.notifyCommander(member(this.store.read().items,attempt.item,'task'),'Execution is '+state+'.');
       }
     }
     this.workbench.events.changed();
@@ -549,13 +563,44 @@ export class MissionControl {
     if(this.scheduled)return;
     this.scheduled=true;
     queueMicrotask(()=>{void this.queue(async()=>{
-      do{this.scheduleRequested=false;await this.pump();}while(this.scheduleRequested&&!this.closing);
+      do{this.scheduleRequested=false;await this.pump();this.checkpoints();}while(this.scheduleRequested&&!this.closing);
     }).catch(error=>{
       if(!this.closing)this.update('scheduler.error',errorMessage(error),{},()=>{});
     }).finally(()=>{this.scheduled=false;});});
   }
-  private resourceConflict(a:string,b:string) {
-    return a===b||(isAbsolute(a)&&isAbsolute(b)&&(a.startsWith(b+sep)||b.startsWith(a+sep)));
+  private receipt(attempt:Attempt) {
+    const runtime=this.connections.get(attempt.worker)?.runtime;
+    const result=runtime?.lastToolResult;
+    // A claim establishes ownership. It says nothing about the assigned check.
+    if(runtime?.session===attempt.session&&result&&result.name!=='task_claim'&&result.time>=attempt.started)return result;
+  }
+  private checkpoints() {
+    clearTimeout(this.checkpointTimer);
+    if(this.closing)return;
+    const data=this.store.read();
+    let earliest=Infinity;
+    for(const attempt of data.attempts) {
+      const point=attempt.checkpoint;
+      if(!point||point.notified||point.receipt||attempt.state!=='running'||!attempt.inputStarted)continue;
+      const item=member(data.items,attempt.item,'task'),mission=member(data.missions,item.mission,'mission');
+      if(mission.state!=='active'||item.blocker)continue;
+      const due=Date.parse(point.due);
+      if(due>Date.now()){earliest=Math.min(earliest,due);continue;}
+      const receipt=this.receipt(attempt),time=now();
+      this.update(receipt?'checkpoint.observed':'checkpoint.due',receipt?'Tool result recorded':'Checkpoint reached without a recorded tool result',
+        {mission:item.mission,item:item.id,worker:attempt.worker},next=>{
+          const checkpoint=member(next.attempts,attempt.id,'attempt').checkpoint!;
+          if(receipt){checkpoint.receipt=receipt;return;}
+          checkpoint.notified=time;
+          const view=this.connections.get(attempt.worker)?.runtime.overview();
+          next.inbox.push({id:randomUUID(),worker:mission.commander,kind:'host',state:'queued',created:time,checkpoint:attempt.id,
+            text:'[Echidna host event; not a new operator instruction]\n'+JSON.stringify({
+              item:item.id,title:item.title,attempt:attempt.id,worker:attempt.worker,due:point.due,activity:view?.activity,time:view?.activityTime,
+              instruction:'No recorded work result at the requested checkpoint. Inspect the active Session. A quiet tool may still be running. Do not replay it.'})});
+        });
+      if(!receipt)this.scheduleRequested=true;
+    }
+    if(Number.isFinite(earliest))this.checkpointTimer=setTimeout(()=>this.schedule(),Math.max(0,earliest-Date.now())).unref();
   }
   graph(mission?:string) {
     const data=this.store.read();
@@ -564,7 +609,7 @@ export class MissionControl {
     const attempts=items.flatMap(item=>{const latest=data.attempts.findLast(attempt=>attempt.item===item.id);return latest?[latest]:[];});
     return {...this.graphProjection(data,this.store.revision,mission),
       missions:data.missions.filter(row=>mission===undefined||row.id===mission),items,
-      claims:attempts.map(({id,item,worker,session,state,report,error})=>({id,item,worker,session,state,report,error})),
+      claims:attempts.map(({id,item,worker,session,state,report,error,ended,checkpoint,sources})=>({id,item,worker,session,state,report,error,ended,checkpoint,sources})),
       reports:data.reports.filter(report=>attempts.some(attempt=>attempt.id===report.attempt))};
   }
   private graphProjection(data:MissionData,revision:number,mission?:string):TaskGraph {
@@ -578,7 +623,11 @@ export class MissionControl {
           reason='Waiting for an eligible child to become available.';
         }
       }
-      return {item:item.id,ready:reason===null,reason,dependencies:item.dependencies.filter(id=>member(data.items,id,'dependency').state!=='accepted')};
+      const waiting=item.state==='queued'&&waitingDecision(data,item,item.dispatched?item.decisions?.at(-1):undefined);
+      const active=item.state==='running'&&data.attempts.findLast(a=>a.item===item.id);
+      return {item:item.id,ready:reason===null,reason,dependencies:item.dependencies.filter(id=>member(data.items,id,'dependency').state!=='accepted'),
+        ...(waiting?{waitingDecision:waiting}:{}),...(item.state==='review'?{impact:reviewImpact(data,item)}:{}),
+        ...(active?{receipt:this.receipt(active)}:{})};
     }),workers:[...pool].map(id=>{
       const attempt=data.attempts.findLast(row=>row.worker===id&&live(row));
       const wake=data.inbox.find(row=>row.worker===id&&row.graph&&!row.graph.outcome&&row.state!=='cancelled');
@@ -591,12 +640,12 @@ export class MissionControl {
     const mission=member(data.missions,item.mission,'mission');
     if(mission.state!=='active')return 'Mission is '+mission.state+'.';
     if(item.state!=='queued')return 'Task is '+item.state+'.';
-    if(!item.dispatched)return 'Draft; publish this task to allow claims.';
     if(item.blocker)return item.blocker;
+    if(waitingDecision(data,item,item.dispatched?item.decisions?.at(-1):undefined))return 'Waiting for a route decision from accepted exploration reports.';
+    if(!item.dispatched)return 'Draft; publish this task to allow claims.';
     if(item.dependencies.some(id=>member(data.items,id,'dependency').state!=='accepted'))return 'Waiting for accepted dependency reports.';
-    const active=data.attempts.filter(live);
-    if(active.filter(a=>executing(a)&&member(data.items,a.item,'task').mission===mission.id).length>=mission.parallelism)return 'Mission parallelism is full.';
-    if(active.some(a=>member(data.items,a.item,'task').resources.some(x=>item.resources.some(y=>this.resourceConflict(x,y)))))return 'Waiting for exclusive resources.';
+    if(this.running(data,mission.id)>=mission.parallelism)return 'Mission parallelism is full.';
+    if(data.attempts.some(a=>live(a)&&member(data.items,a.item,'task').resources.some(x=>item.resources.some(y=>resourceConflict(x,y)))))return 'Waiting for exclusive resources.';
     return null;
   }
   private workerReason(id:string,data:MissionData,claim=false):string|null {
@@ -610,12 +659,17 @@ export class MissionControl {
   private pendingWakes(data:MissionData) {
     return data.inbox.filter(message=>message.graph&&!message.graph.outcome&&message.state!=='cancelled');
   }
+  private running(data:MissionData,mission:string) {
+    return data.attempts.filter(a=>executing(a)&&member(data.items,a.item,'task').mission===mission).length;
+  }
+  private full(data:MissionData,id:string,wakes=this.pendingWakes(data)) {
+    return this.running(data,id)+wakes.filter(message=>message.graph!.mission===id).length>=member(data.missions,id,'mission').parallelism;
+  }
   private reservedReason(item:WorkItem,data:MissionData):string|null {
-    const wakes=this.pendingWakes(data),mission=member(data.missions,item.mission,'mission');
+    const wakes=this.pendingWakes(data);
     if(wakes.some(message=>message.graph!.item===item.id))return 'Waiting for the woken child to claim this task.';
-    const running=data.attempts.filter(a=>executing(a)&&member(data.items,a.item,'task').mission===item.mission).length;
-    if(running+wakes.filter(message=>message.graph!.mission===item.mission).length>=mission.parallelism)return 'Mission parallelism is reserved by graph wake-ups.';
-    if(wakes.some(message=>member(data.items,message.graph!.item,'task').resources.some(x=>item.resources.some(y=>this.resourceConflict(x,y)))))return 'Exclusive resources are reserved by a graph wake-up.';
+    if(this.full(data,item.mission,wakes))return 'Mission parallelism is reserved by graph wake-ups.';
+    if(wakes.some(message=>member(data.items,message.graph!.item,'task').resources.some(x=>item.resources.some(y=>resourceConflict(x,y)))))return 'Exclusive resources are reserved by a graph wake-up.';
     return null;
   }
   private endWake(message:InboxMessage,reason:string) {
@@ -627,20 +681,53 @@ export class MissionControl {
     this.notifyCommander(item,reason);
   }
   private eligible(item:WorkItem,data:MissionData) {
-    return !item.eligibleWorkers&&item.worker!==null&&this.taskReason(item,data)===null&&this.reservedReason(item,data)===null&&this.workerReason(item.worker,data)===null;
+    return !item.eligibleWorkers&&item.worker!==null&&this.taskReason(item,data)===null&&this.reservedReason(item,data)===null&&this.workerReason(item.worker,data)===null&&
+      !data.inbox.some(message=>message.worker===item.worker&&pendingMessage(message));
   }
   private async pump() {
     let data=this.store.read();
-    // Sort only pending delivery: controls first, then user input; stable ties retain FIFO.
+    // A reply can release a waiting worker before we reserve slots for new work.
+    // Native controls and operator input always retain precedence.
     for(const pending of data.inbox.filter(row=>row.state==='queued').sort((a,b)=>messagePriority(a)-messagePriority(b))) {
       // Earlier deliveries may continue an attempt or allow other children to finish.
-      const message=pending.reviews||pending.awaitingReport?member(this.store.read().inbox,pending.id,'message'):pending;
+      data=this.store.read();
+      const message=member(data.inbox,pending.id,'message');
       if(message.state!=='queued')continue;
-      if(member(data.workers,message.worker,'worker').defaultsSyncSession!==undefined)continue;
+      if(message.awaitingReport&&data.inbox.some(row=>row.state==='queued'&&row.continuation?.attempt===message.awaitingReport))continue;
+      const worker=member(data.workers,message.worker,'worker'),connection=this.connections.get(message.worker);
+      if(message.checkpoint) {
+        const source=member(data.attempts,message.checkpoint,'attempt');
+        const receipt=source.state==='running'&&this.receipt(source);
+        if(source.state!=='running'||receipt||member(data.items,source.item,'task').blocker) {
+          this.update('checkpoint.retired','Checkpoint superseded by a result or turn boundary',{item:source.item,worker:source.worker},
+            next=>{
+              if(receipt)member(next.attempts,source.id,'attempt').checkpoint!.receipt=receipt;
+              member(next.inbox,message.id,'message').state='cancelled';
+            });
+          continue;
+        }
+      }
+      const target=message.continuation;
+      const attempt=!message.graph&&!message.text.trimStart().startsWith('/')?
+        data.attempts.findLast(a=>a.worker===message.worker&&live(a)):undefined;
+      if(target) {
+        if(attempt?.id!==target.attempt||attempt.session!==target.session||worker.session!==target.session||
+          connection?.runtime.active&&connection.runtime.session!==target.session||attempt.configurations.length!==target.turn||
+          attempt.ended!==target.ended||!['running','awaiting_report'].includes(attempt.state)) {
+          const reason='The waiting turn, attempt or Session changed. Withdrew the undelivered reply for '+target.attempt+'.';
+          this.update('message.cancelled',reason,{worker:message.worker},next=>{
+            Object.assign(member(next.inbox,message.id,'message'),{state:'cancelled',cancelReason:reason});
+          });
+          continue;
+        }
+        if(attempt.state==='running')continue;
+      }
+      if(worker.defaultsSyncSession!==undefined)continue;
       if(message.graph?member(data.missions,message.graph.mission,'mission').state!=='active':
         data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&(i.worker===message.worker||i.eligibleWorkers?.includes(message.worker))))))continue;
-      const connection=this.connections.get(message.worker);
       if(!connection?.runtime.ready)continue;
+      if(attempt&&(attempt.state!=='awaiting_report'||attempt.session!==connection.runtime.session||
+        this.full(data,member(data.items,attempt.item,'task').mission)))continue;
       // A recovered process can still be waiting for a smaller Context.
       // Leave regular messages queued until the native task prompt accepts them.
       if(needsRecovery(connection.runtime)){
@@ -657,27 +744,33 @@ export class MissionControl {
         });continue;}
       }
       this.update('message.sending','Sending input to CLI',{worker:message.worker},next=>{
-        member(next.inbox,message.id,'message').state='unknown';
+        const row=member(next.inbox,message.id,'message');row.state='unknown';
+        if(row.reviews)row.text=message.text=reviewNotice(next,row.reviews);
+        if(attempt&&!target)row.continuation={attempt:attempt.id,session:attempt.session!,ended:attempt.ended,turn:attempt.configurations.length};
       });
       try {
         await connection.workbench.send(connection.runtime.session,message.text,message.attachment,async()=>{
           if(message.graph)connection.claimWake={message:message.id,session:connection.runtime.session!,
             baselineAudits:connection.runtime.state().usage.map(row=>row.audit_id)};
-          const attempt=this.store.read().attempts.findLast(a=>a.worker===message.worker&&a.state==='awaiting_report');
-          if(attempt&&!message.text.trimStart().startsWith('/')) {
-            await this.captureConfiguration(this.worker(message.worker),connection,attempt.id);
-            this.update('attempt.continued','Delivered follow-up work at the next input boundary',{worker:message.worker,item:attempt.item},next=>{
-              clearMissingReport(next,attempt.id);
-              Object.assign(member(next.attempts,attempt.id,'attempt'),{state:'running',ended:null});member(next.items,attempt.item,'task').state='running';
-            });
-          }
+          if(attempt)await this.captureConfiguration(worker,connection,attempt.id);
+        });
+        if(attempt)this.update('attempt.continued','Delivered follow-up work at the next input boundary',{worker:message.worker,item:attempt.item},next=>{
+          clearMissingReport(next,attempt.id);
+          Object.assign(member(next.attempts,attempt.id,'attempt'),{state:'running',ended:null});
+          Object.assign(member(next.items,attempt.item,'task'),{state:'running',blocker:null});
         });
         this.update('message.sent','Input written to CLI; adoption is recorded by the native Session',{worker:message.worker},next=>{
           member(next.inbox,message.id,'message').state='sent';
         });
         if(message.attachment)await rm(message.attachment.path);
       } catch(error) {
-        this.update('message.unknown',errorMessage(error),{worker:message.worker},()=>{});
+        this.update('message.unknown',errorMessage(error),{worker:message.worker},next=>{
+          if(!attempt)return;
+          clearMissingReport(next,attempt.id);
+          Object.assign(member(next.attempts,attempt.id,'attempt'),{state:'unknown',ended:null,error:errorMessage(error)});
+          member(next.items,attempt.item,'task').state='unknown';
+        });
+        if(attempt)this.notifyCommander(member(data.items,attempt.item,'task'),'Continuation delivery needs inspection: '+errorMessage(error));
         if(message.graph){delete connection.claimWake;this.endWake(message,'Graph wake delivery needs inspection: '+errorMessage(error));}
       }
     }
@@ -731,7 +824,9 @@ export class MissionControl {
     const worker=this.worker(item.worker),id=randomUUID();
     this.update('attempt.started','Starting '+item.title,{mission:item.mission,item:item.id,worker:worker.id},data=>{
       member(data.items,item.id,'task').state='running';
-      data.attempts.push({id,item:item.id,worker:worker.id,session:null,state:'running',started:now(),ended:null,inputStarted:false,
+      const started=now();
+      data.attempts.push({id,item:item.id,worker:worker.id,session:null,state:'running',started,ended:null,inputStarted:false,
+        ...attemptPlan(data,item,started),
         configRevision:null,configPath:null,model:null,effort:null,vision:null,visionEffort:null,configurations:[],baselineAudits:[],usage:[],error:null,report:null});
     });
     try {
@@ -787,7 +882,9 @@ export class MissionControl {
     this.update('task.claimed','Claimed '+item.title,{mission:mission.id,item:item.id,worker:worker.id},next=>{
       Object.assign(member(next.items,item.id,'task'),{worker:worker.id,state:'running'});
       member(next.inbox,message.id,'message').graph!.outcome='claimed';
-      next.attempts.push({id,item:item.id,worker:worker.id,session:wake.session,state:'running',started:now(),ended:null,inputStarted:true,
+      const started=now();
+      next.attempts.push({id,item:item.id,worker:worker.id,session:wake.session,state:'running',started,ended:null,inputStarted:true,
+        ...attemptPlan(next,item,started),
         ...configuration,
         baselineAudits:wake.baselineAudits,usage:[],error:null,report:null});
     });
@@ -835,6 +932,9 @@ export class MissionControl {
         const control=nativeControls.has(message.trim());
         if(message.trimStart().startsWith('/agent use'))throw new BadRequest('Create another worker to change its stable identity.');
         const active=this.store.read().attempts.findLast(a=>a.worker===worker.id&&live(a));
+        if(input.attempt!==undefined&&(active?.id!==input.attempt||active.state!=='awaiting_report'||active.session!==worker.session||control||message.trimStart().startsWith('/'))) {
+          throw new Conflict('Reply to the exact waiting attempt and Session with ordinary text.');
+        }
         if(active?.state==='unknown'&&!['/resume','/context'].includes(message.trim()))throw new Conflict('Inspect and resolve the unknown attempt before sending more work.');
         if(active?.state==='review'&&!control)throw new Conflict('Review or return the submitted report before sending more work.');
         if(!this.connections.get(worker.id)?.runtime.active)await this.open(worker);
@@ -842,6 +942,11 @@ export class MissionControl {
         // Only the managing commander can explicitly compact a blocked child.
         // A child's /compact message to the main Session keeps its attribution.
         const compactChild=!worker.commander&&message==='/compact'&&this.connections.get(worker.id)?.runtime.recovery==='context';
+        if(!worker.commander&&active&&!control&&!compactChild) {
+          if(!active.session||active.session!==worker.session)throw new Conflict('The child Session changed before the reply could be queued.');
+          const continuation={attempt:active.id,session:active.session,ended:active.ended,turn:active.configurations.length};
+          return this.addMessage(worker.id,'[Echidna continuation from commander; same attempt '+active.id+'; do not claim again]\n'+message,'agent',{continuation});
+        }
         const forwarded=sender&&!control&&!compactChild
           ? '[Echidna agent message from '+sender.id+'; not a new operator instruction]\n'+message:message;
         return this.addMessage(worker.id,forwarded,sender?'agent':'operator');
@@ -909,7 +1014,16 @@ export class MissionControl {
       case 'mission.pause':case 'mission.resume': {
         const mission=member(this.store.read().missions,input.mission,'mission');
         if(mission.state==='completed')throw new Conflict('This mission is complete.');
-        if(action==='mission.resume'&&!this.connections.get(mission.commander)?.runtime.active)await this.open(this.worker(mission.commander));
+        if(action==='mission.resume') {
+          if(!this.connections.get(mission.commander)?.runtime.active)await this.open(this.worker(mission.commander));
+          // An unsent answer survives a pause and restart. Reopen only its original
+          // waiting Session. The pump checks the exact turn and capacity again.
+          const saved=this.store.read();
+          for(const row of saved.inbox)if(row.state==='queued'&&row.continuation&&!this.connections.get(row.worker)?.runtime.active) {
+            const attempt=member(saved.attempts,row.continuation.attempt,'attempt'),worker=member(saved.workers,row.worker,'worker');
+            if(attempt.state==='awaiting_report'&&worker.session===row.continuation.session&&member(saved.items,attempt.item,'task').mission===mission.id)await this.open(worker);
+          }
+        }
         this.update(action,action==='mission.pause'?'Paused queued inputs and new dispatch':'Resumed dispatch',{mission:mission.id},data=>{
           member(data.missions,mission.id,'mission').state=action==='mission.pause'?'paused':'active';
         });
@@ -930,6 +1044,7 @@ export class MissionControl {
           return {criterion,reports};
         });
         if(verification.length!==mission.acceptance.length||new Set(verification.map(c=>c.criterion)).size!==verification.length)throw new BadRequest('Verify every mission criterion exactly once.');
+        await verifyReplacements(data,mission.id,new Set(verification.flatMap(check=>check.reports)));
         this.update(action,'Mission completed',{mission:mission.id},next=>Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification}));return {ok:true};
       }
       case 'task.create': {
@@ -944,8 +1059,13 @@ export class MissionControl {
         for(const id of dependencies)if(member(data.items,id,'dependency').mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
         const acceptance=strings(input.acceptance,'task criteria');
         if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Task criteria must be nonempty and distinct.');
+        const question=optionalText(input.question,'a question that changes the next action'),checkpointSeconds=input.checkpoint_seconds;
+        if(checkpointSeconds!==undefined&&(typeof checkpointSeconds!=='number'||!Number.isSafeInteger(checkpointSeconds)||checkpointSeconds<1||checkpointSeconds>2147483)) {
+          throw new BadRequest('Use a checkpoint between 1 and 2147483 seconds after the attempt starts.');
+        }
         const item:WorkItem={id:randomUUID(),mission:mission.id,worker:eligibleWorkers?null:workers[0]!.id,...(eligibleWorkers?{eligibleWorkers}:{}),title:text(input.title,'a task title'),
           objective:text(input.objective,'an objective'),inputs:strings(input.inputs,'inputs'),acceptance,dependencies,
+          ...(question?{question}:{}),...(checkpointSeconds?{checkpointSeconds}:{}),
           resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
           state:'queued',dispatched:false,blocker:null,created:now()};
         this.update(action,item.title,{mission:mission.id,item:item.id,...(item.worker?{worker:item.worker}:{})},next=>next.items.push(item));return item;
@@ -954,10 +1074,9 @@ export class MissionControl {
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander publishes graph work.');
         const data=this.store.read(),ids=[...new Set(strings(input.items,'task IDs'))];
         if(!ids.length)throw new BadRequest('Publish at least one graph task.');
-        const items=ids.map(id=>member(data.items,id,'task'));
+        const items=ids.map(id=>member(data.items,id,'task')),decision=routeDecision(input.decision);
         for(const item of items) {
           if(!item.eligibleWorkers||!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Publish pooled queued tasks, or explicitly retry failed/cancelled tasks after inspection.');
-          if(member(data.missions,item.mission,'mission').state==='completed')throw new Conflict('This mission is complete.');
           if(this.pendingWakes(data).some(message=>message.graph!.item===item.id))throw new Conflict('This task already has an unfinished graph wake.');
           if(data.inbox.some(message=>message.graph?.item===item.id&&message.state==='unknown'&&message.graph.resolution===undefined)) {
             throw new Conflict('Inspect the child Session and use message.resolve before publishing its uncertain graph wake again.');
@@ -972,28 +1091,41 @@ export class MissionControl {
           }
         }
         this.update(action,'Published '+items.length+' graph tasks',{},next=>{
-          for(const item of items)Object.assign(member(next.items,item.id,'task'),{worker:null,state:'queued',dispatched:true,blocker:null});
+          for(const id of ids)publishTask(next,id,decision);
         });return {published:ids};
       }
       case 'task.claim':return this.claim(input);
       case 'task.dispatch': {
         const data=this.store.read(),item=member(data.items,input.item,'task');
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander dispatches work.');
         if(item.eligibleWorkers)throw new Conflict('Use task.publish for pooled graph work; eligible children claim it.');
         if(this.worker(item.worker).defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Resolve or review the current attempt before dispatching again.');
+        const decision=routeDecision(input.decision);
         if(boolean(input.new_session)) {
+          checkPublication(data,item,decision);
           if(data.attempts.some(a=>a.worker===item.worker&&live(a)))throw new Conflict('Resolve the worker’s existing attempt before rotating Sessions.');
           await this.open(this.worker(item.worker),true);
         }
         this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker!},next=>{
-          Object.assign(member(next.items,item.id,'task'),{state:'queued',dispatched:true,blocker:null});
+          publishTask(next,item.id,decision);
         });return {queued:true,item:item.id};
       }
       case 'task.block': {
-        const item=member(this.store.read().items,input.item,'task'),reason=text(input.reason,'a blocker');
+        const current=this.store.read(),item=member(current.items,input.item,'task'),reason=text(input.reason,'a blocker');
         if(input.actor!==undefined&&input.actor!=='commander'&&input.actor!==item.worker)throw new Conflict('Only the commander or claimed child can block a task.');
-        this.update(action,reason,{mission:item.mission,item:item.id,...(item.worker?{worker:item.worker}:{})},data=>{member(data.items,item.id,'task').blocker=reason;});
-        this.notifyCommander(item,'Blocker: '+reason);return {ok:true};
+        if(!['queued','running','awaiting_report'].includes(item.state))throw new Conflict('Block queued work or an attempt that still needs a report.');
+        if(item.state==='queued'&&input.actor!==undefined&&input.actor!=='commander')throw new Conflict('Only the commander can hold queued work.');
+        this.update(action,reason,{mission:item.mission,item:item.id,...(item.worker?{worker:item.worker}:{})},data=>{
+          const task=member(data.items,item.id,'task');task.blocker=reason;
+          if(task.state==='queued') {
+            task.dispatched=false;
+            const wake=data.inbox.find(row=>row.graph?.item===item.id&&row.state==='queued');
+            if(wake){wake.state='cancelled';wake.cancelReason=reason;wake.graph!.outcome='unclaimed';}
+          }
+          if(task.state==='awaiting_report')queueMissingReport(data,data.attempts.findLast(a=>a.item===item.id)!);
+        });
+        return {ok:true};
       }
       case 'task.resolve': {
         const data=this.store.read(),item=member(data.items,input.item,'task'),reason=text(input.reason,'a resolution reason'),outcome=input.outcome;
@@ -1009,6 +1141,7 @@ export class MissionControl {
           const attempt=next.attempts.findLast(a=>a.item===item.id);
           if(attempt) {
             clearMissingReport(next,attempt.id);
+            for(const message of next.inbox)if(message.state==='unknown'&&message.continuation?.attempt===attempt.id)message.continuation.resolution=reason;
             if(attempt.report)resolveReview(next,attempt.report);
             Object.assign(attempt,{state:outcome,ended:attempt.ended??now(),error:reason});
           }
@@ -1046,7 +1179,7 @@ export class MissionControl {
         if(runtime?.active&&!runtime.ready)throw new Conflict('Wait for the worker to settle before reviewing its report.');
         const decision=input.decision,review=text(input.review,'review evidence and conclusion');
         if(decision!=='accepted'&&decision!=='returned')throw new BadRequest('Accept or return the report.');
-        if(decision==='accepted')await verifyReport(report);
+        if(decision==='accepted')await verifyReport(report,attempt);
         this.update(action,review,{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
           Object.assign(member(next.reports,report.id,'report'),{decision,review});
           const state=decision==='accepted'?'accepted':'failed';member(next.attempts,attempt.id,'attempt').state=state;
@@ -1083,6 +1216,7 @@ export class MissionControl {
     }
   }
   beginShutdown() {
+    clearTimeout(this.checkpointTimer);
     this.closing=true;for(const wake of [...this.waiters])wake();
     for(const {runtime} of this.connections.values())runtime.beginShutdown();
   }

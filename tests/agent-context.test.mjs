@@ -143,7 +143,7 @@ test('current commander guide grants scoped child reclamation without granting i
   assert.match(commander,/including stale automated notifications addressed to yourself/);
   assert.match(commander,/do not cancel unsatisfied work merely to unlock cleanup/);
   assert.match(commander,/Messages do not expire automatically/);
-  assert.match(commander,/native controls .*run first, then user\/operator messages, then ordinary host\/agent messages/);
+  assert.match(commander,/native controls .*run first, then user\/operator messages, continuations, missing-report notices and other host\/agent messages/);
   assert.match(commander,/Each class keeps FIFO order/);
   assert.match(commander,/never interrupts an input already sent or a running turn, reorders durable history, or replays delivered input/);
   assert.match(commander,/Native validates typed Research\/evolution references/);
@@ -165,6 +165,9 @@ test('current graph guidance reaches retained mission identities without changin
   assert.match(commander,/Acceptance unlocks published dependents automatically/);
   assert.match(commander,/inspect the cited evidence and call report_review immediately/);
   assert.match(commander,/Your own model and effort remain user-owned/);
+  assert.match(commander,/direct question dependencies.*decision .*accepted direct question report IDs/);
+  assert.match(commander,/awaiting_report via worker.send with worker, attempt and text/);
+  assert.match(worker,/\[excluded\].*task.block.*end in plain text without report_submit/);
   assert.match(worker,/Only claimed:true grants the returned task and attempt/);
   assert.match(worker,/first tool call is task_claim with no arguments/);
   assert.match(worker,/write_file and apply_patch take paths relative to your worker Project/);

@@ -5,10 +5,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {MissionControl} from '../dist/server/mission/controller.js';
+import {attemptPlan} from '../dist/server/mission/planning.js';
+import {evidence,verifyReport} from '../dist/server/mission/reports.js';
 
 async function fixture(t) {
   const directory=await realpath(await mkdtemp(join(tmpdir(),'echidna-mission-inbox-')));
-  const control=new MissionControl({archive:{directory},events:{changed(){}},runtime:{project:directory}},'http://127.0.0.1:1');
+  const open=()=>new MissionControl({archive:{directory},events:{changed(){}},runtime:{project:directory}},'http://127.0.0.1:1');
+  let control=open();
   const deliveries=[];
   control.store.update('fixture.identities','Seed identities for deterministic input boundaries',{},data=>{
     for(const id of ['commander','child'])data.workers.push({id,name:id,purpose:'Inbox ordering fixture',commander:id==='commander',
@@ -30,7 +33,7 @@ async function fixture(t) {
   const seed=messages=>control.store.update('fixture.inbox','Append input observations in durable arrival order',{},data=>data.inbox.push(...messages));
   const idle=(...ids)=>{for(const id of ids)control.connections.get(id).runtime.ready=true;};
   const command=input=>control.command({operation_id:randomUUID(),...input});
-  return {control,deliveries,seed,idle,command,directory};
+  return {control,deliveries,seed,idle,command,directory,restart:async()=>{await control.close();control=open();return control;}};
 }
 
 const message=(id,worker,kind,text,state='queued')=>({id,worker,kind,text,state,created:'2026-11-30T00:00:00Z'});
@@ -40,7 +43,8 @@ async function runningChild(t) {
   runtime.state=()=>({usage:[]});
   f.control.store.update('fixture.running','Child received the assignment',{},data=>{
     data.missions.push({id:'mission',state:'active',commander:'commander',parallelism:1});
-    data.items.push({id:'item',mission:'mission',worker:'child',title:'Task',objective:'Verify',acceptance:['Checked'],state:'running'});
+    data.items.push({id:'item',mission:'mission',worker:'child',title:'Task',objective:'Verify',acceptance:['Checked'],state:'running',
+      inputs:[],resources:['scratch'],dependencies:[],dispatched:true,blocker:null});
     data.attempts.push({id:'attempt',item:'item',worker:'child',session:runtime.session,state:'running',inputStarted:true,
       ended:null,baselineAudits:[],configurations:[],report:null});
   });
@@ -49,6 +53,148 @@ async function runningChild(t) {
     limitations:[],checks:[{criterion:'Checked',result:'passed',evidence:[artifact]}]});
   return {...f,runtime,submit};
 }
+
+async function waitingChild(t,receipt) {
+  const f=await runningChild(t);
+  if(receipt) {
+    f.runtime.overview=()=>({activity:'Resuming work',activityTime:new Date().toISOString()});
+    f.runtime.lastToolResult=receipt;
+    f.control.store.update('fixture.checkpoint','Work returned before blocking',{},data=>{
+      Object.assign(data.attempts[0],{started:'2026-01-01T00:00:00Z',checkpoint:{due:new Date(Date.now()+60000).toISOString()}});
+    });
+  }
+  f.runtime.appliedConfiguration={bytes:Buffer.from('active_agent_profile="current"\n[agent_profiles.current]\n')};
+  f.runtime.appliedRevision='current';
+  f.runtime.state=()=>({usage:[],composer:{model:'fixture',effort:'high'},vision:{model:null,route:'disabled'}});
+  await f.command({action:'task.block',actor:'child',item:'item',reason:'Need a temporary directory.'});
+  f.idle('child');f.control.observed('child');
+  await Promise.resolve();await f.control.serial;
+  const notice=f.control.store.read().inbox;
+  assert.equal(notice.length,1);assert.equal(notice[0].awaitingReport,'attempt');assert.match(notice[0].text,/temporary directory/);
+  const reply=(extra={})=>f.command({action:'worker.send',actor:'commander',worker:'child',attempt:'attempt',text:'Use scratch.',...extra});
+  const drain=async()=>{await Promise.resolve();await f.control.serial;};
+  return {...f,reply,drain};
+}
+
+for(const busy of ['running','reserved'])for(const explicit of [true,false])test(
+  'same-attempt reply respects a '+busy+' slot with '+(explicit?'explicit':'ordinary')+' worker.send',async t=>{
+    const f=await waitingChild(t);
+    f.control.store.update('fixture.slot','Another worker took the free slot',{},data=>{
+      data.workers.push({id:'peer',session:'peer-s'});
+      data.items.push({id:'other',worker:'peer',dependencies:[],inputs:[],resources:['other'],state:busy==='running'?'running':'queued',
+        mission:'mission',dispatched:true,eligibleWorkers:['peer']});
+      if(busy==='running')data.attempts.push({id:'peer-a',item:'other',worker:'peer',session:'peer-s',state:'running',ended:null});
+      else data.inbox.push({...message('wake','peer','host','claim','sent'),graph:{mission:'mission',item:'other'}});
+    });
+    const reply=await f.reply(explicit?{}:{attempt:undefined});await f.drain();
+    const pending=f.control.store.read();
+    assert.equal(pending.inbox.find(m=>m.id===reply.id).state,'queued');
+    assert.equal(pending.items[0].state,'awaiting_report');assert.ok(pending.items[0].blocker);assert.equal(f.deliveries.length,0);
+    f.control.store.update('fixture.release','The other turn settled',{},data=>{
+      data.items[1].state='accepted';
+      if(busy==='running')Object.assign(data.attempts[1],{state:'accepted',ended:new Date().toISOString()});
+      else data.inbox.find(row=>row.id==='wake').graph.outcome='unclaimed';
+    });
+    await f.control.pump();
+    const after=f.control.store.read();
+    assert.equal(after.attempts[0].id,'attempt');assert.equal(after.items[0].blocker,null);
+    assert.equal(after.attempts.filter(a=>a.state==='running').length,1);
+    assert.equal(after.attempts[0].configurations.length,1);assert.equal(f.deliveries.length,1);
+    assert.equal(after.inbox.find(m=>m.awaitingReport).state,'cancelled');
+  });
+
+for(const cause of ['report','resolution','new Session','new waiting turn'])test('undelivered reply cannot cross '+cause,async t=>{
+  const f=await waitingChild(t);f.runtime.ready=false;
+  await assert.rejects(f.reply({attempt:'earlier'}),/exact waiting attempt/);
+  const reply=await f.reply();await f.drain();
+  if(cause==='report')await f.submit();
+  else if(cause==='resolution') {
+    f.idle('child');await f.command({action:'task.resolve',item:'item',outcome:'cancelled',reason:'Inspected effects.'});
+  } else f.control.store.update('fixture.changed',cause,{},data=>{
+    if(cause==='new Session')data.workers[1].session='another';
+    else data.attempts[0].configurations.push({revision:'new turn'});
+  });
+  await f.drain();f.idle('child');await f.control.pump();
+  const message=f.control.store.read().inbox.find(m=>m.id===reply.id);
+  assert.equal(message.state,'cancelled');assert.match(message.cancelReason,/waiting turn/);
+  assert.equal(f.deliveries.length,0);
+});
+
+test('unconfirmed continuation keeps the blocker and cannot replay on another pump',async t=>{
+  const f=await waitingChild(t);
+  const bench=f.control.connections.get('child').workbench,send=bench.send;
+  bench.send=async(...args)=>{await send(...args);throw Error('Disconnected after write');};
+  const reply=await f.reply();await f.drain();f.idle('child');await f.control.pump();
+  const data=f.control.store.read();
+  assert.equal(data.inbox.find(m=>m.id===reply.id).state,'unknown');
+  assert.equal(data.attempts[0].state,'unknown');assert.ok(data.items[0].blocker);assert.equal(f.deliveries.length,1);
+  await assert.rejects(f.reply(),/waiting attempt/);
+  await f.command({action:'task.resolve',item:'item',outcome:'failed',reason:'Inspected the child.'});
+  assert.equal(f.control.store.read().inbox.find(m=>m.id===reply.id).continuation.resolution,'Inspected the child.');
+});
+
+test('interruption between continuation delivery and confirmation preserves uncertainty across restart',async t=>{
+  const f=await waitingChild(t);
+  f.runtime.ready=false;
+  const reply=await f.reply();await f.drain();
+  f.control.store.update('message.sending','Stopped before confirming the write',{},data=>{
+    data.inbox.find(row=>row.id===reply.id).state='unknown';
+  });
+  const reopened=await f.restart();
+  const data=reopened.store.read();
+  assert.equal(data.missions[0].state,'paused');
+  assert.equal(data.attempts[0].state,'unknown');
+  assert.equal(data.inbox.find(row=>row.awaitingReport).state,'cancelled');
+  assert.equal(data.inbox.find(row=>row.id===reply.id).state,'unknown');
+  assert.equal(data.inbox.some(row=>row.state==='queued'),false);
+});
+
+test('one explicit checkpoint distinguishes a quiet tool, a claim and a recorded work result',async t=>{
+  const f=await runningChild(t);
+  f.runtime.overview=()=>({activity:'Tool is running',activityTime:new Date().toISOString()});
+  f.control.store.update('fixture.checkpoint','An explicit checkpoint is due',{},data=>{
+    const attempt=data.attempts[0];attempt.started='2026-01-01T00:00:00Z';attempt.checkpoint={due:'2026-01-02T00:00:00Z'};
+    data.missions[0].state='paused';
+  });
+  f.control.checkpoints();assert.equal(f.control.store.read().inbox.length,0);
+  f.runtime.lastToolResult={name:'task_claim',time:new Date().toISOString()};
+  f.control.store.update('fixture.resume','Resume',{},data=>data.missions[0].state='active');
+  f.control.checkpoints();f.control.checkpoints();
+  const first=f.control.store.read();
+  assert.equal(first.inbox.length,1);assert.match(first.inbox[0].text,/Tool is running/);
+  assert.equal(first.attempts[0].state,'running');assert.ok(first.attempts[0].checkpoint.notified);
+  f.runtime.lastToolResult={name:'run_command',status:'succeeded',call:'one',time:new Date().toISOString()};
+  f.idle('commander');await f.control.pump();
+  assert.equal(f.deliveries.length,0);assert.equal(f.control.store.read().inbox[0].state,'cancelled');
+  const reopened=await f.restart();
+  assert.deepEqual(reopened.store.read().attempts[0].checkpoint.receipt,f.runtime.lastToolResult);
+});
+
+test('a result before a checkpoint avoids queuing a reminder',async t=>{
+  const f=await runningChild(t);
+  f.runtime.lastToolResult={name:'run_command',status:'succeeded',call:'first',time:new Date().toISOString()};
+  f.control.store.update('fixture.checkpoint','Result available by the deadline',{},data=>{
+    Object.assign(data.attempts[0],{started:'2026-01-01T00:00:00Z',checkpoint:{due:'2026-01-03T00:00:00Z'}});
+  });
+  f.control.checkpoints();
+  const after=f.control.store.read();
+  assert.deepEqual(after.attempts[0].checkpoint.receipt,f.runtime.lastToolResult);
+  assert.equal(after.inbox.length,0);assert.equal(after.attempts[0].state,'running');
+});
+
+test('a completed tool before a blocker satisfies the checkpoint across continuation and restart',async t=>{
+  const result={name:'run_command',status:'succeeded',call:'check',time:new Date().toISOString()};
+  const f=await waitingChild(t,result);
+  f.runtime.lastToolResult=undefined;
+  await f.reply();await f.drain();
+  f.control.store.update('fixture.due','Checkpoint after resumption',{},data=>data.attempts[0].checkpoint.due='2026-01-02T00:00:00Z');
+  f.control.checkpoints();
+  const data=f.control.store.read();
+  assert.equal(data.attempts[0].state,'running');
+  assert.equal(data.inbox.some(row=>row.checkpoint),false);
+  const reopened=await f.restart();
+  assert.deepEqual(reopened.store.read().attempts[0].checkpoint.receipt,result);
+});
 
 test('a disconnect during evidence capture keeps the unknown attempt and discards uncommitted snapshots',async t=>{
   const f=await runningChild(t);
@@ -60,6 +206,144 @@ test('a disconnect during evidence capture keeps the unknown attempt and discard
   assert.equal(data.attempts[0].state,'unknown');assert.equal(data.items[0].state,'unknown');
   assert.equal(data.reports.length,0);assert.ok(!data.inbox.some(row=>row.reviews));
   assert.deepEqual(await readdir(join(f.control.root,'report-artifacts')),[]);
+});
+
+test('publishing and explicit assignment need all and only accepted direct questions in the same mission',async t=>{
+  const f=await fixture(t);
+  f.control.store.update('fixture.plan','Two explanations and an independent precondition',{},data=>{
+    for(const id of ['prior','current'])data.missions.push({id,commander:'commander',parallelism:1,state:id==='prior'?'completed':'paused'});
+    for(const id of ['prior','a','b','normal','other']){
+      data.items.push({id,mission:id==='prior'?'prior':'current',state:'accepted',worker:'child',dependencies:[],resources:[],
+        ...(id==='normal'?{}:{question:'Is '+id+' the cause?'})});
+      data.attempts.push({id:'at-'+id,item:id,state:'accepted',worker:'child',ended:'2026-01-02T00:00:00Z',report:'r-'+id});
+      data.reports.push({id:'r-'+id,attempt:'at-'+id,decision:'accepted',artifacts:[]});
+    }
+  });
+  const create=(overrides={})=>f.command({action:'task.create',mission:'current',workers:['child'],dependencies:['a','b','normal'],
+    objective:'Apply the observed cause',title:'Implementation',inputs:[],resources:[],acceptance:['verified'],...overrides});
+  const draft=await create(),assigned=await create({workers:undefined,worker:'child'}),ordinary=await create({dependencies:['normal']});
+  const publish={action:'task.publish',items:[draft.id]},dispatch={action:'task.dispatch',item:assigned.id};
+  const decision={reports:['r-b','r-a'],reason:'The independent checks excluded input loss. Fix the filter.'};
+  await assert.rejects(create({question:'  '}),/question/);
+  await assert.rejects(create({checkpoint_seconds:0}),/checkpoint/);
+  await assert.rejects(create({dependencies:['prior']}),/same mission/);
+  for(const command of [publish,dispatch]) {
+    await assert.rejects(f.command(command),/route decision/);
+    await assert.rejects(f.command({...command,decision:{...decision,reason:' '}}),/reason/);
+    for(const reports of [['r-a'],['r-a','r-a'],['r-a','r-prior'],['r-a','r-other'],['r-normal','r-b'],['r-a','r-b','r-other']]) {
+      await assert.rejects(f.command({...command,decision:{...decision,reports}}),/route decision/);
+    }
+  }
+  await assert.rejects(f.command({...publish,items:[draft.id,ordinary.id],decision}),/separately/);
+  const current=id=>f.control.store.read().items.find(item=>item.id===id);
+  assert.equal(current(draft.id).dispatched,false);assert.equal(current(draft.id).decisions,undefined);
+  const change=state=>f.control.store.update('fixture.result','Check the status at publication',{},data=>data.reports.find(r=>r.id==='r-b').decision=state);
+  for(const state of ['pending','returned']){change(state);await assert.rejects(f.command({...publish,decision}),/route decision/);}
+  change('accepted');
+  await f.command({...publish,decision});await f.command({...dispatch,decision});
+  await f.command({...publish,items:[ordinary.id]});
+  assert.equal(current(ordinary.id).decisions,undefined);
+  await f.command({action:'task.block',actor:'commander',item:draft.id,reason:'New evidence changed the route.'});
+  await assert.rejects(f.command(publish),/route decision/);
+  assert.equal(current(draft.id).dispatched,false);
+  await f.command({...publish,decision:{...decision,reason:'Rechecked the fixed input.'}});
+  assert.deepEqual(current(draft.id).decisions.map(d=>d.reason),[decision.reason,'Rechecked the fixed input.']);
+  assert.equal(current(assigned.id).decisions[0].reason,decision.reason);
+  f.control.store.update('fixture.unpause','Inspect admission without delivering',{},data=>data.missions[1].state='active');
+  assert.equal(f.control.taskReason(current(draft.id),f.control.store.read()),null);
+  change('returned');
+  assert.match(f.control.taskReason(current(draft.id),f.control.store.read()),/route decision/);
+  const next=await create({dependencies:[draft.id]});
+  await f.command({action:'task.resolve',item:draft.id,outcome:'cancelled',reason:'Replaced.'});
+  await f.command({...publish,items:[next.id]});
+  assert.match(f.control.taskReason(current(next.id),f.control.store.read()),/dependency/);
+  assert.equal(f.deliveries.length,0);
+});
+
+async function versionedWork(t) {
+  const f=await fixture(t),path=join(f.directory,'result.txt');
+  f.control.store.update('fixture.mission','Versioned work',{},data=>{
+    data.missions.push({id:'m',state:'paused',commander:'commander',parallelism:1,acceptance:['Verified']});
+  });
+  async function record(id,dependencies=[]) {
+    const producer=!dependencies.length;
+    if(producer)await writeFile(path,id);
+    const {hash}=await evidence(path);
+    f.control.store.update('fixture.version',id,{},data=>{
+      const item={id,mission:'m',title:id,dependencies,inputs:producer?[]:[path,'Read '+path],
+        resources:producer?[path]:[],state:'accepted'};
+      data.items.push(item);
+      const plan=attemptPlan(data,item,new Date().toISOString());
+      if(!producer)assert.equal(attemptPlan(data,{...item,resources:[f.directory]},new Date().toISOString()).sources,undefined);
+      data.attempts.push({id,item:id,report:id,state:'accepted',...plan});
+      data.reports.push({id,attempt:id,decision:'accepted',checks:[],artifacts:producer?[{path,hash}]:[]});
+    });
+    return hash;
+  }
+  const finish=reports=>f.command({action:'mission.finish',mission:'m',report:'Checked',verification:[{criterion:'Verified',reports}]});
+  return {record,finish,path,read:()=>f.control.store.read()};
+}
+
+test('a cited artifact needs current evidence even without downstream consumers',async t=>{
+  const {record,finish,path}=await versionedWork(t);
+  await record('first');await writeFile(path,'changed');
+  await assert.rejects(finish(['first']),/current artifact/);
+  await record('replacement');
+  await assert.rejects(finish(['first']),/current artifact/);
+  await finish(['replacement']);
+});
+
+test('a replaced dependency needs the current producer and a cited recheck of each affected task',async t=>{
+  const {record,finish,read}=await versionedWork(t);
+  await record('original');
+  await record('alpha',['original']);await record('beta',['original']);
+  await record('new');
+  await record('new-alpha',['new','alpha']);
+  await assert.rejects(finish(['new','new-alpha']),/beta/);
+  await record('new-beta',['beta','new']);
+  await assert.rejects(finish(['new','new-alpha','beta']),/beta/);
+  await assert.rejects(finish(['original','new-alpha','new-beta']),/current artifact/);
+  await finish(['new','new-alpha','new-beta']);
+  const data=read();
+  assert.equal(data.missions[0].state,'completed');
+  assert.equal(data.attempts[1].sources[0].hash,data.reports[0].artifacts[0].hash);
+  assert.equal(data.reports[0].decision,'accepted');
+});
+
+test('the latest accepted direct producer wins for one path regardless of dependency order',async t=>{
+  const {record,read,path,finish}=await versionedWork(t);
+  await record('first');
+  const hash=await record('latest');
+  await record('a',['first','latest']);await record('b',['latest','first']);
+  const data=read();
+  for(const attempt of data.attempts.slice(2)) {
+    assert.deepEqual(attempt.sources,[{report:'latest',path,hash}]);
+    await verifyReport(data.reports.find(r=>r.id===attempt.report),attempt);
+  }
+  await finish(['latest','a','b']);
+});
+
+test('review order follows actual releases, then decisions and FIFO, without crossing operator input',async t=>{
+  const f=await fixture(t);
+  f.control.store.update('fixture.reviews','Only one report unblocks published work',{},data=>{
+    data.missions.push({id:'m',state:'active',commander:'commander',parallelism:2});
+    for(const id of ['later','probe','gate','last']) {
+      data.items.push({id,mission:'m',dependencies:[],resources:[],state:'awaiting_report',acceptance:['Checked'],...(id==='probe'?{question:'Which layer?'}:{})});
+      data.attempts.push({id,item:id,worker:'child',session:'child-session',state:'awaiting_report',inputStarted:true,ended:'2026-01-01T00:00:00Z'});
+    }
+    for(const [id,dependencies] of [['ready',['gate']],['wait',['later','last']],['choice',['probe']]]) {
+      data.items.push({id,mission:'m',dependencies,resources:[],state:'queued',dispatched:id!=='choice',worker:'child'});
+    }
+  });
+  for(const attempt of ['later','probe','gate','last'])await f.command({action:'report.submit',attempt,summary:'Checked '+attempt,
+    artifacts:[],limitations:[],checks:[{criterion:'Checked',result:'passed',evidence:['session:child-session']}]});
+  f.seed([message('question','commander','operator','User first')]);f.idle('commander');await f.control.pump();
+  assert.equal(f.deliveries[0].text,'User first');
+  f.idle('commander');await f.control.pump();
+  const {reports}=JSON.parse(f.deliveries[1].text.split('\n')[1]);
+  assert.deepEqual(reports.map(row=>row.item),['gate','probe','later','last']);
+  assert.deepEqual(reports[0].unlocks,['ready']);assert.deepEqual(reports[1].choices,['choice']);
+  assert.deepEqual(reports[2].unlocks,[]);assert.equal(f.control.store.read().reports.every(row=>row.decision==='pending'),true);
 });
 
 for(const outcome of ['submit','resolve'])test('a late '+outcome+' retires only the matching missing-report notice',async t=>{
