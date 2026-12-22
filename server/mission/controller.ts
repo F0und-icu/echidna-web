@@ -3,7 +3,7 @@ import {copyFile,chmod,mkdir,realpath,writeFile,rm} from 'node:fs/promises';
 import {constants,fsyncSync,realpathSync} from 'node:fs';
 import {join,dirname,basename,extname,isAbsolute} from 'node:path';
 import {stringify} from 'smol-toml';
-import type {Attempt,InboxMessage,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
+import type {Attempt,InboxMessage,Mission,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
 import type {MemoryScope} from '../../shared/workbench.js';
@@ -29,7 +29,8 @@ import {MissionStore} from './store.js';
 import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
 import {controlCli,provision,writeContext} from './provision.js';
 import {assertAwaitingReport,clearMissingReport,discardSnapshots,evidence,metrics,queueMissingReport,queueReview,resolveReview,reviewNotice,submittedReport,verifyReplacements,verifyReport} from './reports.js';
-import {attemptPlan,checkPublication,publishTask,resourceConflict,reviewImpact,routeDecision,waitingDecision} from './planning.js';
+import {advanceSources,attemptPlan,checkPublication,decisionPoints,follow,nextInstruction,planNotice,publishTask,queuePlan,resourceConflict,
+  retirePlans,reviewImpact,routeDecision,verificationPaths,waitingDecision} from './planning.js';
 import type {Attachment} from '../http/image-upload.js';
 
 type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
@@ -40,7 +41,7 @@ const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='que
 const executing=(attempt:Attempt)=>live(attempt)&&attempt.ended===null;
 const nativeControls=new Set(['/resume','/context','/agent reload']);
 const messagePriority=(message:InboxMessage)=>nativeControls.has(message.text.trim())?0:message.kind==='operator'?1:
-  message.continuation?2:message.awaitingReport?3:4;
+  message.continuation?2:message.awaitingReport?3:message.plan?5:4;
 const pendingMessage=(message:InboxMessage)=>message.state==='queued'||message.state==='unknown'&&
   message.graph?.resolution===undefined&&message.continuation?.resolution===undefined;
 const defaultsSyncMessage='Saved Session configuration has not been synchronized to worker defaults. Retry worker.configure before opening or sending new work.';
@@ -614,8 +615,8 @@ export class MissionControl {
   }
   private graphProjection(data:MissionData,revision:number,mission?:string):TaskGraph {
     const items=data.items.filter(item=>mission===undefined||item.mission===mission);
-    const pool=new Set(items.flatMap(item=>item.eligibleWorkers??[]));
-    return {revision,tasks:items.map(item=>{
+    const pool=new Set(items.flatMap(item=>item.eligibleWorkers??[])),points=decisionPoints(data);
+    return {revision,paths:verificationPaths(data,mission),tasks:items.map(item=>{
       let reason=this.taskReason(item,data)??this.reservedReason(item,data);
       if(reason===null) {
         const candidates=item.eligibleWorkers??(item.worker?[item.worker]:[]);
@@ -626,7 +627,8 @@ export class MissionControl {
       const waiting=item.state==='queued'&&waitingDecision(data,item,item.dispatched?item.decisions?.at(-1):undefined);
       const active=item.state==='running'&&data.attempts.findLast(a=>a.item===item.id);
       return {item:item.id,ready:reason===null,reason,dependencies:item.dependencies.filter(id=>member(data.items,id,'dependency').state!=='accepted'),
-        ...(waiting?{waitingDecision:waiting}:{}),...(item.state==='review'?{impact:reviewImpact(data,item)}:{}),
+        ...(waiting?{waitingDecision:waiting}:{}),...(points.has(item.id)?{needsPlan:true}:{}),
+        ...(item.state==='review'?{impact:reviewImpact(data,item)}:{}),
         ...(active?{receipt:this.receipt(active)}:{})};
     }),workers:[...pool].map(id=>{
       const attempt=data.attempts.findLast(row=>row.worker===id&&live(row));
@@ -746,6 +748,7 @@ export class MissionControl {
       this.update('message.sending','Sending input to CLI',{worker:message.worker},next=>{
         const row=member(next.inbox,message.id,'message');row.state='unknown';
         if(row.reviews)row.text=message.text=reviewNotice(next,row.reviews);
+        if(row.plan)row.text=message.text=planNotice(next,row.plan);
         if(attempt&&!target)row.continuation={attempt:attempt.id,session:attempt.session!,ended:attempt.ended,turn:attempt.configurations.length};
       });
       try {
@@ -896,6 +899,26 @@ export class MissionControl {
       sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')};
   }
 
+  private async task(data:MissionData,mission:Mission,input:Record<string,unknown>,dependencies:string[]):Promise<WorkItem> {
+    if(input.worker!==undefined&&input.workers!==undefined)throw new BadRequest('Choose one assigned worker or an eligible worker pool.');
+    const eligibleWorkers=input.workers===undefined?undefined:[...new Set(strings(input.workers,'eligible workers'))];
+    if(eligibleWorkers?.length===0)throw new BadRequest('A pooled task needs at least one eligible child.');
+    const workers=(eligibleWorkers??[input.worker]).map(id=>member(data.workers,id,'worker'));
+    if(mission.state==='completed'||workers.some(worker=>worker.commander))throw new BadRequest('Choose an unfinished mission and execution children.');
+    for(const id of dependencies)if(member(data.items,id,'dependency').mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
+    const acceptance=strings(input.acceptance,'task criteria');
+    if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Task criteria must be nonempty and distinct.');
+    const question=optionalText(input.question,'a question that changes the next action'),checkpointSeconds=input.checkpoint_seconds;
+    if(checkpointSeconds!==undefined&&(typeof checkpointSeconds!=='number'||!Number.isSafeInteger(checkpointSeconds)||checkpointSeconds<1||checkpointSeconds>2147483)) {
+      throw new BadRequest('Use a checkpoint between 1 and 2147483 seconds after the attempt starts.');
+    }
+    return {id:randomUUID(),mission:mission.id,worker:eligibleWorkers?null:workers[0]!.id,...(eligibleWorkers?{eligibleWorkers}:{}),title:text(input.title,'a task title'),
+      objective:text(input.objective,'an objective'),inputs:strings(input.inputs,'inputs'),acceptance,dependencies,
+      ...(question?{question}:{}),...(checkpointSeconds?{checkpointSeconds}:{}),
+      resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
+      state:'queued',dispatched:false,blocker:null,created:now()};
+  }
+
   private async perform(action:string,input:Record<string,unknown>):Promise<unknown> {
     if(input.native_session!==undefined) {
       const worker=this.worker(input.actor),runtime=this.connections.get(worker.id)?.runtime;
@@ -1027,11 +1050,12 @@ export class MissionControl {
         this.update(action,action==='mission.pause'?'Paused queued inputs and new dispatch':'Resumed dispatch',{mission:mission.id},data=>{
           member(data.missions,mission.id,'mission').state=action==='mission.pause'?'paused':'active';
         });
-        if(action==='mission.resume')this.addMessage(mission.commander,'[Echidna host event; not a new operator instruction]\nMission '+mission.id+' resumed. Inspect saved task states before continuing; unknown attempts must not be replayed.','host');
+        if(action==='mission.resume')this.addMessage(mission.commander,'[Echidna host event; not a new operator instruction]\nMission '+mission.id+' resumed. Check graph --mission '+mission.id+' for saved tasks and accepted findings marked needsPlan. Continue from those findings with task.advance or finish a verified goal. Never replay unknown attempts.','host');
         return {ok:true};
       }
       case 'mission.finish': {
         const data=this.store.read(),mission=member(data.missions,input.mission,'mission'),report=text(input.report,'a final report');
+        if(input.actor!==undefined&&input.actor!==mission.commander)throw new Conflict('Only the commander or operator can finish the mission.');
         if(mission.state==='completed')throw new Conflict('This mission already has a final report.');
         const items=data.items.filter(item=>item.mission===mission.id);
         if(!items.length||items.some(item=>item.state!=='accepted'&&item.state!=='cancelled'))throw new Conflict('Every work item must be accepted or explicitly cancelled first.');
@@ -1044,31 +1068,57 @@ export class MissionControl {
           return {criterion,reports};
         });
         if(verification.length!==mission.acceptance.length||new Set(verification.map(c=>c.criterion)).size!==verification.length)throw new BadRequest('Verify every mission criterion exactly once.');
-        await verifyReplacements(data,mission.id,new Set(verification.flatMap(check=>check.reports)));
-        this.update(action,'Mission completed',{mission:mission.id},next=>Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification}));return {ok:true};
+        const cited=new Set(verification.flatMap(check=>check.reports)),points=decisionPoints(data);
+        for(const item of items) {
+          if(item.stop?.kind==='blocked')throw new Conflict('Resolve the blocked finding before finishing: '+item.id);
+          if(item.stop?.kind!=='excluded'&&!(item.question&&points.has(item.id)))continue;
+          const id=data.attempts.findLast(a=>a.item===item.id)!.report!;
+          if(item.stop?.kind==='excluded') {
+            if(cited.has(id))throw new Conflict('An explicitly excluded branch cannot verify the goal: '+item.id);
+          } else if(!cited.has(id))throw new Conflict('Decide the remaining exploration with task.advance or cite its verified result: '+item.id);
+        }
+        await verifyReplacements(data,mission.id,cited);
+        this.update(action,'Mission completed',{mission:mission.id},next=>{
+          Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification});
+          retirePlans(next,items.map(i=>i.id));
+        });return {ok:true};
       }
       case 'task.create': {
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander plans the task graph.');
         const data=this.store.read(),mission=member(data.missions,input.mission,'mission');
-        if(input.worker!==undefined&&input.workers!==undefined)throw new BadRequest('Choose one assigned worker or an eligible worker pool.');
-        const eligibleWorkers=input.workers===undefined?undefined:[...new Set(strings(input.workers,'eligible workers'))];
-        if(eligibleWorkers?.length===0)throw new BadRequest('A pooled task needs at least one eligible child.');
-        const workers=eligibleWorkers?.map(id=>this.worker(id))??[this.worker(input.worker)];
-        if(mission.state==='completed'||workers.some(worker=>worker.commander))throw new BadRequest('Choose an unfinished mission and execution children.');
-        const dependencies=[...new Set(strings(input.dependencies,'dependencies'))];
-        for(const id of dependencies)if(member(data.items,id,'dependency').mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
-        const acceptance=strings(input.acceptance,'task criteria');
-        if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Task criteria must be nonempty and distinct.');
-        const question=optionalText(input.question,'a question that changes the next action'),checkpointSeconds=input.checkpoint_seconds;
-        if(checkpointSeconds!==undefined&&(typeof checkpointSeconds!=='number'||!Number.isSafeInteger(checkpointSeconds)||checkpointSeconds<1||checkpointSeconds>2147483)) {
-          throw new BadRequest('Use a checkpoint between 1 and 2147483 seconds after the attempt starts.');
-        }
-        const item:WorkItem={id:randomUUID(),mission:mission.id,worker:eligibleWorkers?null:workers[0]!.id,...(eligibleWorkers?{eligibleWorkers}:{}),title:text(input.title,'a task title'),
-          objective:text(input.objective,'an objective'),inputs:strings(input.inputs,'inputs'),acceptance,dependencies,
-          ...(question?{question}:{}),...(checkpointSeconds?{checkpointSeconds}:{}),
-          resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
-          state:'queued',dispatched:false,blocker:null,created:now()};
+        const item=await this.task(data,mission,input,[...new Set(strings(input.dependencies,'dependencies'))]);
         this.update(action,item.title,{mission:mission.id,item:item.id,...(item.worker?{worker:item.worker}:{})},next=>next.items.push(item));return item;
+      }
+      case 'task.advance': {
+        const data=this.store.read(),mission=member(data.missions,input.mission,'mission');
+        if(input.actor!==undefined&&input.actor!==mission.commander)throw new Conflict('Only the commander or operator can advance a finding.');
+        const reports=strings(input.reports,'source report IDs'),reason=text(input.reason,'a decision reason'),time=now();
+        const sources=advanceSources(data,mission,reports);
+        const stop=input.stop;
+        if(stop!==undefined) {
+          if(input.tasks!==undefined)throw new BadRequest('Choose either follow-up tasks or a stop reason.');
+          if(stop!=='excluded'&&stop!=='resolved'&&stop!=='blocked')throw new BadRequest('Stop as excluded, resolved or blocked.');
+          if(data.items.some(i=>i.dispatched&&i.state!=='cancelled'&&i.dependencies.some(id=>sources.includes(id)))) {
+            throw new Conflict('This finding already has downstream work. Resolve that work first.');
+          }
+          this.update(action,reason,{mission:mission.id},next=>{
+            for(const id of sources)member(next.items,id,'task').stop={kind:stop,reason,time};
+            retirePlans(next,sources);
+          });
+          return {stop,items:sources};
+        }
+        if(!Array.isArray(input.tasks)||!input.tasks.length)throw new BadRequest('Provide at least one follow-up task or a stop.');
+        const tasks=await Promise.all(input.tasks.map(raw=>{
+          const spec=object(raw);
+          if(spec.mission!==undefined||spec.dependencies!==undefined)throw new BadRequest('The mission and dependencies come from the accepted reports.');
+          return this.task(data,mission,spec,sources);
+        }));
+        for(const task of tasks)if(task.worker&&member(data.workers,task.worker,'worker').defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
+        this.update(action,reason,{mission:mission.id},next=>{
+          follow(next,sources);
+          for(const task of tasks)next.items.push({...task,dispatched:true,decisions:[{reports,reason,time}]});
+        });
+        return {published:tasks.map(task=>task.id)};
       }
       case 'task.publish': {
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander publishes graph work.');
@@ -1099,7 +1149,7 @@ export class MissionControl {
         const data=this.store.read(),item=member(data.items,input.item,'task');
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander dispatches work.');
         if(item.eligibleWorkers)throw new Conflict('Use task.publish for pooled graph work; eligible children claim it.');
-        if(this.worker(item.worker).defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
+        if(member(data.workers,item.worker,'worker').defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!['queued','failed','cancelled'].includes(item.state))throw new Conflict('Resolve or review the current attempt before dispatching again.');
         const decision=routeDecision(input.decision);
         if(boolean(input.new_session)) {
@@ -1122,6 +1172,7 @@ export class MissionControl {
             task.dispatched=false;
             const wake=data.inbox.find(row=>row.graph?.item===item.id&&row.state==='queued');
             if(wake){wake.state='cancelled';wake.cancelReason=reason;wake.graph!.outcome='unclaimed';}
+            if(item.dispatched&&item.dependencies.length)queuePlan(data,member(data.missions,item.mission,'mission'),item.dependencies);
           }
           if(task.state==='awaiting_report')queueMissingReport(data,data.attempts.findLast(a=>a.item===item.id)!);
         });
@@ -1138,6 +1189,9 @@ export class MissionControl {
         if(item.state==='accepted')throw new Conflict('An accepted task cannot be resolved again.');
         this.update(action,reason,{mission:item.mission,item:item.id},next=>{
           member(next.items,item.id,'task').state=outcome;
+          if(outcome==='cancelled'&&item.state!=='cancelled'&&item.dispatched&&item.dependencies.length) {
+            queuePlan(next,member(next.missions,item.mission,'mission'),item.dependencies);
+          }
           const attempt=next.attempts.findLast(a=>a.item===item.id);
           if(attempt) {
             clearMissingReport(next,attempt.id);
@@ -1180,12 +1234,15 @@ export class MissionControl {
         const decision=input.decision,review=text(input.review,'review evidence and conclusion');
         if(decision!=='accepted'&&decision!=='returned')throw new BadRequest('Accept or return the report.');
         if(decision==='accepted')await verifyReport(report,attempt);
+        let needsPlan=false;
         this.update(action,review,{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
           Object.assign(member(next.reports,report.id,'report'),{decision,review});
           const state=decision==='accepted'?'accepted':'failed';member(next.attempts,attempt.id,'attempt').state=state;
           member(next.items,item.id,'task').state=state;
           resolveReview(next,report.id);
-        });return {decision};
+          if(decision==='accepted')needsPlan=queuePlan(next,mission,[item.id]);
+        });
+        return needsPlan?{decision,next:{mission:mission.id,item:item.id,report:report.id,instruction:nextInstruction}}:{decision};
       }
       case 'lesson.record': {
         const data=this.store.read(),worker=this.worker(input.worker),report=member(data.reports,input.report,'report');

@@ -38,6 +38,176 @@ async function fixture(t) {
 
 const message=(id,worker,kind,text,state='queued')=>({id,worker,kind,text,state,created:'2026-11-30T00:00:00Z'});
 
+async function acceptedIdea(t) {
+  const f=await fixture(t);
+  f.idle('child');
+  f.control.store.update('fixture.idea','Compare two causes',{},data=>{
+    data.workers.push({...data.workers.find(w=>w.id==='child'),id:'peer',session:'peer-session',sessions:['peer-session']});
+    data.missions.push({id:'m',goal:'Restore the missing rows',state:'active',acceptance:['Rows visible'],commander:'commander',parallelism:2});
+    for(const id of ['rows','sort']) {
+      const worker=id==='rows'?'child':'peer';
+      data.items.push({id,mission:'m',state:'awaiting_report',title:id,objective:'Check '+id,acceptance:['Checked'],
+        ...(id==='rows'?{question:'Were rows lost on import?'}:{}),worker,dependencies:[],resources:[],inputs:[],dispatched:true,blocker:null});
+      data.attempts.push({id:'a-'+id,item:id,session:worker+'-session',worker,state:'awaiting_report',inputStarted:true,ended:new Date().toISOString()});
+    }
+  });
+  const submit=(id,summary)=>f.command({action:'report.submit',attempt:'a-'+id,summary,artifacts:[],limitations:[],
+    checks:[{criterion:'Checked',result:'passed',evidence:['session:'+(id==='rows'?'child':'peer')+'-session']}]});
+  const rows=await submit('rows','[excluded] All rows were imported.'),sort=await submit('sort','Sorting preserved the row IDs.');
+  const accept=report=>f.command({action:'report.review',report:report.id,decision:'accepted',review:'Checked the recorded IDs.'});
+  const read=()=>f.control.store.read();
+  const pending=()=>read().inbox.filter(row=>row.plan&&row.state==='queued');
+  const advance=(reports,body)=>f.command({action:'task.advance',mission:'m',actor:'commander',reports,reason:'Next check',...body});
+  const follow={title:'Filter',question:'Does filtering hide the row?',workers:['child'],objective:'Compare before and after.',acceptance:['Checked'],inputs:[],resources:[]};
+  const finish=reports=>f.command({action:'mission.finish',mission:'m',report:'Verified the rows.',verification:[{criterion:'Rows visible',reports}]});
+  return {...f,read,pending,advance,follow,accept,rows,sort,finish};
+}
+
+test('accepted leaves ask once for a decision, merge adjacent findings and preserve sent input',async t=>{
+  const f=await acceptedIdea(t);
+  const result=await f.accept(f.rows);
+  assert.equal(result.decision,'accepted');
+  assert.equal(result.next.report,f.rows.id);
+  assert.match(result.next.instruction,/task\.advance/);
+  await f.accept(f.sort);
+  assert.deepEqual(f.pending().map(r=>r.plan),[[f.rows.id,f.sort.id]]);
+  assert.ok(!f.pending()[0].text.includes(f.read().missions[0].goal),'a reminder only expands when sent');
+  f.idle('commander');
+  await f.control.pump();
+  const notice=JSON.parse(f.deliveries[0].text.split('\n')[1]);
+  assert.equal(notice.goal,f.read().missions[0].goal);
+  assert.deepEqual(notice.findings.map(r=>r.report),[f.rows.id,f.sort.id]);
+  assert.equal(notice.findings[0].conclusion,'excluded');
+  assert.ok(!('summary' in notice.findings[0]),'the follow-up references the reviewed report without repeating its contents');
+  assert.deepEqual(notice.criteria,['Rows visible']);
+  const sent=f.read().inbox.find(r=>r.plan);
+  f.idle('commander');await f.control.pump();
+  assert.equal(f.deliveries.length,1,'no model polling for a missed choice');
+  f.control.connections.get('child').runtime.ready=false;
+  await f.advance([f.rows.id,f.sort.id],{tasks:[f.follow]});
+  assert.deepEqual(f.read().inbox.find(r=>r.plan),sent);
+});
+
+test('task.advance publishes one atomic fork from accepted evidence, including an ordinary report',async t=>{
+  const f=await acceptedIdea(t),reports=[f.rows.id,f.sort.id],tasks=[f.follow,{...f.follow,workers:undefined,worker:'child',title:'Check blank keys'}];
+  await f.accept(f.rows);
+  await assert.rejects(f.advance(reports,{tasks}),/accepted report/);
+  await f.accept(f.sort);
+  for(const bad of [[],[f.rows.id,f.rows.id]])await assert.rejects(f.advance(bad,{tasks}),/distinct/);
+  await assert.rejects(f.advance(reports,{actor:'child',tasks}),/commander/);
+  await assert.rejects(f.advance(reports,{tasks:[]}),/at least one/);
+  await assert.rejects(f.advance(reports,{reason:' ',tasks}),/reason/);
+  await assert.rejects(f.advance(reports,{tasks:[f.follow,{...f.follow,acceptance:[]}]}),/criteria/);
+  await assert.rejects(f.advance(reports,{tasks:[{...f.follow,dependencies:[]}]}),/dependencies/);
+  await assert.rejects(f.advance(reports,{tasks,stop:'excluded'}),/either/);
+  assert.equal(f.read().items.length,2);
+  assert.equal(f.pending().length,1);
+  f.control.connections.get('child').runtime.ready=false;
+  const input={tasks,operation_id:randomUUID()},result=await f.advance(reports,input);
+  assert.equal(result.published.length,2);
+  assert.deepEqual(await f.advance(reports,input),result);
+  const next=f.read().items.slice(2);
+  assert.deepEqual(next.map(task=>task.id),result.published);
+  for(const task of next){
+    assert.equal(task.dispatched,true);
+    assert.deepEqual(task.dependencies,['rows','sort']);
+    assert.deepEqual(task.decisions[0].reports,reports);
+    assert.equal(task.decisions[0].reason,'Next check');
+    assert.equal(f.control.taskReason(task,f.read()),null);
+  }
+  assert.equal(f.pending().length,0);
+  assert.ok(!f.read().inbox.find(row=>row.plan).text.includes(f.read().missions[0].goal),'an immediate decision keeps the brief out of cancelled history');
+  await assert.rejects(f.advance([f.rows.id],{stop:'excluded'}),/downstream/);
+  assert.equal(f.read().attempts.length,2);
+});
+
+test('branch decisions retire only the matching planning reminder and blocked evidence cannot close the goal',async t=>{
+  const f=await acceptedIdea(t);
+  await f.accept(f.rows);await f.accept(f.sort);
+  await assert.rejects(f.finish([f.sort.id]),/exploration/);
+  await f.advance([f.rows.id],{stop:'excluded',reason:'The import retained the row.'});
+  assert.deepEqual(f.pending().map(r=>r.plan),[[f.sort.id]]);
+  await f.advance([f.sort.id],{stop:'blocked',reason:'Need a sample.'});
+  assert.equal(f.pending().length,0);
+  await assert.rejects(f.finish([f.sort.id]),/blocked/);
+  await f.advance([f.sort.id],{stop:'resolved',reason:'The saved sample includes the row.'});
+  await assert.rejects(f.finish([f.rows.id]),/excluded/);
+  await f.finish([f.sort.id]);
+  const graph=f.control.graph('m');
+  assert.deepEqual(graph.paths,[{mission:'m',criterion:'Rows visible',ends:['sort'],items:['sort']}]);
+  assert.equal(graph.tasks.some(r=>r.needsPlan),false);
+  await assert.rejects(f.advance([f.sort.id],{tasks:[f.follow]}),/complete/);
+});
+
+test('advancing requires a current same-mission finding and a synchronized assignee',async t=>{
+  const f=await acceptedIdea(t);
+  await f.accept(f.rows);await f.accept(f.sort);
+  f.control.store.update('fixture.history','Prior mission and a superseded attempt',{},data=>{
+    data.missions.unshift({id:'prior',state:'completed',verification:[{criterion:'Earlier proof',reports:['prior-r']}]});
+    data.items.unshift({...data.items[0],mission:'prior',id:'prior-item'});
+    for(const [id,item] of [['prior','prior-item'],['stale','rows']]){
+      data.attempts.unshift({id,item,state:'accepted',report:id+'-r'});
+      data.reports.unshift({id:id+'-r',attempt:id,decision:'accepted'});
+    }
+    data.workers.find(w=>w.id==='child').defaultsSyncSession='child-session';
+  });
+  const tasks=[f.follow,{...f.follow,workers:undefined,worker:'child'}];
+  for(const id of ['prior-r','stale-r'])await assert.rejects(f.advance([id],{tasks}),/current accepted/);
+  await assert.rejects(f.advance([f.rows.id],{tasks}),/synchronized/);
+  assert.equal(f.read().items.length,3,'an invalid assignee blocks the complete fork');
+  assert.deepEqual(f.pending()[0].plan,[f.rows.id,f.sort.id]);
+  assert.deepEqual(f.control.graph('m').paths,[]);
+  assert.deepEqual(f.control.graph('prior').paths,[{mission:'prior',criterion:'Earlier proof',ends:['prior-item'],items:['prior-item']}]);
+  await assert.rejects(f.command({action:'mission.finish',mission:'m',actor:'child',report:'Done.',
+    verification:[{criterion:'Rows visible',reports:[f.rows.id,f.sort.id]}]}),/commander/);
+});
+
+test('only cancellation of the last published route reopens its parent, and a draft can take it over',async t=>{
+  const f=await acceptedIdea(t);
+  await f.command({action:'mission.pause',mission:'m'});
+  await f.accept(f.rows);await f.accept(f.sort);
+  const {published}=await f.advance([f.rows.id],{tasks:[f.follow,{...f.follow,title:'Other route'}]});
+  const draft=await f.command({action:'task.create',mission:'m',...f.follow,dependencies:['rows']});
+  const cancel=item=>f.command({action:'task.resolve',item,outcome:'cancelled',reason:'Superseded.'});
+  const next=()=>f.control.graph('m').tasks.find(r=>r.item==='rows').needsPlan;
+  await cancel(published[0]);
+  assert.equal(next(),undefined);
+  assert.deepEqual(f.pending()[0].plan,[f.sort.id]);
+  await cancel(published[1]);
+  assert.equal(next(),true);
+  assert.deepEqual(f.pending()[0].plan,[f.sort.id,f.rows.id]);
+  await f.command({action:'task.publish',items:[draft.id],decision:{reports:[f.rows.id],reason:'Use a narrower input.'}});
+  assert.equal(next(),undefined);
+  assert.deepEqual(f.pending()[0].plan,[f.sort.id]);
+  await f.command({action:'task.block',item:draft.id,reason:'The new sample needs a different comparison.'});
+  assert.equal(next(),true);
+  assert.deepEqual(f.pending()[0].plan,[f.sort.id,f.rows.id]);
+  await cancel(draft.id);
+  assert.deepEqual(f.pending()[0].plan,[f.sort.id,f.rows.id],'cancelling a held draft does not repeat the planning input');
+  f.idle('commander');await f.control.pump();
+  assert.deepEqual(f.deliveries,[],'paused missions send neither planning nor worker inputs');
+  const control=await f.restart();
+  assert.equal(control.store.read().missions[0].state,'paused');
+  assert.deepEqual(control.store.read().inbox.filter(r=>r.plan&&r.state==='queued').map(r=>r.plan),[[f.sort.id,f.rows.id]]);
+});
+
+test('a new review precedes planning, and uncertain planning inputs never change or replay',async t=>{
+  const f=await acceptedIdea(t);
+  await f.accept(f.rows);
+  f.idle('commander');await f.control.pump();
+  assert.equal(JSON.parse(f.deliveries[0].text.split('\n')[1]).reports[0].report,f.sort.id);
+  await f.accept(f.sort);
+  const bench=f.control.connections.get('commander').workbench,send=bench.send;
+  bench.send=async(...args)=>{await send(...args);throw Error('Delivery confirmation lost');};
+  f.idle('commander');await f.control.pump();
+  const unknown=f.read().inbox.find(r=>r.plan);
+  assert.equal(unknown.state,'unknown');
+  f.idle('commander');await f.control.pump();
+  await f.finish([f.rows.id,f.sort.id]);
+  assert.deepEqual(f.read().inbox.find(r=>r.plan),unknown);
+  assert.equal(f.deliveries.length,2);
+});
+
 async function runningChild(t) {
   const f=await fixture(t),runtime=f.control.connections.get('child').runtime;
   runtime.state=()=>({usage:[]});

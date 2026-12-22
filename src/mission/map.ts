@@ -1,15 +1,16 @@
 import type {GraphTask,Mission,MissionSnapshot,Report,WorkerView,WorkItem} from '../../shared/mission.js';
 import {icon,node,readable as label,fadeInPanels} from '../dom.js';
 import {workerStatus} from './session-picker.js';
+import {createProgressPath,type PathStep} from './progress.js';
 
 export type MapSelection={kind:'commander'|'worker'|'task'|'report'|'memory';id:string};
 type Point={x:number;y:number};
 type MapNode=Point&{kind:Exclude<MapSelection['kind'],'worker'>;id:string;key:string;label:string;subtitle:string;state:string;width:number;height:number;
-  phase?:string;owner?:string;reason?:string;evidence?:string;report?:string};
+  phase?:string;owner?:string;reason?:string;evidence?:string;report?:string;needsPlan?:boolean};
 type Edge={from:string;to:string;kind:'command'|'dependency'|'report'|'memory';active:boolean;route?:'pending'|'chosen'};
 type Lane={depth:number;count:number;x:number};
 type Relation='selected'|'upstream'|'downstream'|'owned'|'eligible';
-const ns='http://www.w3.org/2000/svg',cardWidth=284,cardHeight=190,firstRow=165;
+const ns='http://www.w3.org/2000/svg',cardWidth=284,cardHeight=190,firstRow=165,rowGap=248,laneGap=410;
 const key=(kind:string,id:string)=>kind+':'+id;
 function svg<K extends keyof SVGElementTagNameMap>(tag:K,attrs:Record<string,string|number>={}) {
   const element=document.createElementNS(ns,tag);
@@ -28,6 +29,7 @@ const short=(value:string,width=36)=>lines(value,width,1)[0]??'';
 const countLabel=(count:number,one:string,many=one+'s')=>count+' '+(count===1?one:many);
 
 export function taskSignal(task:WorkItem,ready?:GraphTask,report?:Report) {
+  if(task.stop)return {status:label(task.stop.kind),detail:task.stop.reason};
   if(task.state==='unknown')return {status:'Verify outcome',detail:'Inspect the Session and effects before continuing.'};
   if(task.state==='awaiting_report')return {status:'Needs reply',detail:task.blocker??'Resume this attempt to finish the report.'};
   if(task.blocker&&['queued','running'].includes(task.state))return {status:'Blocked',detail:task.blocker};
@@ -39,6 +41,7 @@ export function taskSignal(task:WorkItem,ready?:GraphTask,report?:Report) {
     if(impact.length)return {status:'In review',detail:impact.join(' · ')};
   }
   if(task.question&&task.state==='accepted'&&report?.conclusion)return {status:label(report.conclusion),detail:task.question};
+  if(ready?.needsPlan)return {status:'Next step',detail:'Finding awaiting a decision'};
   if(task.question&&task.state==='running')return {status:'Exploring',detail:task.question};
 }
 
@@ -107,13 +110,19 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   const footer=node('div','mission-map-footer'),context=node('span','mission-map-context'),help=node('span','mission-map-help','Drag to pan · 0 fit · F active');
   const pathFocus=action('Fit selected task path','Fit path',()=>fitPath()),showDetails=action('Inspect selection','Inspect',inspect);
   pathFocus.prepend(icon('path'));showDetails.prepend(icon('requests'));
+  const trail=createProgressPath(element,id=>{
+    onSelect({kind:'task',id});focusSelection();
+    nodes.querySelector<SVGGElement>(`[data-task="${CSS.escape(id)}"]`)!.focus({preventScroll:true});
+  });
+  explore.append(trail.button);
   context.setAttribute('aria-live','polite');footer.append(context,help,pathFocus,showDetails);
-  bar.append(heading,explore,controls);element.append(bar,filters,progress,pool,stage,footer);
+  bar.append(heading,explore,controls);element.append(bar,filters,progress,pool,stage,footer,trail.panel);
   let missionId='',graph:MapNode[]=[],links:Edge[]=[],lanes:Lane[]=[],selection:MapSelection|null=null,tasks:WorkItem[]=[],selectedTaskId:string|undefined;
   let scale=1,pan={x:0,y:0},bounds={x:0,y:0,width:1000,height:600},needsView=true,viewMode:'auto'|'manual'|'overview'='auto';
   let relations=new Map<string,Relation>(),relatedKeys=new Set<string>(),matches:MapNode[]=[];
   const positions=new Map<string,Point>();
   let taskLookup=new Map<string,WorkItem>();
+  let verified=new Set<string>(),endpoints=new Set<string>();
   function point(item:MapNode){return positions.get(item.key)??item;}
   let travel:Animation|undefined,lastWidth=0,lastHeight=0;
   function transform(animate=false){
@@ -170,7 +179,8 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     needsView=false;viewMode=manual?'manual':'auto';transform(manual);
   }
   function activeNode(){return graph.find(item=>item.kind==='task'&&item.phase==='running')??graph.find(item=>item.kind==='task'&&item.phase==='review')
-    ??graph.find(item=>item.kind==='task'&&item.phase==='ready')??graph.find(item=>item.kind==='task')??graph.find(item=>item.kind==='commander');}
+    ??graph.find(item=>item.needsPlan)??graph.find(item=>item.kind==='task'&&item.phase==='ready')
+    ??graph.find(item=>item.phase==='attention')??graph.find(item=>endpoints.has(item.id))??graph.find(item=>item.kind==='task')??graph.find(item=>item.kind==='commander');}
   function initialView(){
     if(!graph.length||!stage.clientWidth||!stage.clientHeight)return;
     if(overviewScale()>=.8){fit();viewMode='auto';}else center(activeNode()!,false);
@@ -308,6 +318,12 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     // paths from different rows enter above or below the same-row arrow.
     const row=edge.kind==='dependency'?Math.sign(b.y-a.y):0;
     const exit=edge.kind==='dependency'&&from.report?a.y+(row>0?from.height/2-8:-from.height/3):a.y;
+    // A merge can skip a lane. Cross the gap between rows, then turn in
+    // the space between the last report label and the destination card.
+    if(edge.kind==='dependency'&&b.x-a.x>laneGap&&!positions.has(from.key)&&!positions.has(to.key)){
+      const side=row||1,bridge=a.y+side*rowGap/2,entry=b.y+(row?-row:side)*(to.height/2-12);
+      return `M ${start} ${a.y+side*(from.height/2-8)} Q ${start+22} ${bridge} ${start+58} ${bridge} H ${end-38} C ${end-12} ${bridge} ${end-28} ${entry} ${end} ${entry}`;
+    }
     const entry=edge.kind==='dependency'&&from.report&&!row?b.y-to.height/3:b.y-row*to.height/4;
     const bend=direction*Math.abs(end-start)*.45;
     return `M ${start} ${exit} C ${start+bend} ${exit} ${end-bend} ${entry} ${end} ${entry}`;
@@ -325,7 +341,8 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       group.setAttribute('aria-pressed',String(selected));
       group.classList.toggle('is-muted',hasRelation&&!relatedKeys.has(item.key));
       if(relation)group.setAttribute('data-relation',relation);else group.removeAttribute('data-relation');
-      if(item.kind==='task')group.querySelector('.mission-task-relation')!.textContent=relation?label(relation):'';
+      if(item.kind==='task')group.querySelector('.mission-task-relation')!.textContent=relation?label(relation):
+        endpoints.has(item.id)?'Verifies goal':item.needsPlan?'To decide':'';
       miniNodes.children[i].classList.toggle('is-selected',selected);
     });
     highlight();
@@ -348,6 +365,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     }
     for(const edge of links){
       const d=connection(edge),path=svg('path',{d,'data-kind':edge.kind,'data-active':String(edge.active),'data-from':edge.from,'data-to':edge.to});
+      if((edge.kind==='dependency'||edge.kind==='command')&&verified.has(lookup.get(edge.to)!.id))path.dataset.verified='true';
       if(edge.kind!=='memory')path.setAttribute('marker-end',edge.route?'url(#mission-fork)':'url(#mission-arrow)');
       if(edge.route) {
         const target=lookup.get(edge.to)!,title=svg('title');
@@ -366,6 +384,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       const p=point(item),group=svg('g',{transform:`translate(${p.x} ${p.y})`,class:'mission-map-node'+(item.kind==='task'?' mission-task':''),tabindex:0,role:'button',
         'aria-label':[item.kind+': '+item.label,item.subtitle,item.owner,item.reason,item.evidence].filter(Boolean).join(' · '),'data-kind':item.kind,'data-state':item.state,'data-key':item.key});
       if(item.kind==='task')group.dataset.task=item.id;if(item.phase)group.dataset.phase=item.phase;
+      if(verified.has(item.id))group.dataset.verified=endpoints.has(item.id)?'direct':'upstream';
       if(entering?.has(item.id)&&item.kind==='task')group.classList.add('is-new');
       const title=svg('title');title.textContent=[item.label,item.subtitle,item.owner,item.reason,item.evidence].filter(Boolean).join('\n');group.append(title);
       if(item.kind==='task')drawTask(item,group);
@@ -497,40 +516,49 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     selectedTaskId=selection?.kind==='task'?selection.id:selection?.kind==='report'?data.attempts.find(attempt=>attempt.report===selection!.id)?.item:undefined;
     taskLookup=new Map(tasks.map(task=>[task.id,task]));
     const ranks=new Map<string,number>(),workers=new Map(data.workers.map(worker=>[worker.id,worker]));
-    const readiness=new Map(data.graph?.tasks.map(task=>[task.item,task])),members=new Map(data.graph?.workers.map(worker=>[worker.worker,worker]));
+    const readiness=new Map(data.graph.tasks.map(task=>[task.item,task])),members=new Map(data.graph.workers.map(worker=>[worker.worker,worker]));
     const attempts=new Map(data.attempts.map(attempt=>[attempt.item,attempt])),reports=new Map(data.reports.map(report=>[report.id,report]));
     // Graph admission owns cycle/reference validation; the view resolves order-independent depth.
     function rank(id:string):number{if(ranks.has(id))return ranks.get(id)!;const value=Math.max(0,...taskLookup.get(id)!.dependencies.map(dependency=>rank(dependency)+1));ranks.set(id,value);return value;}
     for(const task of tasks)rank(task.id);
     const commander=workers.get(mission.commander)!,status=workerStatus(commander);
-    const waking=new Map(data.graph?.workers.filter(worker=>worker.state==='waking').map(worker=>[worker.item,worker]));
+    const waking=new Map(data.graph.workers.filter(worker=>worker.state==='waking').map(worker=>[worker.item,worker]));
     const rows=new Map<number,Set<number>>(),placed=new Map<string,number>();
+    const paths=data.graph.paths.filter(p=>p.mission===mission.id);
+    verified=new Set(paths.flatMap(p=>p.items));endpoints=new Set(paths.flatMap(p=>p.ends));
+    const steps:PathStep[]=[];
     for(const task of tasks){
       const depth=ranks.get(task.id)!,taken=rows.get(depth)??new Set<number>();
-      const parent=task.dependencies.find(id=>taskLookup.get(id)!.question);
+      const parent=task.dependencies.find(id=>ranks.get(id)===depth-1);
       let row=parent?placed.get(parent)??0:0;
       if(taken.has(row)){row=0;while(taken.has(row))row++;}
       taken.add(row);rows.set(depth,taken);placed.set(task.id,row);
-      const x=400+depth*410,y=firstRow+row*248,attempt=attempts.get(task.id),report=attempt?.report?reports.get(attempt.report):undefined;
+      const x=400+depth*laneGap,y=firstRow+row*rowGap,attempt=attempts.get(task.id),report=attempt?.report?reports.get(attempt.report):undefined;
       const ready=readiness.get(task.id),owner=task.worker?workers.get(task.worker):undefined,wake=waking.get(task.id);
-      const phase=task.state==='queued'?(ready?.ready&&!wake?'ready':'waiting'):task.state==='running'?'running':['review','awaiting_report'].includes(task.state)?'review':['failed','unknown'].includes(task.state)?'attention':task.state==='accepted'?'done':'cancelled';
+      const phase=task.state==='queued'?(ready?.ready&&!wake?'ready':'waiting'):task.state==='running'?'running':['review','awaiting_report'].includes(task.state)?'review':
+        task.stop?.kind==='blocked'||['failed','unknown'].includes(task.state)?'attention':task.state==='accepted'?'done':'cancelled';
       const signal=taskSignal(task,ready,report);
       const subtitle=signal?.status??(wake?'Wake pending':ready?.ready?(task.eligibleWorkers?'Ready to claim':'Ready to dispatch'):task.state==='queued'&&!task.dispatched?'Draft':task.state==='queued'&&ready?'Waiting':label(task.state));
-      const reason=signal?.detail??task.question??(wake?'Waking '+workers.get(wake.worker)!.name+' · claim pending':ready?.ready?'Dependencies accepted · available':ready?.reason??label(task.state));
+      const finding=task.state==='accepted'?report!.summary:undefined;
+      const reason=task.stop?.reason??finding??signal?.detail??task.question??(wake?'Waking '+workers.get(wake.worker)!.name+' · claim pending':ready?.ready?'Dependencies accepted · available':ready?.reason??label(task.state));
       const ownerLabel=owner?owner.name:task.eligibleWorkers?.length?'Unclaimed · '+task.eligibleWorkers.length+' eligible Sessions':'Unclaimed';
+      steps.push({task,depth,status:subtitle,finding,needsPlan:ready?.needsPlan});
       const evidence=report?`${report.checks.filter(check=>check.result==='passed').length}/${countLabel(report.checks.length,'report check')} passed · ${report.decision}`:`${countLabel(task.acceptance.length,'acceptance criterion','acceptance criteria')} · no report`;
-      graph.push({key:key('task',task.id),kind:'task',id:task.id,x,y,label:task.title,subtitle,state:task.state,width:cardWidth,height:cardHeight,phase,owner:ownerLabel,reason,evidence,report:report?.id});
+      graph.push({key:key('task',task.id),kind:'task',id:task.id,x,y,label:task.title,subtitle,state:task.state,width:cardWidth,height:cardHeight,phase,owner:ownerLabel,reason,evidence,report:report?.id,needsPlan:ready?.needsPlan});
       if(!task.dependencies.length)links.push({from:key('commander',commander.id),to:key('task',task.id),kind:'command',active:task.state==='running'});
-      for(const dependency of task.dependencies)links.push({from:key('task',dependency),to:key('task',task.id),kind:'dependency',active:task.state==='running',
-        route:ready?.waitingDecision?.includes(dependency)?'pending':taskLookup.get(dependency)!.question&&task.decisions?.length?'chosen':undefined});
+      for(const dependency of task.dependencies){
+        const source=attempts.get(dependency)?.report;
+        links.push({from:key('task',dependency),to:key('task',task.id),kind:'dependency',active:task.state==='running',
+          route:ready?.waitingDecision?.includes(dependency)?'pending':source&&task.decisions?.at(-1)?.reports.includes(source)?'chosen':undefined});
+      }
       if(report){graph.push({key:key('report',report.id),kind:'report',id:report.id,x:x+197,y:y+4,label:'Report',subtitle:label(report.decision),state:report.decision,width:46,height:62});links.push({from:key('task',task.id),to:key('report',report.id),kind:'report',active:false});}
     }
-    for(const [depth,taken] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count:taken.size,x:258+depth*410});
+    for(const [depth,taken] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count:taken.size,x:258+depth*laneGap});
     graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.state==='completed'?'Mission complete':label(status),state:status,width:128,height:146},
       {key:key('memory',commander.id),kind:'memory',id:commander.id,x:100,y:365,label:'Command memory',subtitle:data.lessons.filter(lesson=>lesson.worker===commander.id).length+' sourced lessons',state:'ready',width:54,height:52});
     links.push({from:key('commander',commander.id),to:key('memory',commander.id),kind:'memory',active:false});
     // Conversation events need no new SVG tree or restarted route animations.
-    const revision=JSON.stringify([missionId,graph,links]);
+    const revision=JSON.stringify([missionId,mission.state,graph,links,paths]);
     const focus=JSON.stringify([selection?.kind,selection?.id,selectedTaskId,
       selection?.kind==='worker'?tasks.map(task=>[task.worker,task.eligibleWorkers]):null]);
     if(revision!==graphRevision||focus!==selectionRevision){
@@ -540,6 +568,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
         description.textContent=`${accepted} / ${tasks.length} accepted`;
         dial.style.setProperty('--progress',(tasks.length?accepted/tasks.length:0)+'turn');
         graphRevision=revision;
+        trail.update(mission,steps,paths);
         const entering=new Set(tasks.filter(task=>!needsView&&!lookup.has(key('task',task.id))).map(task=>task.id));
         draw(entering);
         if(viewMode==='overview'&&!entering.size)fit();

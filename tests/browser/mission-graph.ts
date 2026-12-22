@@ -22,7 +22,7 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
   // Dependants deliberately precede their prerequisite in the snapshot.
   fixture.missions=[{...mission,state:'active',report:null}];fixture.items=[waiting,ready,running,completed];
   fixture.attempts=fixture.attempts.filter(row=>row.item===completed.id);
-  fixture.graph={revision:fixture.revision,tasks:[
+  fixture.graph={revision:fixture.revision,paths:[],tasks:[
     {item:waiting.id,ready:false,reason:'Waiting for Implement the change to be accepted.',dependencies:[ready.id]},
     {item:ready.id,ready:true,reason:null,dependencies:[]},
     {item:running.id,ready:false,reason:'Claimed by '+worker.name,dependencies:[]},
@@ -196,6 +196,7 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     assert.ok(await map.locator('.mission-map-filters').evaluate(bar=>bar.scrollWidth<=bar.clientWidth),'all status filters are visible on mobile');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'graph view does not widen the mobile page');
     assert.ok(await page.locator('.mission-tabs').evaluate(tabs=>tabs.scrollWidth<=tabs.clientWidth),'all Command views fit on mobile');
+    assert.ok(await page.locator('.mission-tabs button span').evaluateAll(labels=>labels.every(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)),'mobile view names stay on one line');
     await page.getByRole('button',{name:'Browse tasks'}).tap();
     const list=map.getByRole('group',{name:'Task list'});
     await list.waitFor();
@@ -287,6 +288,112 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     assert.equal(mutations,0);assert.deepEqual(errors,[]);
   }finally{await context.close();}
   await largeGraphChecks(workspace,fixture,screenshots);
+  await progressPathChecks(workspace,fixture,screenshots);
+}
+
+async function progressPathChecks(workspace:Page,source:MissionSnapshot,screenshots?:string) {
+  const fixture=structuredClone(source),mission=fixture.missions[0],template=fixture.items.find(t=>t.state==='accepted')!;
+  const attempt=fixture.attempts.find(a=>a.item===template.id)!,report=fixture.reports.find(r=>r.id===attempt.report)!;
+  const criteria=['All rows are visible','Original order is preserved'];
+  Object.assign(mission,{title:'Restore missing rows',goal:'Show every imported row without changing the original order.',acceptance:criteria,verification:[]});
+  fixture.events=[];fixture.attempts=[];fixture.reports=[];fixture.items=[];
+  fixture.workers=fixture.workers.filter(w=>w.commander||w.id===attempt.worker);
+  const add=(id:string,title:string,dependencies:string[],summary:string,reason?:string,question?:string)=>{
+    const decisions=reason?[{reports:dependencies.map(d=>'r-'+d),reason,time:report.submitted}]:undefined;
+    fixture.items.push({...template,id,title,question,dependencies,decisions});
+    fixture.attempts.push({...attempt,id:'a-'+id,item:id,report:'r-'+id});
+    fixture.reports.push({...report,id:'r-'+id,attempt:'a-'+id,summary,conclusion:question?'supported':undefined});
+  };
+  add('import','Compare the input and import',[],'Both have 120 rows, including 4 with no owner.');
+  add('cache','Test a clean cache',[],'Refreshing the cache leaves the count at 116.');
+  fixture.items[1].stop={kind:'excluded',reason:'The cache does not affect the missing rows.',time:report.submitted};
+  add('filter','Isolate the filter',['import'],'Filtering removes exactly the four unassigned rows.','The loss happens after import.','Does the owner filter skip empty values?');
+  add('order','Capture the original order',['import'],'Saved the sequence of all 120 IDs.','Use the original IDs as a control.');
+  add('fix','Keep unassigned rows',['filter'],'The list now includes unassigned rows.','Only apply the owner check when a filter is selected.');
+  add('verify','Verify the result',['fix','order'],'All 120 rows match the original sequence.','Compare the repaired output with the saved IDs.');
+  fixture.graph={revision:fixture.revision,paths:[],workers:[],tasks:fixture.items.map(i=>({
+    item:i.id,ready:false,reason:'Task is accepted.',dependencies:[],needsPlan:i.id==='verify',
+  }))};
+  const context=await workspace.context().browser()!.newContext({baseURL:new URL(workspace.url()).origin,viewport:{width:1672,height:941},hasTouch:true});
+  const page=await context.newPage(),errors:string[]=[],writes:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('request',request=>{if(!['GET','HEAD'].includes(request.method()))writes.push(request.method());});
+  try{
+    await page.route('**/api/missions',route=>route.fulfill({json:fixture}));
+    await page.route('**/api/missions/command',route=>route.fulfill({status:400,json:{error:'Read-only path.'}}));
+    await page.goto('/missions?mission='+mission.id);
+    const map=page.locator('.mission-map'),panel=map.getByRole('region',{name:'Mission progress path'});
+    const open=map.getByRole('button',{name:'Show progress path'});
+    await page.getByRole('button',{name:'Maximize Task map',exact:true}).click();
+    await map.getByRole('button',{name:'Highlight running tasks'}).click();
+    await open.click();
+    await panel.getByText('1 awaiting a decision').waitFor();
+    assert.equal(await panel.locator('.mission-path-level').count(),4);
+    assert.equal(await panel.locator('.mission-path-level').first().locator('button').count(),2);
+    assert.match(await panel.locator('[data-mode=pending]').innerText(),/Commander to decide/);
+    assert.match(await panel.locator('[data-mode=excluded]').innerText(),/cache does not affect/);
+    assert.equal(await panel.locator('.mission-path-end').count(),0);
+    await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
+    assert.ok(await open.evaluate(btn=>btn===document.activeElement));
+    await open.click();
+    mission.state='completed';mission.report='Verified every row and its position.';
+    mission.verification=criteria.map((criterion,i)=>({criterion,reports:[i?'r-verify':'r-fix']}));
+    fixture.graph.tasks.at(-1)!.needsPlan=false;
+    fixture.graph.paths=[
+      {mission:mission.id,criterion:criteria[0],items:['import','filter','fix'],ends:['fix']},
+      {mission:mission.id,criterion:criteria[1],items:['import','filter','order','fix','verify'],ends:['verify']},
+    ];
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await panel.getByText('Verified path',{exact:true}).waitFor();
+    const steps=panel.locator('.mission-path-level .mission-path-step');
+    assert.equal(await steps.count(),5);
+    assert.match(await steps.last().innerText(),/From T05 \+ T04/);
+    assert.match(await steps.last().innerText(),/All 120 rows match/);
+    assert.equal(await panel.locator('.mission-path-other button').count(),1);
+    assert.equal(await map.locator('.mission-task[data-verified=direct]').count(),2);
+    assert.equal(await map.locator('.mission-edges path[data-verified][data-route=chosen]').count(),5);
+    await screenshot(page,screenshots,'mission-progress-path.png');
+    await panel.getByRole('button',{name:'Back to task map'}).click();
+    await map.getByRole('button',{name:'Highlight all tasks'}).click();
+    await map.getByRole('button',{name:'Fit map',exact:true}).click();
+    await page.waitForFunction(()=>!document.querySelector('.mission-world')!.getAnimations().length);
+    const merge=map.locator('.mission-edges [data-from="task:order"][data-to="task:verify"]');
+    assert.ok(await merge.evaluate(edge=>{
+      const path=edge as SVGPathElement,world=path.closest('.mission-world')!;
+      const boxes=Array.from(world.querySelectorAll('.mission-task-card,.mission-map-node[data-kind=report]'),el=>el.getBoundingClientRect());
+      for(let d=0;d<=path.getTotalLength();d+=4){
+        const p=path.getPointAtLength(d).matrixTransform(path.getScreenCTM()!);
+        if(boxes.some(b=>b.left<p.x&&p.x<b.right&&b.top<p.y&&p.y<b.bottom))return false;
+      }
+      return true;
+    }),'a cross-level merge clears intermediate cards and report labels');
+    await screenshot(page,screenshots,'mission-verified-map.png');
+    await map.getByRole('button',{name:'Highlight running tasks'}).click();
+    await open.click();
+    const first=panel.getByRole('button',{name:criteria[0],exact:true});
+    await first.click();assert.equal(await first.getAttribute('aria-pressed'),'true');
+    assert.deepEqual(await steps.evaluateAll(rows=>rows.map(row=>row.getAttribute('data-task'))),['import','filter','fix']);
+    await panel.locator('.mission-path-other summary').click();
+    assert.equal(await panel.locator('.mission-path-other button:visible').count(),3);
+    await steps.last().click();await panel.waitFor({state:'hidden'});
+    const target=map.locator('.mission-task[data-task=fix]');
+    assert.ok(await target.evaluate(el=>el===document.activeElement&&!el.classList.contains('is-dimmed')));
+    assert.equal(await target.getAttribute('aria-pressed'),'true');
+    await page.getByRole('button',{name:'Inspect selection'}).click();
+    await page.locator('.mission-detail').getByText(criteria[0],{exact:true}).waitFor();
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('#mission-page').evaluate(el=>el.scrollTop=0);
+    await open.tap();
+    await panel.getByRole('button',{name:'All criteria',exact:true}).tap();
+    assert.equal(await panel.evaluate(el=>getComputedStyle(el).animationName),'none');
+    assert.ok(await panel.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight+1),'the final step fits within the mobile scroll area');
+    assert.ok(await panel.locator('.mission-path-body,.mission-path-step,.mission-path-criteria').evaluateAll(nodes=>nodes.every(el=>el.scrollWidth<=el.clientWidth)));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await screenshot(page,screenshots,'mission-progress-path-mobile.png');
+    await panel.getByRole('button',{name:'Back to task map'}).tap();await open.waitFor();
+    assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
+  }finally{await context.close();}
 }
 
 /** A dense saved mission must open at a readable scale, not fit 100 labels into a thumbnail. */
@@ -304,7 +411,7 @@ async function largeGraphChecks(workspace:Page,source:MissionSnapshot,screenshot
     ended:task.state==='running'?null:sourceAttempt.ended,report:task.state==='accepted'?'report-'+task.id:null,
   }));
   fixture.reports=fixture.attempts.filter(attempt=>attempt.report!==null).map(attempt=>({...sourceReport,id:attempt.report!,attempt:attempt.id}));
-  fixture.graph={revision:fixture.revision,tasks:fixture.items.map(task=>{
+  fixture.graph={revision:fixture.revision,paths:[],tasks:fixture.items.map(task=>{
     const dependencies=task.dependencies.filter(id=>fixture.items.find(task=>task.id===id)!.state!=='accepted'),ready=task.state==='queued'&&!dependencies.length;
     return {item:task.id,ready,reason:ready?null:task.state==='running'?'Claimed by '+worker.name:task.state==='accepted'?'Accepted':'Waiting for accepted dependencies.',dependencies};
   }),workers:[{worker:worker.id,state:'working',item:'dense-55'}]};

@@ -166,6 +166,9 @@ test('current graph guidance reaches retained mission identities without changin
   assert.match(commander,/inspect the cited evidence and call report_review immediately/);
   assert.match(commander,/Your own model and effort remain user-owned/);
   assert.match(commander,/direct question dependencies.*decision .*accepted direct question report IDs/);
+  assert.match(commander,/testable questions.*task\.advance.*reports, reason and tasks.*until verified/);
+  assert.match(worker,/distinguish it.*summary.*commander/);
+  for(const role of ['chat','worker'])assert.doesNotMatch(render(binding,role),/task\.advance/);
   assert.match(commander,/awaiting_report via worker.send with worker, attempt and text/);
   assert.match(worker,/\[excluded\].*task.block.*end in plain text without report_submit/);
   assert.match(worker,/Only claimed:true grants the returned task and attempt/);

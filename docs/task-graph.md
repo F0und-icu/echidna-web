@@ -45,7 +45,10 @@ configuration, usage and report references belong to the existing Attempt.
 5. On a review notice, inspect the cited evidence and call `report_review` to
    accept or return each report. Acceptance
    automatically makes published dependent nodes eligible for another wake.
-6. Explicitly republish returned/failed work after correction or inspection.
+6. If a review returns `next`, compare the finding with the goal in this turn.
+   Advance from the evidence, publish an existing draft, explain why a branch
+   stops, or finish when the evidence covers the goal.
+7. Explicitly republish returned/failed work after correction or inspection.
    Finish the mission only with the existing accepted-report criterion mappings.
 
 The user's main model and effort remain independent and user-owned. The main
@@ -64,6 +67,55 @@ For an exploration, prefix the report summary with `[supported]`, `[excluded]`
 or `[inconclusive]`. A diagnostic criterion may be met by ruling something out.
 The prefix is for display. Unperformed or failed checks still use `not_run` or
 `failed`. Only the commander can judge whether the observations warrant a route.
+
+### Grow the graph after a check
+
+For example, an import comparison can show that the original rows arrived
+intact. The commander can use that accepted result to investigate the filter.
+This control CLI example uses placeholder IDs.
+
+```json
+{
+  "action": "task.advance",
+  "operation_id": "follow-import-1",
+  "mission": "missing-rows",
+  "reports": ["accepted-import-report"],
+  "reason": "The import preserved every ID. Compare the visible rows before and after the owner filter.",
+  "tasks": [{
+    "workers": ["reader"],
+    "title": "Check the owner filter",
+    "question": "Does the filter drop rows with no owner?",
+    "objective": "Compare the two ID sets on the same read-only sample. Record which rows disappear.",
+    "inputs": ["/project/sample.csv"],
+    "resources": [],
+    "acceptance": ["The missing IDs and their owner values were checked"]
+  }]
+}
+```
+
+The host derives direct dependencies from current accepted reports in this
+mission. It commits the reason and all new tasks together. Each child uses
+the usual configuration, capacity, resource and claim checks. Supply several
+tasks to test alternatives in parallel or several reports to merge findings.
+Repeat with the next accepted evidence. The commander chooses the next test
+and can finish immediately if the original goal is already verified.
+
+For a terminal finding, replace `tasks` with `"stop":"excluded"`, `"resolved"`
+or `"blocked"` and give a reason. A negative diagnosis that informs another
+test stays in the chain when used as its parent. Reserve an explicit exclusion
+for a side branch. Resolve a blocker before finishing. Each unanswered
+exploration needs a continuation, a stop, or a direct final citation.
+
+An accepted leaf, including a routine result, has `needsPlan` in the graph.
+The review response invites a decision immediately. Unanswered findings share
+one queued reminder behind user input and reviews. Publishing downstream work,
+stopping the branch or finishing the mission withdraws its pending reminder.
+Holding or cancelling the last published route reopens the decision. Sent or
+uncertain deliveries stay recorded. No timer polls the model, and pausing the
+mission suspends delivery. A visible pending decision can still need attention
+if the commander ends its turn without acting on the reminder.
+
+### Publish an existing draft
 
 Keep conditional work in drafts or create it when needed. List every question
 that affects it as a direct dependency. Both pooled `task.publish` and assigned
@@ -196,6 +248,14 @@ before releasing dependent work. A return requires explicit republication.
   process-release guards continue to apply to pooled workers.
 
 ## Interface
+
+**Path** groups ideas by dependency depth. Each step links back to its task
+and shows the route decision and accepted finding when available. On completion,
+the graph traces each criterion from the reports in `mission.finish.verification`
+through their actual prerequisites. `graph --mission ID` exposes these as
+`paths` with the directly cited `ends` and the full set of `items`. Filtering a
+criterion keeps other branches accessible. Independent tasks stay parallel,
+including in older missions whose only recorded links are final citations.
 
 The map marks exploration findings and pending decisions. Choose a diamond
 link to see the reason and navigate to the supporting reports. The task view

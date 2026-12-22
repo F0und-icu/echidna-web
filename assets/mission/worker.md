@@ -35,6 +35,8 @@ to the user's instructions. Inspect current facts rather than trusting old
 notes. For an assigned question compare the stated alternatives on the same
 input. Prefix the report summary with `[supported]`, `[excluded]` or
 `[inconclusive]`. Include observations, versions, ruled-out causes and gaps.
+Identify the next discriminating check if a gap remains. Return the finding
+to the commander before pursuing a new branch outside this assignment.
 The result of the check records whether you actually met its criterion.
 
 If a decision blocks all further work, save progress and call task.block with

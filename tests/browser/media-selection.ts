@@ -25,7 +25,7 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
         {id:'speech-map',image:false,speech:true,transcription:false},{id:'transcription-map',image:false,speech:false,transcription:true}]};
     const media=doc.media,writes:ComposerEdit[]=[],refreshes:string[]=[];
     let hold:Promise<void>|undefined,release=()=>{},fail=false,empty=false,omitPreset=false,catalogReads=0;
-    const fixture:MissionSnapshot={revision:1,sourceProject:'/offline/media-selection',controlCommand:[],defaults:doc,missions:[],items:[],attempts:[],reports:[],lessons:[],evaluations:[],inbox:[],events:[],workers:[{
+    const fixture:MissionSnapshot={revision:1,graph:{revision:1,tasks:[],workers:[],paths:[]},sourceProject:'/offline/media-selection',controlCommand:[],defaults:doc,missions:[],items:[],attempts:[],reports:[],lessons:[],evaluations:[],inbox:[],events:[],workers:[{
       id:'main',name:'Main Session',purpose:'Offline media selection',commander:true,project:'/offline/media-selection',definition:'fixture',config:'fixture',session:doc.session,sessions:[doc.session],created:'2026-12-04T00:00:00Z',sessionStates:{[doc.session]:'active'},connected:true,ready:true,recoveryRequired:false,activity:'',activityTime:null,settings:doc,
     }]};
     async function save(edit:ComposerEdit) {

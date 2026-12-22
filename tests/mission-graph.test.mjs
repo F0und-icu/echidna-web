@@ -79,6 +79,72 @@ async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClai
   }};
 }
 
+test('accepted evidence grows the next graph level through the native commander and survives restart',options,async t=>{
+  const observations=[],prompts=[],errors=[];
+  const steps=[
+    ['Inspect input','Were the rows lost?','[excluded] Source and import both contain 3 rows.'],
+    ['Isolate filter','Is the filter dropping blank values?','[supported] Filter shows 2 of 3 rows.'],
+    ['Correct filter',undefined,'Blank keys now remain visible.'],
+    ['Verify result',undefined,'Fresh comparison shows all 3 rows.'],
+  ];
+  const drive=(wire,n)=>{
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user'&&item.content?.some(p=>/Echidna (?:mission|graph)|\[Echidna host/.test(p.text??'')));
+    const call=(name,args)=>[{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
+    const advance=(mission,report,index)=>{
+      const body=index===steps.length?{action:'mission.finish',mission,report:'Verified all rows.',verification:[{criterion:'Graph tasks verified',reports:[report]}]}:
+        {action:'task.advance',mission,reports:[report],reason:steps[index-1][2],tasks:[{workers:['reader'],title:steps[index][0],question:steps[index][1],
+          objective:'Compare row counts.',inputs:[],resources:[],acceptance:['Result checked']}]};
+      return call('run_command',{argv:[process.execPath,'-e',script({},'console.log(command('+JSON.stringify(body)+'));')]});
+    };
+    if(latest?.type==='function_call_output'){
+      const result=JSON.parse(latest.output);
+      if(result.status!=='succeeded'){errors.push(result);return answer(n,'Inspect failure.');}
+      if(latest.call_id.startsWith('task_claim-')){
+        const claim=result.output,step=steps[observations.length];
+        observations.push(claim.task);
+        return call('report_submit',{attempt:claim.attempt,summary:step[2],artifacts:[],limitations:[],
+          checks:[{criterion:'Result checked',result:'passed',evidence:['session:'+claim.session]}]});
+      }
+      if(latest.call_id.startsWith('report_review-')){
+        const {next}=result.output;
+        if(!next){errors.push('Missing decision in native review result');return answer(n,'Missing decision.');}
+        // Intentionally end one turn without making a decision. Further levels
+        // should use the same review turn and retire the queued reminder.
+        return observations.length===1?answer(n,'Reviewed.'):advance(next.mission,next.report,observations.length);
+      }
+      return answer(n,'Recorded.');
+    }
+    const source=withoutModelContext(latest.content.find(p=>p.text.includes('Echidna ')).text);
+    const data=JSON.parse(source.slice(source.indexOf('\n')+1));
+    if(source.startsWith('[Echidna graph wake'))return call('task_claim',{});
+    if(data.reports)return call('report_review',{report:data.reports[0].report,decision:'accepted',review:'Verified the observed row counts.'});
+    if(data.findings){prompts.push(data);return advance(data.mission,data.findings[0].report,observations.length);}
+    return answer(n,'Ready.');
+  };
+  const f=await fixture(t,{drive,parallelism:1});
+  await f.worker('reader');
+  const first=await f.task(['reader'],{title:steps[0][0],question:steps[0][1]});
+  await f.command({action:'task.publish',items:[first.id]});
+  const board=await f.until(s=>errors.length||s.missions[0].state==='completed'&&s.workers.find(w=>w.commander).ready);
+  assert.deepEqual(errors,[]);
+  assert.equal(prompts.length,1);
+  assert.equal(prompts[0].findings[0].report,board.reports[0].id);
+  assert.deepEqual(observations.map(task=>task.title),steps.map(row=>row[0]));
+  assert.deepEqual(board.inbox.filter(row=>row.plan).map(row=>row.state),['sent','cancelled','cancelled','cancelled']);
+  assert.equal(board.attempts.length,4);
+  assert.equal(new Set(board.attempts.map(row=>row.session)).size,1);
+  const ids=board.items.map(task=>task.id);
+  for(const [i,task] of board.items.entries()){
+    assert.deepEqual(task.dependencies,i?[ids[i-1]]:[]);
+    if(i)assert.deepEqual(task.decisions[0].reports,[board.reports[i-1].id]);
+  }
+  assert.deepEqual(board.graph.paths,[{mission:f.mission.id,criterion:'Graph tasks verified',ends:[ids.at(-1)],items:ids}]);
+  await f.restart();
+  const saved=await f.get('/api/missions/graph?mission='+f.mission.id);
+  assert.deepEqual(saved.paths,board.graph.paths);
+  assert.equal(saved.claims.length,4);
+});
+
 test('native graph tools claim on the first request, submit and review across a return and a dependency',options,async t=>{
   const actions=[],corrections=[],notices=[],errors=[];
   const drive=(wire,n)=>{

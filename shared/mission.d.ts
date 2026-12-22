@@ -16,6 +16,7 @@ export interface WorkItem {
   dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
   state:WorkState; dispatched:boolean; blocker:string|null; created:string;
   question?:string; decisions?:RouteDecision[]; checkpointSeconds?:number;
+  stop?:{kind:'excluded'|'resolved'|'blocked';reason:string;time:string};
 }
 export interface RouteDecision {reports:string[];reason:string;time:string}
 export interface ToolObservation {name:string;call:string;status:string;time:string}
@@ -54,15 +55,17 @@ export interface InboxMessage {
   checkpoint?:string;
   cancelReason?:string;
   reviews?:string[];
+  plan?:string[];
   attachment?:{path:string;name:string;kind:'image'|'audio'};
 }
 export interface ReviewImpact {unlocks:string[];choices:string[]}
 export interface GraphTask {
   item:string;ready:boolean;reason:string|null;dependencies:string[];
-  waitingDecision?:string[];impact?:ReviewImpact;receipt?:ToolObservation;
+  waitingDecision?:string[];impact?:ReviewImpact;receipt?:ToolObservation;needsPlan?:boolean;
 }
 export interface GraphWorker {worker:string;state:'idle'|'waking'|'working'|'review'|'blocked'|'disconnected';item:string|null}
-export interface TaskGraph {revision:number;tasks:GraphTask[];workers:GraphWorker[]}
+export interface VerificationPath {mission:string;criterion:string;ends:string[];items:string[]}
+export interface TaskGraph {revision:number;tasks:GraphTask[];workers:GraphWorker[];paths:VerificationPath[]}
 export interface MissionData {
   missions:Mission[]; workers:Worker[]; items:WorkItem[]; attempts:Attempt[]; reports:Report[];
   lessons:Lesson[]; evaluations:Evaluation[]; inbox:InboxMessage[];
@@ -76,6 +79,6 @@ export type SidebarWorker=Pick<WorkerView,'id'|'name'|'purpose'|'commander'|'ses
 export interface MissionSidebar { workers:SidebarWorker[] }
 export interface MissionSnapshot extends Omit<MissionData, 'workers'> {
   workers:WorkerView[]; revision:number; events:MissionEvent[]; sourceProject:string; controlCommand:string[]; defaults:ComposerSettings;
-  graph?:TaskGraph;
+  graph:TaskGraph;
 }
 export interface MissionCommand {operation_id:string; action:string; [key:string]:unknown}

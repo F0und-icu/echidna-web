@@ -646,11 +646,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     detail.hidden=false;
     if(detail.contains(document.activeElement)&&document.activeElement?.tagName==='TEXTAREA')return;
     const attempt=state!.attempts.findLast(a=>a.item===item.id),report=attempt?.report?state!.reports.find(r=>r.id===attempt.report):undefined;
-    const readiness=state!.graph?.tasks.find(task=>task.item===item.id),worker=state!.workers.find(worker=>worker.id===item.worker);
+    const readiness=state!.graph.tasks.find(task=>task.item===item.id),worker=state!.workers.find(worker=>worker.id===item.worker);
     const dependencies=state!.items.filter(task=>item.dependencies.includes(task.id)),dependents=state!.items.filter(task=>task.dependencies.includes(item.id));
     const eligible=state!.workers.filter(worker=>item.eligibleWorkers?.includes(worker.id));
     const activity=worker&&item.state==='running'?activityLabel(worker):undefined;
-    const key=JSON.stringify([item,attempt,report,readiness,[...dependencies,...dependents].map(task=>[task.id,task.title,task.state]),worker?.name,activity,eligible.map(worker=>worker.name)]);if(detailKey===key)return;detailKey=key;
+    const verifies=state!.graph.paths.filter(path=>path.ends.includes(item.id)).map(path=>path.criterion);
+    const key=JSON.stringify([item,attempt,report,readiness,verifies,[...dependencies,...dependents].map(task=>[task.id,task.title,task.state]),worker?.name,activity,eligible.map(worker=>worker.name)]);if(detailKey===key)return;detailKey=key;
     if(detail.dataset.kind==='session')leaveSessionDetail();
     detail.dataset.kind='task';
     const expanded=detail.dataset.task===item.id&&detail.querySelector<HTMLDetailsElement>('.mission-task-metadata')?.open;
@@ -667,6 +668,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       readiness?.ready?(item.eligibleWorkers?'Ready to claim':'Ready to dispatch'):readiness?.reason??label(item.state)));
     overview.append(progress,pair(item.eligibleWorkers?'Claimed by':'Assigned to',worker?.name??'Unclaimed'));detail.append(overview);
     if(activity)overview.append(pair('Activity',activity));
+    if(readiness?.needsPlan)overview.append(pair('Next step','Awaiting a decision from the commander'));
+    if(verifies.length)overview.append(pair('Verifies',verifies.join(' · ')));
     const receipt=readiness?.receipt??attempt?.checkpoint?.receipt;
     if(receipt)overview.append(pair('Tool result',receipt.name+' · '+receipt.status+' · '+new Date(receipt.time).toLocaleTimeString()));
     if(attempt?.checkpoint)overview.append(pair(attempt.checkpoint.notified?'Checkpoint raised':'Checkpoint',

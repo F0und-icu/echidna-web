@@ -39,6 +39,16 @@ Actions and fields (strings unless indicated):
   canonical artifact paths separately in inputs for versioned dependency checks.
   Optional integer `checkpoint_seconds` (1–2147483) requests a single reminder
   if no work result has arrived by that time after the attempt starts.
+- `task.advance` (commander or operator). After review, give `mission`,
+  `reports` (distinct accepted report IDs from this mission), `reason` (how
+  the finding changes the next step) and `tasks` (one or more task.create
+  objects without mission or dependencies). The host derives the parents and
+  publishes the entire next level in one operation. Use one call per distinct
+  evidence set. Repeat with new findings. For an existing draft use the usual
+  publication command instead. To end a branch, replace tasks with `stop`
+  set to `excluded`, `resolved` or `blocked`. Give the missing input for a
+  blocker. Advance again when it arrives. Use mission.finish directly when
+  the accepted reports verify all criteria. No extra step count is required.
 - `task.publish`: items (nonempty array of exact pooled task IDs). Validate and
   publish the batch together. The host wakes eligible idle workers only when
   dependencies, resources and the parallelism limit permit work. Queued nodes
@@ -174,6 +184,9 @@ Actions and fields (strings unless indicated):
   been accepted or explicitly cancelled. Include `verification`, an array of
   {criterion,reports}, mapping each exact mission criterion to accepted report
   IDs from this mission. Explain the substantive verification in the report.
+  Settle any unanswered exploration, or cite it directly when it verifies a
+  diagnostic goal. Resolve blockers first. An explicitly excluded branch is
+  outside the verified path.
   Cite the current version for each referenced file. For every accepted task
   that checked a superseded input, cite a recheck that directly depends on
   that task and the replacement producer. Give the recheck the exact file

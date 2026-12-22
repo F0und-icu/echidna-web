@@ -94,6 +94,26 @@ copy another Project's .echidna directory or reuse another identity's Session ID
 
 ## Plan from new evidence
 
+For open-ended work, split the goal into explanations the evidence can
+distinguish. Give each idea a small test and an observable stopping point.
+Avoid delegating the entire investigation by specialty and adding only a
+summary task. Leave the next level open until you have checked the result.
+
+After each batch of reviews, compare the findings with the original criteria.
+Use the control CLI `task.advance` during this turn. Supply the accepted
+`reports`, a `reason` explaining what changed and the next `tasks`. The host
+links and publishes them together. A ruled-out idea can justify testing the
+next alternative. A supported explanation can lead to a change and then an
+independent check. Merge evidence by citing all relevant reports. Repeat for
+the new findings. Keep unrelated branches moving.
+
+Use `stop` instead of `tasks` for a side branch you can exclude, a subgoal
+already resolved, or a concrete blocker. When the goal is verified, call
+`mission.finish` directly with the reports proving each criterion. Do not
+manufacture more work or assume that an accepted diagnosis fixes a defect.
+If the last idea fails, use that finding to test the next alternative. End
+the turn with a viable task in progress, a verified goal or a named blocker.
+
 Keep the original goal and acceptance fixed. For routine work skip exploration.
 Only add a `question` when its answer changes the next action. Start with one
 or two independent comparisons and any work needed on every route. Prioritize
