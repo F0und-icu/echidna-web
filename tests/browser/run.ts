@@ -27,7 +27,7 @@ import {missionNavigationChecks} from './mission-navigation.ts';
 import {missionPresentationChecks,missionResearchGuidanceChecks} from './mission-presentation.ts';
 import {missionPickerChecks} from './mission-picker.ts';
 import {sessionNavigationChecks} from './session-navigation.ts';
-import {missionSessionLifecycleChecks,sessionDeletionFeedbackChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
+import {missionSessionLifecycleChecks,projectResetChecks,sessionDeletionFeedbackChecks,sessionLifecycleChecks,sessionResearchRetentionChecks} from './session-lifecycle.ts';
 import {statePerformanceChecks} from './state-performance.ts';
 import {missionPerformanceChecks} from './mission-performance.ts';
 import {chatPerformanceChecks} from './chat-performance.ts';
@@ -98,6 +98,7 @@ try {
   if(mode==='lifecycle') {
     await sessionLifecycleChecks(page,values.screenshots);
     await sessionDeletionFeedbackChecks(page,values.screenshots);
+    await projectResetChecks(page,values.screenshots);
     console.log('Passed Session lifecycle checks in an isolated offline project.');
     return;
   }
@@ -160,4 +161,4 @@ try {
 }
 
 if(!['media','media-selection','model-selection','navigation-performance','workspace-flow'].includes(values.suite??''))await run('lifecycle');
-await run('workspace');
+if(values.suite!=='lifecycle')await run('workspace');

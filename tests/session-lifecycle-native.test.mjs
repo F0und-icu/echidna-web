@@ -19,7 +19,7 @@ const reply=(wire,n)=>wire.tools?.length?[{type:'response.output_text.delta',del
   {type:'response.completed',response:{id:'lifecycle-'+n,usage:{input_tokens:300,output_tokens:10}}}]:demoEvents(wire,n);
 async function until(read,predicate){for(let n=0;n<700;n++){const state=await read();if(predicate(state))return state;await wait(20);}throw Error('Lifecycle fixture did not reach its input boundary.');}
 
-test('native busy and runtime leases protect Sessions; restore does not start and historical deletion disconnects only the idle process',options,async t=>{
+test('native leases protect the target; restore stays offline and historical deletion keeps the current Chat connected',options,async t=>{
   let enter,release,blockedOnce=false,memoryRead=false;
   const entered=new Promise(resolve=>{enter=resolve;}),blocked=new Promise(resolve=>{release=resolve;});
   const demo=await startDemo(binary,{async events(wire,n){
@@ -34,7 +34,7 @@ test('native busy and runtime leases protect Sessions; restore does not start an
   const archive=new Archive(join(demo.root,'lifecycle','display.sqlite3')),bench=new Workbench(binary,demo.project,demo.config,archive,true);
   t.after(async()=>{release();try{await bench.runtime.close();}finally{archive.close();await demo.close();}});
   await bench.newChat();const first=bench.runtime.session;
-  await assert.rejects(nativeSessionDeletion(binary,bench.runtime.project,first),/runtime.*lease|runtime.*owns|runtime.*locked/i);
+  await assert.rejects(nativeSessionDeletion(binary,bench.runtime.project,first),error=>error.statusCode===409&&error.message.includes('[active_session]'));
   const memory=join(demo.project,'.echidna','memory','agents',bench.runtime.agentId,'core.md');
   await mkdir(dirname(memory),{recursive:true});await writeFile(memory,'# Retained knowledge\nUnrelated typed Memory history.\n');
   await bench.send(first,'Observe one bounded input.');await entered;
@@ -53,7 +53,7 @@ test('native busy and runtime leases protect Sessions; restore does not start an
   await bench.newChat();const second=bench.runtime.session;
   await bench.send(second,'Keep the other Session.');await until(()=>bench.state(),state=>state.ready);
   await bench.manageSession(sessionLifecycleInput({id:first,action:'delete',confirm:first}));
-  assert.equal(bench.runtime.session,second);assert.equal(bench.runtime.active,false);
+  assert.equal(bench.runtime.session,second);assert.equal(bench.runtime.ready,true);
   assert.ok(bench.state().messages.some(message=>message.text.includes('Keep the other Session.')));
   assert.equal(bench.state().sessions.find(session=>session.id===first).status,'deleted');
   assert.equal(existsSync(join(demo.project,'.echidna','sessions',first)),false);

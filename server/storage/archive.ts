@@ -161,6 +161,21 @@ export class Archive {
     } catch(error) {this.db.exec('ROLLBACK;');throw error;}
   }
 
+  clearProject() {
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.exec(`DELETE FROM session_transcripts;
+        DELETE FROM request_responses;
+        DELETE FROM usages;
+        DELETE FROM requests;
+        DELETE FROM sessions;
+        DELETE FROM session_lifecycle;
+        COMMIT;`);
+    } catch(error) {this.db.exec('ROLLBACK;');throw error;}
+    this.reportWrites.clear();
+    this.db.exec('VACUUM;');
+  }
+
   transcript(session:string,version:string):unknown[]|undefined {
     this.assertReadable(session);
     if(!this.transcriptTable)return;

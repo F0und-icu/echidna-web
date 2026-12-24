@@ -1,17 +1,22 @@
 import multipart from '@fastify/multipart';
 import Fastify, {type FastifyInstance} from 'fastify';
 import {constants as bufferLimits} from 'node:buffer';
+import {randomUUID} from 'node:crypto';
 import {createReadStream, readdirSync} from 'node:fs';
-import {extname, join} from 'node:path';
+import {rm} from 'node:fs/promises';
+import {basename,extname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {BadRequest, errorMessage} from '../errors.js';
+import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configurationRoutes,payload} from './configuration-routes.js';
 import {composerEdit} from '../settings/composer.js';
 import {withCachedCatalogs} from '../cli/model-catalog.js';
 import {uploadLimit, withImage} from './image-upload.js';
 import {ChatSessions} from '../chat-sessions.js';
-import type {Workbench} from '../workbench.js';
+import {Workbench} from '../workbench.js';
+import {ProjectFiles} from '../storage/project-files.js';
+import {jsonCommand} from '../cli/process.js';
 import {missionRoutes} from '../mission/routes.js';
+import type {MissionControl} from '../mission/controller.js';
 import {commandChild} from '../storage/command-output.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
@@ -65,10 +70,20 @@ type Query = {Querystring:Record<string,QueryValue>};
 // A repeated URL parameter uses its first value, as in the existing HTTP API.
 const first = (value: QueryValue) => Array.isArray(value) ? value[0] : value;
 
-export function application(workbench: Workbench) {
-  const chats = new ChatSessions(workbench);
+// A local HTTP handoff must retain the same drivers and Command Map lease.
+export function application(initial:Workbench,chats=new ChatSessions(initial),commandMap?:MissionControl) {
+  let workbench=initial;
   const app = Fastify({logger:false, bodyLimit:bufferLimits.MAX_STRING_LENGTH});
   localBrowser(app);
+  let resetting=false,writes=0,resetToken=randomUUID();
+  app.addHook('preHandler',async(request,reply)=>{
+    if(!request.routeOptions.url?.startsWith('/api/'))return;
+    if(resetting)throw new Conflict('Project reset is in progress.');
+    if((request.method==='POST'||request.method==='PUT')&&request.routeOptions.url!=='/api/project/reset') {
+      writes++;
+      reply.raw.once('close',()=>{writes--;});
+    }
+  });
   app.register(multipart, {throwFileSizeLimit:false, limits:{fileSize:uploadLimit, fieldSize:uploadLimit}});
   app.setErrorHandler((error: Error & {statusCode?:number}, request, reply) => {
     reply.code(error.statusCode ?? 500).send({error:error.message});
@@ -79,7 +94,7 @@ export function application(workbench: Workbench) {
     if(address&&typeof address!=='string')workbench.agentReloadUrl='http://127.0.0.1:'+address.port+'/api/agent/reload';
   });
   const shutdown = new AbortController();
-  missionRoutes(app,workbench,shutdown.signal);
+  const missions=missionRoutes(app,()=>workbench,shutdown.signal,commandMap);
   configurationRoutes(app,'/api',()=>chats.current,shutdown.signal);
   app.get<Query>('/api/media',async(request,reply)=>{
     const session=mediaQuery(first(request.query.session));
@@ -91,9 +106,45 @@ export function application(workbench: Workbench) {
     return serveMedia(request,reply,file,blob===file.hash);
   });
   app.addHook('onClose',async()=>{
-    try{await chats.close();}finally{await workbench.mediaFiles.close();}
+    try{
+      await chats.close();
+      if(workbench!==initial)await workbench.runtime.close();
+    }finally{await workbench.mediaFiles.close();}
   });
   app.post('/api/session/lifecycle',request=>chats.manage(sessionLifecycleInput(payload(request.body))));
+  app.post('/api/project/reset',async request=>{
+    const {project,confirm,token}=payload(request.body);
+    const {runtime,archive,demo,agentReloadUrl}=workbench;
+    if(confirm!=='reset' || project!==basename(runtime.project))throw new BadRequest('Confirm reset of the current Project.');
+    if(token!==resetToken)throw new Conflict('The workspace has changed. Reopen Manage Sessions to confirm the current Project.');
+    if(resetting||writes)throw new Conflict('Wait for pending workspace changes before resetting the Project.');
+    const files=new ProjectFiles();
+    resetting=true;
+    try {
+      await missions.service(request).releaseForReset(files);
+      await chats.releaseForReset();
+      const result=await jsonCommand(runtime.binary,runtime.project,runtime.config,['session','reset','--confirm-project',runtime.project]);
+      if(result.command!=='session reset'||result.schema_version!==1||result.status!=='reset'||result.project_root!==runtime.project)
+        throw new Error('Echidna did not confirm reset of this Project.');
+      resetToken=randomUUID();
+      try {
+        await missions.close();
+        await workbench.mediaFiles.close();
+        archive.clearProject();
+        // Leave shared subscriptions and files outside the private Web directories alone.
+        for(const name of ['command','chat-definitions','session-configuration'])
+          await rm(join(archive.directory,name),{recursive:true,force:true});
+        const next=new Workbench(runtime.binary,runtime.project,runtime.config,archive,demo);
+        next.agentReloadUrl=agentReloadUrl;
+        workbench.events.projectReset();
+        workbench=next;
+        chats=new ChatSessions(next);
+      } catch(cause) {
+        throw new Error('Native history was cleared, but Web cleanup failed. Reopen Manage Sessions to retry reset. '+errorMessage(cause),{cause});
+      }
+      return {status:'reset',project};
+    } finally {files.close();resetting=false;}
+  });
   app.get<Query>('/api/composer', async request => {
     const chat=chats.current,settings=await chat.composer(first(request.query.session));
     return withCachedCatalogs(chat.runtime,chat.sharedResources,settings,first(request.query.catalogs));
@@ -109,7 +160,7 @@ export function application(workbench: Workbench) {
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its revision.');
     return chats.current.guidanceDocument(session, request.params.id, {text, revision});
   });
-  app.get<Query>('/api/state', async request => chats.state(conversationRead(request.query)));
+  app.get<Query>('/api/state', async request => ({...chats.state(conversationRead(request.query)),resetToken}));
   app.post('/api/agent/reload',request=>{
     const input=payload(request.body);
     if(Object.keys(input).some(key=>key!=='session'&&key!=='manifest'))throw new BadRequest('Expected only session and an optional absolute manifest path.');

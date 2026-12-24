@@ -91,6 +91,15 @@ test('child lifecycle preserves a real running '+start+' until its native stop c
   assert.equal(await readFile(join(worker.project,'process-count.txt'),'utf8'),'started\n','the actual process started exactly once');
 });
 
+test('a late offline Session export cannot repopulate a closed command workspace',options,async t=>{
+  const f=await fixture(t),worker=await f.worker('offline'),opened=await f.open(worker.id);
+  await f.command(closeInput(worker.id));
+  f.control.history(worker).forget(opened.session);
+  const pending=f.control.inspect(worker.id,opened.session);
+  await Promise.all([f.restart(),assert.rejects(pending,rejectStatus(409))]);
+  assert.equal((await f.control.inspect(worker.id,opened.session)).session,opened.session);
+});
+
 async function sessionPair(f) {
   const worker=await f.worker('guarded'),older=await f.open(worker.id);
   const current=await f.command({action:'worker.open',actor:'commander',worker:worker.id,new_session:true});

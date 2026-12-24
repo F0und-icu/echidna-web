@@ -289,7 +289,9 @@ export class Workbench {
   manageSession(input:SessionLifecycleInput,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
     return this.exclusive(async()=>{
       const selected=this.runtime.session===input.id;
-      await this.runtime.manageSession(input,()=>this.checkRelease(),prepareAttemptRemoval);
+      // Command Map still reclaims a worker and its attempt data as one owner.
+      const release=selected||(input.action==='delete'&&this.modelRole!=='chat');
+      await this.runtime.manageSession(input,release?()=>this.checkRelease():undefined,prepareAttemptRemoval);
       if(selected&&input.action!=='restore'){this.queuedComposer=null;this.configurationRequest=null;this.pendingDefaults=null;this.guidance=undefined;}
       if(this.ledger?.session===input.id&&input.action==='delete')this.ledger=undefined;
       this.events.changed();

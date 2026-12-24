@@ -131,6 +131,8 @@ export class MissionControl {
     return this.withArchive(worker,archive=>{archive.assertReadable(session);return read(archive,worker);});
   }
   private withArchive<T>(worker:Worker,read:(archive:Archive)=>T,write=false):T {
+    // An offline Session export may finish after reset has removed its worker.
+    if(write&&this.closing)throw new Conflict('The command workspace is closing.');
     const connected=this.connections.get(worker.id)?.archive;
     const archive=connected??new Archive(join(this.root,'workers',worker.id,'display','display.sqlite3'),!write);
     try {return read(archive);}
@@ -309,6 +311,20 @@ export class MissionControl {
 
   manageSession(workerId:string,input:SessionLifecycleInput) {
     return this.queue(()=>this.changeSession(this.worker(workerId),input));
+  }
+
+  releaseForReset(files:ProjectFiles) {
+    return this.queue(async()=>{
+      const {missions,workers}=this.store.read();
+      if(missions.some(mission=>mission.state==='active'))throw new Conflict('Pause active missions in Command Map before resetting the Project.');
+      for(const worker of workers) {
+        const connection=this.connections.get(worker.id);
+        if(connection)await connection.workbench.closeIdle('switch');
+        const control=files.control(join(this.root,'workers',identifier(worker.id),'project'));
+        files.lockRuntime(control);
+        files.lockWriter(control);
+      }
+    });
   }
 
   private assertIdleWorker(worker:Worker) {

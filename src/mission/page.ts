@@ -82,9 +82,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const sessionManager=sessionManagement(root,async()=>{
     const snapshot=await api<MissionSnapshot>('/api/missions');
     const main=snapshot.workers.find(worker=>worker.commander)?.name??'Main Session';
-    return snapshot.workers.flatMap(worker=>worker.sessions.map((id,index)=>({id,title:worker.name+' · Session '+(index+1),
+    return {rows:snapshot.workers.flatMap(worker=>worker.sessions.map((id,index)=>({id,title:worker.name+' · Session '+(index+1),
       status:worker.sessionStates[id],group:worker.id,groupTitle:worker.commander?'Main · '+worker.name:'Child of '+main+' · '+worker.name,
-      symbol:worker.commander?'home':'persona',current:worker.session===id})));
+      symbol:worker.commander?'home':'persona',current:worker.session===id})))};
   },async(session,action,confirm)=>{
     await api('/api/missions/session/lifecycle','POST',{worker:session.group,id:session.id,action,confirm});
     await refresh();

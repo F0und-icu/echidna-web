@@ -279,7 +279,7 @@ export class Runtime {
     });
   }
 
-  manageSession(input:SessionLifecycleInput,beforeClose:()=>void,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
+  manageSession(input:SessionLifecycleInput,beforeClose:(()=>void)|undefined,prepareAttemptRemoval?:(files:ProjectFiles,pending:boolean)=>()=>void) {
     return this.exclusive(async()=>{
       const {id,action}=input,status=this.archive.status(id);
       if(!this.history.sessions.has(id)&&!this.archive.recents().some(row=>row.id===id))throw new BadRequest('Unknown Session in this project.');
@@ -289,7 +289,7 @@ export class Runtime {
         if(!this.history.sessions.has(id))throw new BadRequest('The archived native Session no longer exists.');
         this.archive.setStatus(id,'active');this.changed();return;
       }
-      if(this.active&&(action==='delete'||this.session===id)) {
+      if(this.active&&beforeClose) {
         beforeClose();
         await this.releaseAtInputBoundary();
       }

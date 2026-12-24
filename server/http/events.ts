@@ -46,4 +46,9 @@ export class WorkspaceEvents {
     for (const client of this.clients.keys()) client.end();
     this.clients.clear();
   }
+
+  projectReset() {
+    for (const client of this.clients.keys()) client.write('event: reset\ndata: project\n\n');
+    this.close();
+  }
 }

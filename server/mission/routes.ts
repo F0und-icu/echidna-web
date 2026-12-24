@@ -14,9 +14,8 @@ import {conversationRead} from '../http/conversation-query.js';
 import {mediaQuery,serveMedia} from '../http/media.js';
 import {withImage} from '../http/image-upload.js';
 
-export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:AbortSignal) {
-  let control:MissionControl|undefined;
-  const service=(request:FastifyRequest)=>control??=new MissionControl(workbench,'http://'+request.headers.host);
+export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdown:AbortSignal,control?:MissionControl) {
+  const service=(request:FastifyRequest)=>control??=new MissionControl(workbench(),'http://'+request.headers.host);
   const configuration=(request:FastifyRequest,write:boolean)=>{
     const query=request.query as Record<string,unknown>;
     return service(request).configurationWorkbench(text(query.worker,'a worker ID'),text(query.session,'a Session ID'),write);
@@ -88,4 +87,5 @@ export function missionRoutes(app:FastifyInstance,workbench:Workbench,shutdown:A
   });
   app.addHook('preClose',async()=>{control?.beginShutdown();});
   app.addHook('onClose',async()=>{await control?.close();});
+  return {service,async close(){await control?.close();control=undefined;}};
 }

@@ -35,8 +35,14 @@ let switchingRevision: number | undefined;
 let conversationSource=new ConversationSource();
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
 const sessionManager=sessionManagement(document.body,async()=>{
-  const current=await api<WorkspaceState>('/api/state');
-  return current.sessions.map(row=>({...row,group:'chat',groupTitle:'Chat Sessions',symbol:'requests',current:row.id===current.session}));
+  const {sessions,session,project,resetToken}=await api<WorkspaceState&{resetToken:string}>('/api/state');
+  return {
+    rows:sessions.map(row=>({...row,group:'chat',groupTitle:'Chat Sessions',symbol:'requests',current:row.id===session})),
+    reset:{project,async run(){
+      await api('/api/project/reset','POST',{project,confirm:'reset',token:resetToken});
+      location.replace('/');
+    }}
+  };
 },async(session,action,confirm)=>{
   await api('/api/session/lifecycle','POST',{id:session.id,action,confirm});await refresh();
 });
@@ -321,6 +327,7 @@ function refresh(): Promise<void> {
   return pendingRead;
 }
 const events = new EventSource('/api/events');
+events.addEventListener('reset',()=>location.replace('/'));
 events.onopen = () => { realtime = true; controls(); void refresh(); };
 events.onerror = () => { realtime = false; controls(); };
 events.addEventListener('change', event=>{

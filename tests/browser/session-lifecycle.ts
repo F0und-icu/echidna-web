@@ -59,7 +59,7 @@ export async function sessionDeletionFeedbackChecks(workspace:Page,folder?:strin
       const root=document.createElement('div');root.id='delete-feedback-fixture';document.body.append(root);
       const row={id,title:'Disposable deletion feedback fixture',status:'active',group:'chat',groupTitle:'Chat Sessions',symbol:'requests',current:false};
       let attempts=0;
-      const manager=module.sessionManagement(root,async()=>[{...row}],async()=>{
+      const manager=module.sessionManagement(root,async()=>({rows:[{...row}]}),async()=>{
         if(++attempts===1)throw new Error('Session deletion blocked:\n[research_receipt] hypothesis:fixture: receipt-fixture');
         if(attempts===2){row.status='deleting';throw new Error('Native deletion completed; injected private cleanup failure.');}
         row.status='deleted';
@@ -161,6 +161,48 @@ export async function sessionLifecycleChecks(workspace:Page,folder?:string) {
     await page.close();
     assert.ok((await workspace.request.post('/api/session',{data:{id:original.session}})).ok());
   }
+}
+
+export async function projectResetChecks(page:Page,folder?:string) {
+  const original=await state(page);
+  assert.ok(original.demo&&original.session,'reset only the disposable CLI demo');
+  const peer=await page.context().newPage();
+  try {
+    await peer.goto('/');await ready(peer);
+    const manager=page.getByRole('dialog',{name:'Manage Sessions',exact:true});
+    await page.locator('.session-manage-trigger').click();
+    const reset=manager.getByRole('button',{name:'Reset Project',exact:true});
+    await reset.click();
+    await manager.getByText(/No backup will be kept/).waitFor();
+    await screenshot(page,folder,'project-reset.png');
+    await manager.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal((await state(page)).session,original.session);
+    await reset.click();
+    await page.setViewportSize({width:390,height:844});
+    const confirm=manager.getByRole('button',{name:'Reset permanently',exact:true});
+    await confirm.scrollIntoViewIfNeeded();
+    assert.ok(await manager.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await screenshot(page,folder,'project-reset-mobile.png');
+    await Promise.all([
+      page.waitForEvent('framenavigated',frame=>frame===page.mainFrame()),
+      peer.waitForEvent('framenavigated',frame=>frame===peer.mainFrame()),
+      confirm.click(),
+    ]);
+    for(const tab of [page,peer]) {
+      await tab.locator('#new-session:enabled').waitFor({state:'attached'});
+      assert.equal(await tab.locator('.recent-session').count(),0);
+      assert.equal(await tab.locator('.chat-entry').count(),0);
+    }
+    assert.deepEqual((await state(page)).sessions,[]);
+    const [created]=await Promise.all([
+      peer.waitForResponse(r=>new URL(r.url()).pathname==='/api/session'&&r.request().method()==='POST'),
+      peer.locator('#new-session').click(),
+    ]);
+    assert.ok(created.ok(),await created.text());
+    await ready(peer);
+    const fresh=await state(peer);
+    assert.notEqual(fresh.session,original.session);assert.equal(fresh.sessions.length,1);
+  } finally {await peer.close();}
 }
 
 export async function missionSessionLifecycleChecks(workspace:Page,folder?:string) {

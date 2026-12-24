@@ -6,9 +6,10 @@ export interface ManagedSession {
   group:string; groupTitle:string; symbol:string; current:boolean;
 }
 type Action='archive'|'restore'|'delete';
+type ProjectReset={project:string;run:()=>Promise<void>};
 
 /** Chat and Command Map share the same archive, restore and deletion interaction. */
-export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSession[]>,
+export function sessionManagement(root:HTMLElement,read:()=>Promise<{rows:ManagedSession[];reset?:ProjectReset}>,
     change:(session:ManagedSession,action:Action,confirm?:string)=>Promise<void>) {
   const dialog=node('dialog','session-manager'),heading=node('header'),body=node('div','session-manager-body');
   const title=node('h2','','Manage Sessions'),close=button('Close','close',()=>dialog.close());
@@ -17,7 +18,9 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
   let rows:ManagedSession[]=[],archived=false,busy=false;
   const current=button('Active','requests',()=>{archived=false;render();});
   const history=button('Archived','archive',()=>{archived=true;render();});
-  tabs.append(current,history);heading.append(title,close);dialog.append(heading,tabs,body,notice);root.append(dialog);
+  const footer=node('footer');
+  footer.append(notice);
+  tabs.append(current,history);heading.append(title,close);dialog.append(heading,tabs,body,footer);root.append(dialog);
   dialog.setAttribute('aria-label','Manage Sessions');
   dialog.addEventListener('cancel',event=>{if(busy)event.preventDefault();});
 
@@ -25,8 +28,18 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
     const value=node('button','session-manager-action');value.type='button';
     value.append(icon(symbol),node('span','',label));value.onclick=run;return value;
   }
-  function pending(value:boolean) {busy=value;body.inert=tabs.inert=value;close.disabled=value;}
-  async function load() {rows=await read();render();}
+  function pending(value:boolean) {busy=value;body.inert=tabs.inert=value;close.disabled=value;footer.querySelector('button')?.toggleAttribute('disabled',value);}
+  async function load() {
+    const result=await read();
+    rows=result.rows;
+    footer.replaceChildren(notice);
+    const {reset}=result;
+    if(reset){
+      const clear=button('Reset Project','refresh',()=>confirmReset(reset));
+      clear.classList.add('session-manager-danger');footer.append(clear);
+    }
+    render();
+  }
   async function apply(session:ManagedSession,action:Action,confirmation?:string) {
     pending(true);notice.replaceChildren(waitMark(),action==='delete'?'Checking dependencies and deleting Session…':'Saving…');
     try {
@@ -37,7 +50,7 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
       let message=error instanceof Error?error.message:String(error);
       if(action==='delete') {
         try {
-          rows=await read();
+          rows=(await read()).rows;
           if(rows.some(row=>row.id===session.id&&row.group===session.group&&row.status==='deleting'))archived=true;
           render();
         } catch(refreshError) {
@@ -48,11 +61,30 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
     }
     finally {pending(false);}
   }
+  function confirmReset({project,run}:ProjectReset) {
+    const panel=node('section','project-reset');
+    const back=button('Cancel','collapse',render);
+    const clear=button('Reset permanently','trash',async()=>{
+      pending(true);notice.replaceChildren(waitMark(),'Resetting Project…');
+      try {await run();}
+      catch(error){notice.textContent=error instanceof Error?error.message:String(error);pending(false);}
+    });
+    clear.classList.add('project-reset-confirm');
+    const actions=node('div','session-manager-actions');actions.append(back,clear);
+    panel.append(node('h3','','Reset “'+project+'”?'),
+      node('p','','Delete all active and archived Chats, including requests, usage records and Session-only settings, connections and keys.'),
+      node('p','','Clear Command Map workers, tasks and reports, saved artifacts, and project and Agent memory.'),
+      node('p','','Keep working files, shared model settings, shared credentials and project MCP connections.'),
+      node('strong','','All workspace tabs will reload. No backup will be kept.'),actions);
+    tabs.hidden=true;notice.textContent='';body.replaceChildren(panel);back.focus();
+  }
   function confirmDelete(session:ManagedSession) {
     const back=button('Back to Sessions','collapse',render),heading=node('h3','','Permanently delete this Session?');
     const name=node('p','session-manager-name',session.title),id=node('code','',session.id);
     const scope=node('p','','This removes the Session’s conversation, captured requests and responses, usage records and saved Session configuration. It cannot be restored.');
-    const connection=node('p','','An idle connection in the same Project will disconnect before deletion. Running tasks must finish first.');
+    const connection=node('p','',session.group==='chat'
+      ?'Only this Chat will disconnect. Finish its running tasks and background jobs first. Other Chats stay connected.'
+      :'An idle connection in the same worker Project will disconnect before deletion. Running tasks must finish first.');
     const dependencies=node('p','','Echidna checks this Session’s references before deletion. Any records that still require it will be listed.');
     const kept=node('p','','Project files, shared connections, Agent persona and memory, and independent mission reports remain.');
     const label=node('label','session-manager-confirm'),input=node('input');input.type='text';input.autocomplete='off';input.spellcheck=false;
@@ -85,7 +117,7 @@ export function sessionManagement(root:HTMLElement,read:()=>Promise<ManagedSessi
     if(!visible.length)body.append(node('p','',archived?'No archived Sessions.':'No active Sessions.'));
   }
   return {async open() {
-    archived=false;body.replaceChildren();notice.replaceChildren(waitMark(),'Reading Sessions…');tabs.hidden=false;
+    archived=false;rows=[];footer.replaceChildren(notice);body.replaceChildren();notice.replaceChildren(waitMark(),'Reading Sessions…');tabs.hidden=false;
     if(!dialog.open)dialog.showModal();pending(true);
     try {await load();notice.textContent='Archive to keep a Session for later, or permanently delete its local conversation records.';}
     catch(error){notice.textContent=error instanceof Error?error.message:String(error);}

@@ -148,6 +148,8 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
   try {
     for(const section of sections){
       await page.getByRole('button',{name:'Open sidebar',exact:true}).click();
+      // The drawer is visible before its slide-in reaches the viewport.
+      await page.locator('.sidebar').evaluate(panel=>Promise.all(panel.getAnimations().map(animation=>animation.finished)));
       const link=nav.locator(`[data-mission-view=${section}]`);await link.scrollIntoViewIfNeeded();
       const box=(await link.boundingBox())!;assert.ok(box.x>=0&&box.x+box.width<=390,'the mobile Command subpage link is reachable');
       await link.click();await ready(section,commander,commander.session!,true);

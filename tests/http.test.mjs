@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {cp, mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {json} from 'node:stream/consumers';
@@ -231,7 +232,7 @@ test('two running Chats switch without replay and keep separate messages, config
     }
     return demoEvents(wire,index);
   }});
-  const a=await open();
+  const idle=await open(),a=await open();
   assert.equal((await send('/api/message',{session:a,text:'Read the first draft.'})).status,200);
   await first.promise;
   const original=(await state()).requests[0].id;
@@ -243,10 +244,17 @@ test('two running Chats switch without replay and keep separate messages, config
   assert.notEqual(a,b);
   assert.equal((await state()).sessions.find(row=>row.id===a).background,'running');
   assert.equal((await send('/api/session/lifecycle',{id:a,action:'archive'})).status,409);
+  assert.equal((await send('/api/session/lifecycle',{id:a,action:'delete',confirm:a})).status,409);
   assert.equal((await send('/api/message',{session:a,text:'stale tab'})).status,409);
   assert.equal((await send('/api/session/stop',{session:a})).status,409);
   assert.equal((await send('/api/message',{session:b,text:'Read the second draft.'})).status,200);
   await second.promise;
+  const busy=await state();
+  const blocked=await send('/api/project/reset',{project:busy.project,confirm:'reset',token:busy.resetToken});
+  assert.equal(blocked.status,409);
+  const deleted=await send('/api/session/lifecycle',{id:idle,action:'delete',confirm:idle});
+  assert.equal(deleted.status,200,await deleted.text());
+  assert.equal((await state()).session,b);
   await open(a);
   const again=await state();
   assert.equal(again.ready,false);assert.equal(again.requests[0].id,original);
@@ -296,7 +304,7 @@ test('switching back to a running Chat releases an idle peer with saved reopen-o
   assert.equal((await state()).requests.length,0);
 });
 
-test('an idle Chat keeps its running job across a new Session and a switch back',options,async t=>{
+test('a running job survives deletion of other Chats and still belongs to its original Session',options,async t=>{
   let handle;
   const outcomes=[];
   const {demo,open,send,state,wait,wireRequests}=await fixture(t,{configuredDefinition:true,events(wire,number){
@@ -322,13 +330,110 @@ test('an idle Chat keeps its running job across a new Session and a switch back'
   const other=await state();
   assert.notEqual(other.session,session);
   assert.equal(other.sessions.find(row=>row.id===session).background,'jobs');
+  const reset=await send('/api/project/reset',{project:other.project,confirm:'reset',token:other.resetToken});
+  assert.equal(reset.status,409);
+  assert.match((await reset.json()).error,/Jobs\/PTYs/);
+  assert.equal((await state()).session,other.session);
+  const remove=id=>send('/api/session/lifecycle',{id,action:'delete',confirm:id});
+  const blocked=await remove(session);
+  assert.equal(blocked.status,409);
+  assert.match((await blocked.json()).error,/Jobs\/PTYs/);
+  assert.equal((await state()).sessions.find(row=>row.id===session).status,'active');
+  const deleted=await remove(other.session);
+  assert.equal(deleted.status,200,await deleted.text());
+  const cleared=await state();
+  assert.equal(cleared.session,null);
+  assert.equal(cleared.sessions.find(row=>row.id===session).background,'jobs');
+  assert.equal((await send('/api/session',{id:other.session})).status,410);
+  const parked=await open();
   await open(session);
+  const removed=await remove(parked);
+  assert.equal(removed.status,200,await removed.text());
+  assert.equal((await state()).session,session);
+  assert.equal((await send('/api/session',{id:parked})).status,410);
   assert.equal((await send('/api/message',{session,text:'Stop that job.'})).status,200);
   await wait();
   assert.deepEqual(outcomes,['succeeded','succeeded']);
   assert.equal(wireRequests.length,6);
-  await open(other.session);
+  await open();
   assert.equal((await state()).sessions.find(row=>row.id===session).background,undefined);
+});
+
+test('project reset clears Chat, Command Map, memory and usage across restart without changing working files or credentials',options,async t=>{
+  const {demo,state,open,send,get,wait,restart,workbench,wireRequests}=await fixture(t);
+  const root=workbench.archive.directory,credentials=join(root,'subscriptions','fixture');
+  await mkdir(dirname(credentials));await writeFile(credentials,'keep');
+  const config=await readFile(demo.config),notes=await readFile(join(demo.project,'field-notes.md'));
+  const first=await open();
+  assert.equal((await send('/api/message',{session:first,text:'Review these notes.'})).status,200);
+  const before=await wait();
+  assert.ok(before.requests.length&&before.usage.length);
+  assert.equal((await send('/api/session/lifecycle',{id:first,action:'archive'})).status,200);
+  const second=await open();
+  const reset=(token=before.resetToken)=>send('/api/project/reset',{project:before.project,confirm:'reset',token});
+  assert.equal((await send('/api/project/reset',{project:'another',confirm:'reset'})).status,400);
+  assert.equal((await send('/api/project/reset',{project:before.project})).status,400);
+  assert.equal((await send('/api/project/reset',{project:before.project,confirm:'reset'})).status,409);
+  assert.equal((await reset(randomUUID())).status,409);
+  const command=async body=>{
+    const response=await send('/api/missions/command',{operation_id:randomUUID(),...body});
+    const result=await response.json();assert.equal(response.status,200,JSON.stringify(result));return result;
+  };
+  const mission=await command({action:'mission.create',title:'Notes',goal:'Review the notes.',acceptance:['Review completed']});
+  const board=async()=> (await get('/api/missions')).json();
+  const blocked=await reset();
+  assert.equal(blocked.status,409);assert.match((await blocked.json()).error,/Pause active missions/);
+  assert.equal((await state()).session,second);
+  await command({action:'mission.pause',mission:mission.id});
+  for(let n=0;n<350&&!(await board()).workers[0].ready;n++)await delay(40);
+  const worker=(await board()).workers[0];
+  assert.ok(worker.ready);
+  const requests=wireRequests.length;
+  const pair=await Promise.all([reset(),reset()]);
+  assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+  const response=pair.find(r=>r.status===200);
+  assert.equal(response.status,200,await response.text());
+  assert.equal(wireRequests.length,requests);
+  const check=async()=>{
+    const current=await state(),map=await board();
+    assert.equal(current.session,null);assert.equal(current.connected,false);
+    for(const key of ['sessions','messages','requests','usage'])assert.deepEqual(current[key],[]);
+    for(const key of ['missions','workers','items','attempts','reports','inbox'])assert.deepEqual(map[key],[]);
+    assert.equal((await send('/api/session',{id:first})).status,400);
+    assert.equal((await send('/api/session',{id:second})).status,400);
+    assert.equal((await get('/api/request?id='+before.requests[0].id)).status,404);
+    await assert.rejects(stat(worker.project),{code:'ENOENT'});
+    await assert.rejects(stat(join(demo.project,'.echidna','memory','core.md')),{code:'ENOENT'});
+    assert.deepEqual(await readFile(demo.config),config);
+    assert.deepEqual(await readFile(join(demo.project,'field-notes.md')),notes);
+    assert.equal(await readFile(credentials,'utf8'),'keep');
+  };
+  await check();
+  const resetToken=(await state()).resetToken;
+  assert.notEqual(resetToken,before.resetToken);
+  assert.equal((await reset()).status,409);
+  await restart(demo.config);await check();
+  const fresh=await open();
+  assert.equal((await reset(resetToken)).status,409);
+  assert.equal((await state()).session,fresh);
+  assert.equal((await send('/api/message',{session:fresh,text:'Review the notes again.'})).status,200);
+  const after=await wait();
+  assert.equal(after.sessions.length,1);assert.equal(after.session,fresh);assert.ok(after.usage.length);
+});
+
+test('a failed Web cleanup reports that native reset already ran and requires fresh confirmation',options,async t=>{
+  const {demo,open,state,send,workbench}=await fixture(t);
+  const id=await open();
+  const reset=({project,resetToken})=>send('/api/project/reset',{project,confirm:'reset',token:resetToken});
+  t.mock.method(workbench.archive,'clearProject',()=>{throw new Error('display busy');},{times:1});
+  const before=await state(),failed=await reset(before);
+  assert.equal(failed.status,500);
+  assert.match((await failed.json()).error,/Native history was cleared.*display busy/);
+  await assert.rejects(stat(join(demo.project,'.echidna','sessions',id)),{code:'ENOENT'});
+  assert.equal((await reset(before)).status,409);
+  const retry=await reset(await state());
+  assert.equal(retry.status,200,await retry.text());
+  assert.deepEqual((await state()).sessions,[]);
 });
 
 test('stop only interrupts the selected Chat and leaves its peer running',options,async t=>{

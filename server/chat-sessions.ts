@@ -112,19 +112,24 @@ export class ChatSessions {
 
   manage(input:SessionLifecycleInput) {
     return this.exclusive(async()=>{
-      // The native delete operation needs the exclusive project lease.
-      if(input.action==='delete') {
-        if([...this.background,this.current].some(({runtime})=>runtime.active&&(!runtime.ready||runtime.turnInProgress)))
-          throw new Conflict('Wait for the running Chat Sessions to finish before deleting a Session.');
-        for(const chat of this.background) {
-          await chat.closeIdle();
-          this.background.delete(chat);
-        }
-      }
       const owner=this.parked(input.id)??this.current;
-      const result=await owner.manageSession(input);
-      if(input.action==='archive')this.background.delete(owner);
-      return result;
+      try {return await owner.manageSession(input);}
+      finally {
+        // A released driver cannot be reused, even if a dependency then blocks deletion.
+        if(!owner.runtime.active)this.background.delete(owner);
+      }
+    });
+  }
+
+  releaseForReset() {
+    return this.exclusive(async()=>{
+      const chats=[...this.background,this.current];
+      const busy=chats.find(chat=>chat.chatStatus()==='running');
+      if(busy)throw new Conflict('Wait for Chat '+busy.runtime.session+' to finish before resetting the Project.');
+      for(const chat of chats) {
+        await chat.closeIdle('switch');
+        this.background.delete(chat);
+      }
     });
   }
 
