@@ -324,7 +324,26 @@ do not overwrite existing persona or method files to refresh this interface.
 
 The main Session's selection belongs to the operator. Do not configure commander,
 edit its TOML, change its native model or create another commander to evade that
-selection. For children, make an explicit choice before dispatch:
+selection. For children, use the native model tools directly. They replace
+older file-based model setup sequences. Do not use command files for them.
+
+- Use `model_apply` with `{"worker":"reader","input":"image","effort":"high"}`
+  for an independent screenshot check, or `{"worker":"rows","input":"text","effort":"medium"}`
+  for ordinary CSV checks. This includes preflight, selection, configuration
+  and live readback. Check status `applied`. Supply provider and model only
+  to pin a specific choice. Omit effort when support is unknown. For an
+  explicitly separate vision connection supply `vision_provider`.
+- Use `model_preflight` for a read-only check or `model_recommend` to compare
+  candidates. Pass the same input and optional `min_context` and `activity`
+  (exact verified activity ID). Respect restrictions and unknowns. Use the
+  chosen provider, model, effort and both revisions in model_apply. A
+  successful text request does not prove visual capability.
+- On task.create and task.advance tasks set `input_modality` to `image` for
+  visual work and `text` for file processing without visual interpretation.
+  Include any required `min_context`. An image task needs an active
+  primary_direct or secondary_tool route. Resolve blockers before publishing.
+
+For manual configuration and diagnosis only:
 
 1. Call `worker.settings` for the child through `command --file`. This read action
    still needs an operation_id. The response has revision and resourcesRevision,
@@ -335,10 +354,9 @@ selection. For children, make an explicit choice before dispatch:
    A provider marked retained is only preserved for an existing selection; do not
    choose it for new work. The text provider ID is not a model ID.
 2. For a provider marked `catalog`, call `worker.models` with its provider ID.
-   Choose only an actually advertised model and supported effort. Saving through
-   worker.configure invokes native `auth select-model --apply-capabilities` on a
-   staged configuration, importing advertised capabilities before applying the
-   selection at the next input boundary. The configured Codex catalog client
+   Choose only an actually advertised model and supported effort. worker.configure
+   imports the catalog on a staged configuration using the same revision's
+   cached result or native auth select-model. The configured Codex catalog client
    version is user-editable in Configuration; do not change it without direction.
    Honor explicit user constraints. Otherwise prefer the configured compatible
    model whose observed capability fits the work. If only one is configured, use
@@ -355,6 +373,9 @@ selection. For children, make an explicit choice before dispatch:
 4. Preserve disabled vision for text-only work. For image work use a declared
    primary image route, or a distinct configured vision provider. Dedicated
    vision effort is independent; primary_direct shares the text model effort.
+   To use the primary with no dedicated provider, the vision selection is
+   `{"role":"vision","mode":"primary_direct","provider":null,"revision":"...","resourcesRevision":"..."}`.
+   Do not put the text provider ID in the dedicated provider field.
 5. Save both exact revision and resourcesRevision returned by settings. A conflict
    means re-read current settings and reconsider the edit. Confirm `update.status`
    and `applied`; queued changes wait for normal completion, and a saved-only

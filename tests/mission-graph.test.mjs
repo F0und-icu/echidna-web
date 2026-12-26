@@ -9,6 +9,7 @@ import {startDemo,demoEvents} from '../dist/server/demo/project.js';
 import {application} from '../dist/server/http/routes.js';
 import {Workbench} from '../dist/server/workbench.js';
 import {withoutModelContext} from '../dist/server/settings/model-context.js';
+import {jsonCommand} from '../dist/server/cli/process.js';
 
 const binary=process.env.ECHIDNA_BIN;
 const options={skip:!binary&&'Set ECHIDNA_BIN for native task graph verification',timeout:120000};
@@ -29,7 +30,7 @@ fs.writeFileSync('last-claim.json',JSON.stringify(claim));
 console.log(command({action:'report.submit',attempt:claim.attempt,summary:'Verified the claimed graph task.',artifacts:[artifact],limitations:[],
 checks:claim.task.acceptance.map(criterion=>({criterion,result:'passed',evidence:[artifact]}))}));`;
 
-async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClaim=false,omit=false,failWake=false,parallelism=2,drive,observeSelection}={}) {
+async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClaim=false,omit=false,failWake=false,parallelism=2,drive,observeSelection,models,config}={}) {
   let release,held=false;
   const heldTurn=new Promise(resolve=>{release=resolve;});
   const workbenches=new Set(),send=Workbench.prototype.send;
@@ -55,7 +56,8 @@ async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClai
     return [{type:'response.output_item.done',item:{type:'function_call',call_id:'graph-claim-'+n,name:'run_command',
       arguments:JSON.stringify({argv:[process.execPath,'-e',script(wake,body)]})}},answer(n,'')[1]];
   };
-  const demo=await startDemo(binary,{events});let archive,bench,app,origin;
+  const demo=await startDemo(binary,{events,models});let archive,bench,app,origin;
+  if(config)await writeFile(demo.config,config(await readFile(demo.config,'utf8')));
   const start=async()=>{archive=new Archive(join(demo.root,'graph-test','display.sqlite3'));bench=new Workbench(binary,demo.project,demo.config,archive,true);
     await bench.runtime.discover();app=application(bench);origin=await app.listen({host:'127.0.0.1',port:0});};
   const stop=async()=>{try{await app.close();await bench.runtime.close();}finally{archive.close();}};
@@ -78,6 +80,169 @@ async function fixture(t,{body=workScript(),holdAfterReport=false,holdBeforeClai
     await stopped;await start();
   }};
 }
+
+test('native commander verifies and enables a real child image route before publishing a screenshot',options,async t=>{
+  const calls=[],outputs=[],errors=[];
+  const drive=(wire,n)=>{
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user');
+    const call=(name,args)=>{
+      calls.push(name);
+      if(!wire.tools.some(tool=>tool.name===name))errors.push('Missing '+name);
+      return [{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
+    };
+    const args={worker:'reader',input:'image'};
+    if(latest.type==='function_call_output'){
+      const result=JSON.parse(latest.output);
+      if(result.status!=='succeeded'){errors.push(result);return answer(n,'Check failure.');}
+      const {revision,resourcesRevision}=result.output;
+      outputs.push(result.output);
+      if(latest.call_id.startsWith('model_preflight-'))return call('model_recommend',args);
+      if(latest.call_id.startsWith('model_recommend-'))return call('model_apply',{...args,revision,resourcesRevision});
+      if(latest.call_id.startsWith('task_claim-'))return call('report_submit',{attempt:result.output.attempt,summary:'Read panel',artifacts:[],limitations:[],
+        checks:[{criterion:'Result checked',result:'passed',evidence:['session:'+result.output.session]}]});
+      return answer(n,'Done.');
+    }
+    if(latest.content.some(p=>p.text?.includes('Prepare the reader')))return call('model_preflight',args);
+    if(latest.content.some(p=>p.text?.includes('[Echidna graph wake')))return call('task_claim',{});
+    return answer(n,'Ready.');
+  };
+  const f=await fixture(t,{drive,config:text=>text.replace('primary_direct','disabled')});
+  const reader=await f.worker('reader'),task=await f.task(['reader'],{inputs:['panel.PNG']});
+  assert.equal(task.input_modality,'image');
+  const publish={action:'task.publish',items:[task.id]};
+  assert.match((await f.command(publish,409)).error,/disabled.*model_apply/);
+  assert.equal((await f.board()).inbox.some(m=>m.graph),false);
+  await f.command({action:'worker.send',worker:'commander',text:'Prepare the reader.'});
+  await f.until(s=>errors.length||calls.length&&s.workers.find(w=>w.commander).ready);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(calls,['model_preflight','model_recommend','model_apply']);
+  assert.deepEqual(outputs.map(row=>row.status),['change_required','change_required','applied']);
+  assert.equal(outputs[0].current.route,'disabled');
+  assert.equal(outputs[2].current.route,'primary_direct');
+  assert.equal(outputs[2].current.applied,true);
+  assert.doesNotMatch(JSON.stringify(outputs),/local-offline-demo|\.toml|source_ref/);
+  assert.match(await readFile(reader.config,'utf8'),/vision_mode = "primary_direct"/);
+  await f.command(publish);
+  const board=await f.until(s=>errors.length||s.reports.length);
+  assert.deepEqual(errors,[]);
+  assert.equal(board.attempts[0].vision,outputs[2].current.model);
+  assert.equal(board.workers.find(w=>w.commander).settings.vision.route,'disabled');
+});
+
+test('model selection checks channel restrictions, modality, window, effort and stale settings before edits',options,async t=>{
+  const models=['fixture-text','limited','healthy','denied','text-only','unknown'].map(id=>id==='unknown'?{id}:
+    {id,context_window:272000,effort:{supported_levels:['low','high']},input_modalities:id==='text-only'?['text']:['text','image']});
+  let release,held=false;
+  const paused=new Promise(resolve=>{release=resolve;});
+  const f=await fixture(t,{models,drive:async(wire,n)=>{
+    if(wire.input.at(-1).content?.some(p=>p.text?.includes('Check options'))){held=true;await paused;}
+    return answer(n,'Ready.');
+  },config:text=>text.replace('primary_direct','disabled')+'\n'+text.slice(text.indexOf('[providers.primary]'),text.indexOf('[capability_mappings.fixture]'))
+    .replace('[providers.primary]','[providers.camera]').replace('local-offline-demo','camera-credential')});
+  const reader=await f.worker('reader'),worker=reader.id;
+  await f.command({action:'worker.models',worker,provider:'primary'});
+  const snapshot=await jsonCommand(binary,reader.project,reader.config,['capabilities']);
+  const model=name=>snapshot.subjects.find(m=>m.kind==='model'&&m.display_name===name).subject_id;
+  const claims=[{kind:'permission',model:model('denied'),allowed:false},{kind:'service',model:model('limited'),outcome:'rate_limited'},
+    {kind:'service',model:model('healthy'),outcome:'success'}];
+  const now=Date.now(),evidence=claims.map((claim,i)=>({event_id:'check-'+i,source_ref:'test/private',claim,
+    observed_at:new Date(now-5000).toISOString(),valid_until:new Date(now+600000).toISOString()}));
+  await writeFile(join(reader.project,'.echidna/capabilities/sources.json'),JSON.stringify({schema_version:1,scope_id:snapshot.scope,documents:[],activities:[],evidence}));
+  const base={actor:'commander',worker,input:'image'};
+  await f.command({...base,action:'model.preflight'},409);
+  const before=await readFile(reader.config,'utf8');
+  try {
+    await f.command({action:'worker.send',worker:'commander',text:'Check options.'});
+    const state=await f.until(()=>held);
+    const native_session=state.workers.find(w=>w.commander).session;
+    const check=(action,args={},code)=>f.command({...base,native_session,action,...args},code);
+    await check('model.apply',{worker:'commander'},409);
+    await check('model.apply',{native_session:'stale'},409);
+    const {candidates,revision,resourcesRevision}=await check('model.recommend');
+    assert.equal(candidates[0].model,'healthy');
+    assert.equal(candidates[0].service,'recent_success');
+    for(const [args,reason] of [[{model:'limited',effort:'low'},'rate_limited'],[{model:'denied'},'authorization_denied'],
+      [{model:'unknown'},'image_input_unverified'],[{model:'text-only'},'image_input_missing'],[{model:'not-listed'},'model_not_listed'],
+      [{effort:'max'},'unsupported_effort'],[{min_context:272001},'insufficient_context']]){
+      const blocked=await check('model.preflight',args);
+      assert.equal(blocked.status,'blocked');
+      assert.deepEqual(blocked.candidates[0].blockers,[reason]);
+      assert.match((await check('model.apply',args,409)).error,new RegExp(reason));
+    }
+    assert.equal(await readFile(reader.config,'utf8'),before);
+    const applied=await check('model.apply',{model:'healthy',effort:'high',revision,resourcesRevision});
+    assert.equal(applied.current.model,'healthy');
+    assert.equal(applied.current.effort,'high');
+    assert.equal(applied.current.route,'primary_direct');
+    await check('model.apply',{revision,resourcesRevision},409);
+    assert.equal((await check('model.preflight')).status,'ready');
+    models.find(m=>m.id==='healthy').context_window=500000;
+    await f.command({action:'worker.models',worker,provider:'primary',refresh:true});
+    const bigger={min_context:400000};
+    const expand=await check('model.preflight',bigger);
+    assert.equal(expand.status,'change_required');
+    assert.equal(expand.current.context_window,272000);
+    assert.equal((await check('model.apply',bigger)).current.context_window,500000);
+    assert.equal((await check('model.preflight',bigger)).status,'ready');
+    const separate=await check('model.apply',{model:'text-only',vision_provider:'camera'});
+    assert.equal(separate.current.route,'secondary_tool');
+    assert.equal(separate.current.vision_provider,'camera');
+    assert.equal(separate.current.vision_model,'fixture-text');
+    assert.equal(separate.vision_check.declared_image,true);
+    assert.equal(separate.vision_check.provider,'camera');
+    const next=await check('model.apply',{input:'text'});
+    assert.deepEqual(next.current,separate.current);
+    assert.equal(next.revision,separate.revision);
+    assert.match((await check('model.preflight',{provider:'camera',input:'text'},400)).error,/distinct/);
+  } finally {release();}
+});
+
+test('model check cancels unsent graph and direct assignments when a queued image route changes',options,async t=>{
+  const f=await fixture(t);
+  await f.command({action:'mission.pause',mission:f.mission.id});
+  await f.worker('pool');await f.worker('direct');
+  const pooled=await f.task(['pool'],{inputs:['image.jpg']});
+  const direct=await f.task(undefined,{worker:'direct',input_modality:'image'});
+  await f.command({action:'task.publish',items:[pooled.id]});
+  await f.command({action:'task.dispatch',item:direct.id});
+  for(const worker of ['pool','direct']){
+    const {revision,resourcesRevision}=await f.command({action:'worker.settings',worker});
+    await f.command({action:'worker.configure',actor:'commander',worker,selection:{role:'vision',mode:'disabled',provider:null,revision,resourcesRevision}});
+  }
+  await f.command({action:'mission.resume',mission:f.mission.id});
+  const board=await f.until(s=>s.items.every(task=>task.blocker?.includes('model_apply')));
+  const wake=board.inbox.find(message=>message.graph?.item===pooled.id);
+  assert.equal(wake.state,'cancelled');
+  assert.equal(wake.graph.outcome,'unclaimed');
+  assert.deepEqual(board.attempts.map(a=>[a.worker,a.state,a.inputStarted]),[['direct','failed',false]]);
+  assert.ok(board.attempts[0].ended);
+  assert.equal(board.events.some(e=>e.kind.endsWith('.unknown')),false);
+});
+
+test('model check uses the newest complete catalog for queued input, window and reasoning effort',options,async t=>{
+  const models=[{id:'fixture-text',input_modalities:['text','image'],context_window:500000,effort:{supported_levels:['low','high']}}];
+  const f=await fixture(t,{models,config:text=>text.replace('context_window = 272000','context_window = 272000\nreasoning_effort = "high"')});
+  await f.command({action:'mission.pause',mission:f.mission.id});
+  for(const worker of ['missing','smaller','effort']){
+    await f.worker(worker);
+    const refresh=()=>f.command({action:'worker.models',worker,provider:'primary',refresh:true});
+    const task=await f.task([worker],{inputs:['panel.png'],min_context:272000});
+    await refresh();
+    await f.command({action:'task.publish',items:[task.id]});
+    if(worker==='missing')models[0].id='another-model';
+    if(worker==='smaller')models[0].context_window=200000;
+    if(worker==='effort')models[0].effort.supported_levels=['low'];
+    await refresh();
+    models[0].id='fixture-text';
+    models[0].context_window=500000;
+  }
+  await f.command({action:'mission.resume',mission:f.mission.id});
+  const board=await f.until(s=>s.items.every(i=>i.blocker)||s.attempts.length);
+  assert.equal(board.attempts.length,0);
+  assert.match(board.items[0].blocker,/model_not_listed/);
+  assert.match(board.items[1].blocker,/insufficient context/);
+  assert.match(board.items[2].blocker,/unsupported_effort/);
+});
 
 test('accepted evidence grows the next graph level through the native commander and survives restart',options,async t=>{
   const observations=[],prompts=[],errors=[];
@@ -245,7 +410,7 @@ test('a blocked native exploration continues once with its original claim and ex
   const worker=await f.worker('explorer'),dir=join(worker.project,'.echidna','memory','agents',worker.id);
   await mkdir(dir,{recursive:true});
   await writeFile(join(dir,'core.md'),'# Prior observations\n'+'x'.repeat(1550)+suffix);
-  const task=await f.task(['explorer'],{question:'Is the input missing?',checkpoint_seconds:90,resources:[join(f.demo.project,'scratch')]});
+  const task=await f.task(['explorer'],{question:'Is the input missing?',input_modality:'image',checkpoint_seconds:90,resources:[join(f.demo.project,'scratch')]});
   const draft=await f.task(['explorer'],{dependencies:[task.id]});
   await f.command({action:'task.publish',items:[task.id]});
   const waiting=await f.until(s=>s.items[0].state==='awaiting_report');
@@ -254,6 +419,20 @@ test('a blocked native exploration continues once with its original claim and ex
   assert.equal(waiting.reports.length,0);
   assert.equal(waiting.inbox.filter(m=>m.awaitingReport===claim.attempt).length,1);
   await f.command({action:'mission.pause',mission:f.mission.id});
+  const vision=async mode=>{
+    const {revision,resourcesRevision}=await f.command({action:'worker.settings',worker:'explorer'});
+    await f.command({action:'worker.configure',actor:'commander',worker:'explorer',selection:{role:'vision',mode,provider:null,revision,resourcesRevision}});
+  };
+  await vision('disabled');
+  const unsent=await f.command({action:'worker.send',actor:'commander',worker:'explorer',attempt:claim.attempt,text:'Check the image again.'});
+  await f.command({action:'mission.resume',mission:f.mission.id});
+  const stillWaiting=await f.until(s=>s.inbox.find(m=>m.id===unsent.id).state!=='queued'&&s.inbox.find(m=>m.id===unsent.id).state!=='unknown');
+  assert.match(stillWaiting.inbox.find(m=>m.id===unsent.id).cancelReason,/not sent.*disabled/);
+  assert.equal(stillWaiting.attempts[0].state,'awaiting_report');
+  assert.equal(stillWaiting.attempts[0].configurations.length,1);
+  assert.equal(stillWaiting.items[0].blocker,waiting.items[0].blocker);
+  await f.command({action:'mission.pause',mission:f.mission.id});
+  await vision('primary_direct');
   const reply=await f.command({action:'worker.send',actor:'commander',worker:'explorer',attempt:claim.attempt,text:'Use the assigned scratch directory.'});
   await f.restart();
   const paused=await f.board();

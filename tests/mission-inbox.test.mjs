@@ -210,6 +210,11 @@ test('a new review precedes planning, and uncertain planning inputs never change
 
 async function runningChild(t) {
   const f=await fixture(t),runtime=f.control.connections.get('child').runtime;
+  // This pump fixture has no CLI. Require the original task at the check
+  // boundary. The native graph suite exercises both approval and refusal.
+  f.control.checkExecution=async(worker,connection,item)=>{
+    assert.equal(worker.id,'child');assert.equal(connection.runtime,runtime);assert.equal(item.id,'item');
+  };
   runtime.state=()=>({usage:[]});
   f.control.store.update('fixture.running','Child received the assignment',{},data=>{
     data.missions.push({id:'mission',state:'active',commander:'commander',parallelism:1});

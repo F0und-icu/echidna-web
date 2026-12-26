@@ -12,6 +12,7 @@ export interface Worker {
   defaultsSyncSession?:string;
 }
 export interface WorkItem {
+  input_modality?:'text'|'image'; min_context?:number;
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
   dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
   state:WorkState; dispatched:boolean; blocker:string|null; created:string;

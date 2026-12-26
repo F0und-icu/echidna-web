@@ -217,6 +217,32 @@ decision. Acceptance unlocks dependent nodes. Children reuse their Sessions and 
 idle model polling or one manual dispatch message per node. The main model and
 effort remain your selection. [Protocol and diagrams →](task-graph.md)
 
+On the capability branch the commander can call `model_apply` with
+`{"worker":"reader","input":"image"}` before publishing a screenshot task.
+It checks the current or named child model, configures the image route in
+the same edit and confirms the running selection. Use `input:"text"` for
+ordinary file work. An applied selection confirms configuration. The actual
+task still has to demonstrate that the service works and the answer is correct.
+
+`model_preflight` inspects a choice without editing it. `model_recommend`
+compares up to five results, taking account of current restrictions, service
+observations, verified results for an exact optional `activity` and latency.
+Unknown authorization and missing measurements stay visible. Catalogs may
+be queried through saved connections. No inference probe is sent. Pass the
+chosen provider, model, effort and both returned revisions to `model_apply`.
+Only an idle child can be changed. The main Session remains under your control.
+
+Set `input_modality` to `image` for visual interpretation, or `text` for file
+operations such as renaming a PNG. A PNG or JPEG input path implies image
+work when the field is omitted. Use `min_context` for a required token window.
+The coordinator checks these requirements at publication and rechecks the
+running configuration and local service evidence immediately before delivery.
+The latest complete catalog can rule out a delisted model, a withdrawn reasoning
+effort or a reduced context window. If a queued task loses its route, the
+commander receives the reason and can correct the selection before publishing
+again. A blocked follow-up
+leaves the original attempt waiting for an explicit reply.
+
 The **Session pool** strip opens each child's conversation or memory. It scrolls
 independently of the map so more identities do not shrink the task graph. Task
 nodes show readiness, waiting reasons, claims and reports; the task inspector

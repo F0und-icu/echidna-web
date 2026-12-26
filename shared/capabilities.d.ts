@@ -1,3 +1,5 @@
+import type {CatalogModel} from './model-catalog.js';
+
 /** Native read contract. All classifications, denominators and comparisons belong to Echidna. */
 export type Gap = {field:string;reason:string;needs:string};
 type Base = {subject_id:string;revision:string;display_name:string;state:string;unknown:Gap[]};
@@ -5,7 +7,7 @@ type Last = {outcome:string;observed_at:string;valid_until:string|null;event_id:
 export type Model = Base & {kind:'model';data:{
   provider:string;protocol:string;channel:string;alias:string;identity:{vendor:string;canonical_id:string;version:string}|null;
   authorization:boolean|null;config_id:string|null;configured_at?:string;mapping:string|null;configured:Record<string,unknown>|null;
-  declared:{input_modalities?:string[];context_window?:number;default_reasoning_level?:string}|null;
+  declared:CatalogModel|null;
   catalog:{state:string;checked_at:string|null;complete_at:string|null};
   service:{current:string;attempts:number;last:Last|null;last_success:string|null;input_tokens:number|null;output_tokens:number|null;
     last_latency_ms:number|null;previous_latency_ms:number|null};

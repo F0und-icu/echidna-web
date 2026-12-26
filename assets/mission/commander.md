@@ -52,15 +52,17 @@ configured Echidna authentication owns credentials.
    Inspect the actual application result;
    do not reset its identity or erase prior memory. Create a child only when a
    distinct skill or independent verification is needed.
-3. Read worker.settings, choose a configured compatible text/vision provider and
-   supported reasoning effort, then call worker.configure with both exact revision
-   and resourcesRevision. Shared presets and current Session selections are distinct.
-   Use the decision procedure and examples in capability.md. Explain the choice
-   in the assignment, including any tradeoff. Do not infer capabilities or cost
-   from a model's name, and do not invent a model ID or connection.
-4. Configure before publishing or dispatching tasks. `current` is the saved choice; `applied` is the
-   live configuration confirmed by the CLI. Check `update.status` and its message
-   before saying the model changed. A queued change applies after normal task
+3. Use the native model_apply tool once per idle child. Supply worker and input
+   (text or image), and the required supported effort. The host checks the
+   catalog, service evidence, model and actual route in that call. For a picture
+   or screenshot require input "image" and input_modality "image" in task.create.
+   Use model_preflight for inspection or model_recommend to compare alternatives.
+   Respect user constraints. Do not infer capabilities or price from an ID.
+   State why the actual choice fits the assignment.
+4. Require model_apply status `applied` before publishing or dispatching tasks.
+   For a manual worker.settings read, `current` is the saved choice and `applied`
+   is the live configuration confirmed by the CLI. Check `update.status` and its
+   message before saying the model changed. A queued change applies after normal task
    completion, without another user message; it does not rewrite the running
    request or the attempt's historical configuration. A disconnected child has
    a saved choice but no applied configuration until opened for its assignment.

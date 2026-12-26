@@ -32,6 +32,11 @@ import {assertAwaitingReport,clearMissingReport,discardSnapshots,evidence,metric
 import {advanceSources,attemptPlan,checkPublication,decisionPoints,follow,nextInstruction,planNotice,publishTask,queuePlan,resourceConflict,
   retirePlans,reviewImpact,routeDecision,verificationPaths,waitingDecision} from './planning.js';
 import type {Attachment} from '../http/image-upload.js';
+import type {TaskVision} from '../../shared/composer.js';
+import {checkTaskModel,currentModel,matchesChoice,selectModels,taskRequirements} from './model-selection.js';
+
+// Thrown only inside the beforeInput callback. No task bytes have been sent.
+class ModelBlocked extends Conflict {}
 
 type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
   claimWake?:{message:string;session:string;baselineAudits:string[]}};
@@ -451,12 +456,54 @@ export class MissionControl {
     if(!history){history=new HistoryCache(this.workbench.runtime.binary,worker.project,(read,write)=>this.withArchive(worker,read,write));this.histories.set(worker.id,history);}
     return history;
   }
-  private async configure(worker:Worker,selection:Record<string,unknown>,initial=false) {
+  private modelContext(worker:Worker) {
+    return {binary:this.workbench.runtime.binary,source:this.workbench.runtime.project,
+      project:worker.project,resources:this.sourceConfiguration(),file:this.file(worker)};
+  }
+  private async modelCommand(action:string,input:Record<string,unknown>) {
+    const worker=this.managedChild(input.worker,input.actor);
+    if(input.native_session===undefined)throw new Conflict('Use a native model tool in the current commander turn.');
+    const applying=action==='model.apply';
+    if(applying) {
+      const data=this.store.read(),reason=this.workerReason(worker.id,data);
+      if(reason)throw new Conflict(reason);
+      if(this.pendingWakes(data).some(m=>m.worker===worker.id))throw new Conflict('Wait for this graph wake to settle before changing the model.');
+    }
+    const settings=await this.workerSettings(worker);
+    const {result,choice,route}=await selectModels(this.modelContext(worker),settings,action,input);
+    if(!applying)return result;
+    if(choice.blockers.length)throw new Conflict('Cannot apply '+choice.provider+'/'+choice.model+': '+choice.blockers.join(', ')+'. Use model_recommend for alternatives.');
+    const {revision,resourcesRevision}=settings;
+    await this.configure(worker,{revision,resourcesRevision,provider:choice.provider,model:choice.model,effort:choice.effort},false,route);
+    if(!this.connections.get(worker.id)?.runtime.active)await this.open(worker);
+    const actual=await this.settings(worker.id);
+    const current=currentModel(actual,parseConfig(this.connections.get(worker.id)!.runtime.appliedConfiguration.bytes));
+    if(!matchesChoice(current,choice))
+      throw new Conflict('The requested model and route were not confirmed. '+actual.update.message);
+    return {...result,status:'applied',current,revision:actual.revision,resourcesRevision:actual.resourcesRevision};
+  }
+  private async checkPublicationModels(items:WorkItem[]) {
+    for(const item of items) {
+      if(!item.input_modality&&!item.min_context)continue;
+      for(const id of item.eligibleWorkers??[item.worker!]) {
+        const worker=this.worker(id);
+        await checkTaskModel(this.modelContext(worker),await this.workerSettings(worker),item);
+      }
+    }
+  }
+  private async checkExecution(worker:Worker,connection:Connection,item:WorkItem) {
+    const {runtime}=connection;
+    try {await checkTaskModel(this.modelContext(worker),await this.workerSettings(worker),item,
+      {path:runtime.capabilityConfig,bytes:runtime.appliedConfiguration.bytes});}
+    catch(cause){throw new ModelBlocked('Task was not sent. '+errorMessage(cause),{cause});}
+  }
+  private async configure(worker:Worker,selection:Record<string,unknown>,initial=false,taskVision?:TaskVision) {
     const current=await this.settings(worker.id),file=this.file(worker);
     if(worker.defaultsSyncSession!==undefined&&worker.defaultsSyncSession!==current.session) {
       throw new Conflict('Restore the Session awaiting worker defaults synchronization before retrying worker.configure.');
     }
     const edit=composerEdit(initial?{...selection,revision:selection.revision??current.revision,resourcesRevision:selection.resourcesRevision??current.resourcesRevision}:selection);
+    if(taskVision&&edit.role===undefined)edit.taskVision=taskVision;
     const connection=this.connections.get(worker.id);
     const previousRevision=file.read().revision,alreadyPending=worker.defaultsSyncSession!==undefined;
     let marked=false;
@@ -769,8 +816,12 @@ export class MissionControl {
       });
       try {
         await connection.workbench.send(connection.runtime.session,message.text,message.attachment,async()=>{
-          if(message.graph)connection.claimWake={message:message.id,session:connection.runtime.session!,
-            baselineAudits:connection.runtime.state().usage.map(row=>row.audit_id)};
+          const item=message.graph?.item??attempt?.item;
+          if(item)await this.checkExecution(worker,connection,member(data.items,item,'task'));
+          if(message.graph) {
+            connection.claimWake={message:message.id,session:connection.runtime.session!,
+              baselineAudits:connection.runtime.state().usage.map(row=>row.audit_id)};
+          }
           if(attempt)await this.captureConfiguration(worker,connection,attempt.id);
         });
         if(attempt)this.update('attempt.continued','Delivered follow-up work at the next input boundary',{worker:message.worker,item:attempt.item},next=>{
@@ -783,6 +834,15 @@ export class MissionControl {
         });
         if(message.attachment)await rm(message.attachment.path);
       } catch(error) {
+        if(error instanceof ModelBlocked) {
+          const item=message.graph?.item??attempt!.item;
+          this.update(message.graph?'graph.wake.cancelled':'message.cancelled',error.message,{worker:message.worker,item},next=>{
+            Object.assign(member(next.inbox,message.id,'message'),{state:'cancelled',cancelReason:error.message});
+          });
+          if(message.graph)this.endWake(message,error.message);
+          else this.notifyCommander(member(data.items,item,'task'),error.message+' The attempt is still waiting. Correct the configuration and send the reply again.');
+          continue;
+        }
         this.update('message.unknown',errorMessage(error),{worker:message.worker},next=>{
           if(!attempt)return;
           clearMissingReport(next,attempt.id);
@@ -852,6 +912,7 @@ export class MissionControl {
       const connection=await this.open(worker),runtime=connection.runtime;
       await connection.workbench.send(runtime.session,'Echidna work assignment\n'+JSON.stringify({attempt:id,task:item,
         sourceProject:this.workbench.runtime.project,controlContext:join(worker.project,'command-context.json')},null,2),undefined,async()=>{
+        await this.checkExecution(worker,connection,item);
         this.update('attempt.bound','Selected execution configuration',{mission:item.mission,item:item.id,worker:worker.id},data=>{
           Object.assign(member(data.attempts,id,'attempt'),{session:runtime.session,
             baselineAudits:runtime.state().usage.map(row=>row.audit_id)});
@@ -862,6 +923,14 @@ export class MissionControl {
         });
       });
     } catch(error) {
+      if(error instanceof ModelBlocked) {
+        this.update('attempt.failed',error.message,{mission:item.mission,item:item.id,worker:worker.id},data=>{
+          Object.assign(member(data.attempts,id,'attempt'),{state:'failed',ended:now(),error:error.message});
+          Object.assign(member(data.items,item.id,'task'),{state:'failed',blocker:error.message});
+        });
+        this.notifyCommander(item,error.message);
+        return;
+      }
       this.update('attempt.unknown',errorMessage(error),{mission:item.mission,item:item.id,worker:worker.id},data=>{
         const attempt=member(data.attempts,id,'attempt');attempt.state='unknown';attempt.error=errorMessage(error);
         member(data.items,item.id,'task').state='unknown';
@@ -928,8 +997,9 @@ export class MissionControl {
     if(checkpointSeconds!==undefined&&(typeof checkpointSeconds!=='number'||!Number.isSafeInteger(checkpointSeconds)||checkpointSeconds<1||checkpointSeconds>2147483)) {
       throw new BadRequest('Use a checkpoint between 1 and 2147483 seconds after the attempt starts.');
     }
+    const inputs=strings(input.inputs,'inputs');
     return {id:randomUUID(),mission:mission.id,worker:eligibleWorkers?null:workers[0]!.id,...(eligibleWorkers?{eligibleWorkers}:{}),title:text(input.title,'a task title'),
-      objective:text(input.objective,'an objective'),inputs:strings(input.inputs,'inputs'),acceptance,dependencies,
+      objective:text(input.objective,'an objective'),inputs,...taskRequirements(input,inputs),acceptance,dependencies,
       ...(question?{question}:{}),...(checkpointSeconds?{checkpointSeconds}:{}),
       resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
       state:'queued',dispatched:false,blocker:null,created:now()};
@@ -943,6 +1013,7 @@ export class MissionControl {
       }
     }
     switch(action) {
+      case 'model.preflight':case 'model.recommend':case 'model.apply':return this.modelCommand(action,input);
       case 'worker.create':return this.createWorker(input);
       case 'worker.settings':return this.settings(text(input.worker,'a worker ID'));
       case 'worker.guidance.read':return this.guidance(text(input.worker,'a worker ID'),optionalText(input.document,'a guidance document'));
@@ -1130,6 +1201,7 @@ export class MissionControl {
           return this.task(data,mission,spec,sources);
         }));
         for(const task of tasks)if(task.worker&&member(data.workers,task.worker,'worker').defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
+        await this.checkPublicationModels(tasks);
         this.update(action,reason,{mission:mission.id},next=>{
           follow(next,sources);
           for(const task of tasks)next.items.push({...task,dispatched:true,decisions:[{reports,reason,time}]});
@@ -1156,6 +1228,7 @@ export class MissionControl {
             throw new Conflict('Wait for the previous child turn to settle before publishing again.');
           }
         }
+        await this.checkPublicationModels(items);
         this.update(action,'Published '+items.length+' graph tasks',{},next=>{
           for(const id of ids)publishTask(next,id,decision);
         });return {published:ids};
@@ -1173,6 +1246,7 @@ export class MissionControl {
           if(data.attempts.some(a=>a.worker===item.worker&&live(a)))throw new Conflict('Resolve the worker’s existing attempt before rotating Sessions.');
           await this.open(this.worker(item.worker),true);
         }
+        await this.checkPublicationModels([item]);
         this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker!},next=>{
           publishTask(next,item.id,decision);
         });return {queued:true,item:item.id};

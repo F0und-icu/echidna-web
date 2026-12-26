@@ -54,6 +54,7 @@ export function composerEdit(input:Record<string,unknown>):ComposerEdit {
   if(input.manual!==undefined&&input.manual!==true)throw new BadRequest('Expected an explicit manual model selection.');
   const manual=input.manual===true?{manual:true as const}:{};
   if(role==='vision') {
+    if(mode==='primary_direct'&&provider===undefined)throw new BadRequest('For primary_direct set provider to null when no dedicated vision provider is selected.');
     if(input.manual&&(!provider||!model))throw new BadRequest('Choose a vision connection and model ID.');
     if(!isVisionMode(mode)||(provider!==null&&typeof provider!=='string')||
       (model!==undefined&&typeof model!=='string')||(effort!=null&&typeof effort!=='string')) {
@@ -73,16 +74,15 @@ export function configuredVision(config: TomlTable, profile: TomlTable) {
   const primary = configTable(tableAt(config, ['providers', String(profile.primary)]));
   const primaryImage = tableAt(config, ['capability_mappings', String(primary.capability_mapping), 'image_input']) === true;
   const secondary = typeof profile.vision === 'string' ? tableAt(config, ['providers', profile.vision, 'model']) : undefined;
-  let route: VisionSelection['route'] = 'unavailable', model: string | null = null;
-  if (mode === 'disabled') route = 'disabled';
-  else if (mode !== 'secondary_tool' && primaryImage) {
-    route = 'primary_direct';
-    model = String(primary.model);
-  } else if (mode !== 'primary_direct' && typeof secondary === 'string') {
-    route = 'secondary_tool';
-    model = secondary;
-  }
+  const route=visionRoute(mode,primaryImage,typeof secondary==='string');
+  const model=route==='primary_direct'?String(primary.model):route==='secondary_tool'?String(secondary):null;
   return {primaryImage, selection:{mode, route, model}};
+}
+
+export function visionRoute(mode:VisionMode,primaryImage:boolean,dedicated:boolean):VisionSelection['route'] {
+  if(mode==='disabled')return 'disabled';
+  if(mode!=='secondary_tool'&&primaryImage)return 'primary_direct';
+  return mode!=='primary_direct'&&dedicated?'secondary_tool':'unavailable';
 }
 
 export function forkProviderMapping(id: string, provider: TomlTable, mappings: TomlTable,
@@ -149,6 +149,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
   const all = configTable(config.providers), mappings = configTable(config.capability_mappings);
   function choices(revision: string, pending: boolean, resourcesRevision=resourceDocument.revision): ComposerSettings {
     const providers: ComposerProvider[] = [], secondary: ComposerProvider[] = [],textOnlyProviders:string[]=[];
+    const coordinated=edit?.role===undefined&&edit?.taskVision&&revision===current.revision;
     for (const [id, value] of Object.entries(configTable(resourceConfig.providers))) {
       const provider = configTable(value), selection = providerSelection(resourceConfig, provider);
       const mapping = configTable(configTable(resourceConfig.capability_mappings)[String(provider.capability_mapping)], 'A provider references a missing or invalid capability mapping.');
@@ -156,11 +157,11 @@ export async function composerSettings(file: ConfigurationFile, session: string,
       const choice:ComposerProvider={id,...selection};
       if(hasModelCatalog(provider))choice.catalog=true;
       if(provider.api_key!==undefined||provider.credential_ref!==undefined)choice.manual=true;
-      if (id !== profile.vision && mapping.tool_call) {
-        if(profile.vision_mode==='primary_direct'&&!mapping.image_input)textOnlyProviders.push(id);
+      if ((coordinated||id !== profile.vision) && mapping.tool_call) {
+        if(!coordinated&&profile.vision_mode==='primary_direct'&&!mapping.image_input)textOnlyProviders.push(id);
         else providers.push(choice);
       }
-      if (id !== profile.primary && mapping.image_input) secondary.push(choice);
+      if ((coordinated||id !== profile.primary) && mapping.image_input) secondary.push(choice);
     }
     const {primaryImage, selection} = configuredVision(config, profile);
     function retained(id:string,list:ComposerProvider[]) {
@@ -261,6 +262,21 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     modelChanged = await select(selected, edit.model, edit.effort, edit.manual);
     profileChanged = profile.primary !== selected.id;
     profile.primary = selected.id;
+    // Build both roles in the same candidate. Doctor and the revision checks
+    // below must succeed before either change can become visible.
+    const route=edit.taskVision;
+    if(route) {
+      const vision=route.dedicated;
+      if(vision){
+        const dedicated=result.vision.providers.find(p=>p.id===vision.provider);
+        if(!dedicated||vision.provider===selected.id)throw new BadRequest('Choose a separate image-capable provider.');
+        modelChanged=await select(dedicated,vision.model,vision.effort)||modelChanged;
+        profileChanged=profileChanged||profile.vision!==vision.provider;
+        profile.vision=vision.provider;
+      }
+      profileChanged=profileChanged||profile.vision_mode!==route.mode;
+      profile.vision_mode=route.mode;
+    }
   }
   if (!profileChanged && !modelChanged) return result;
   if (profileChanged) profile.generation = advance(profile.generation);
