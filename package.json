@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json && cp node_modules/markdown-it/dist/browser/markdown-it.esm.min.mjs public/assets/guidance/markdown-it.js && tsc -p tsconfig.server.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.browser-tests.json",
     "start": "node dist/server/main.js",
+    "demo:capabilities": "npm run build && node scripts/capability-demo.mjs",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:browser": "npm run build && tsc -p tsconfig.browser-tests.json && node --experimental-strip-types tests/browser/run.ts"
   },

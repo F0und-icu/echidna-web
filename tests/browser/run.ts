@@ -7,6 +7,7 @@ import {parseArgs} from 'node:util';
 import {chromium, type Browser} from 'playwright-core';
 import {billingNavigation, billingRanges, dailyBilling, mobileBilling} from './billing.ts';
 import {budgetChecks} from './budget.ts';
+import {capabilityChecks} from './capabilities.ts';
 import {composerChecks} from './composer.ts';
 import {catalogChecks} from './catalog.ts';
 import {configurationChecks} from './configuration.ts';
@@ -43,10 +44,11 @@ installed.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const executablePath = values.chrome ?? installed.find(existsSync);
 if (!executablePath) throw new Error('Use --chrome to select an installed Chromium executable.');
 
-async function run(mode:'lifecycle'|'workspace') {
-const args = ['dist/server/main.js', '--demo', '--port', '0'];
-if (values.binary) args.push('--binary', resolve(values.binary));
-const server = spawn(process.execPath, args, {stdio:['ignore','pipe','inherit']});
+async function run(mode:'lifecycle'|'workspace'|'capabilities') {
+const args = mode==='capabilities'?['scripts/capability-demo.mjs']:['dist/server/main.js', '--demo', '--port', '0'];
+const env={...process.env};
+if (values.binary) env.ECHIDNA_BIN=resolve(values.binary);
+const server = spawn(process.execPath, args, {stdio:['ignore','pipe','inherit'],env});
 const closed = once(server, 'close');
 const lines = createInterface({input:server.stdout});
 let browser: Browser | undefined;
@@ -55,7 +57,7 @@ try {
   let origin: string | undefined;
   try {
     for await (const line of lines) {
-      origin = /^Echidna Web: (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
+      origin = /^Echidna Web: (http:\/\/127\.0\.0\.1:\d+)(?:\/capabilities)?$/.exec(line)?.[1];
       if (origin) break;
     }
   } finally {
@@ -69,6 +71,10 @@ try {
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await viewport(page, cdp, 'desktop');
+  if(mode==='capabilities'){
+    await capabilityChecks(page,cdp,values.screenshots);
+    console.log('Passed desktop and mobile capability evidence checks.');return;
+  }
   await page.goto('/', {waitUntil:'domcontentloaded'});
   await page.locator('#connection-status[data-state=connected]').waitFor();
   await page.locator('.chat-entry.assistant').first().waitFor();
@@ -160,5 +166,6 @@ try {
 }
 }
 
-if(!['media','media-selection','model-selection','navigation-performance','workspace-flow'].includes(values.suite??''))await run('lifecycle');
-if(values.suite!=='lifecycle')await run('workspace');
+if(!values.suite||values.suite==='capabilities')await run('capabilities');
+if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','capabilities'].includes(values.suite??''))await run('lifecycle');
+if(values.suite!=='lifecycle'&&values.suite!=='capabilities')await run('workspace');

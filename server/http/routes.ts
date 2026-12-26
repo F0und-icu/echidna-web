@@ -54,12 +54,12 @@ function localBrowser(app: FastifyInstance) {
 function staticFiles(app: FastifyInstance) {
   const root = fileURLToPath(new URL('../../../public/', import.meta.url));
   const types: Record<string,string> = {'.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml', '.js':'text/javascript'};
-  const assets = ['index.html', 'style.css', 'panels.css', 'request-observations.css', 'conversation.css', 'billing.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg',
+  const assets = ['index.html', 'style.css', 'panels.css', 'request-observations.css', 'conversation.css', 'billing.css', 'capabilities.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg',
     ...readdirSync(join(root, 'assets'), {recursive:true, encoding:'utf8'}).filter(name => name.endsWith('.js')).map(name => 'assets/' + name)];
   for (const file of assets) {
     app.get('/' + file, (request, reply) => reply.type(types[extname(file)]).send(createReadStream(join(root, file))));
   }
-  for (const page of ['/', '/billing', '/configuration', '/guidance', '/missions',
+  for (const page of ['/', '/billing', '/capabilities', '/configuration', '/guidance', '/missions',
     ...['conversation','sessions','requests','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
     app.get(page, (request, reply) => reply.type('text/html').send(createReadStream(join(root, 'index.html'))));
   }
@@ -75,6 +75,9 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   let workbench=initial;
   const app = Fastify({logger:false, bodyLimit:bufferLimits.MAX_STRING_LENGTH});
   localBrowser(app);
+  // Loopback alone cannot distinguish local accounts. Only the launching
+  // browser gets the private inspector link. Demo projects are synthetic.
+  const inspectorKey=initial.demo?null:randomUUID();
   let resetting=false,writes=0,resetToken=randomUUID();
   app.addHook('preHandler',async(request,reply)=>{
     if(!request.routeOptions.url?.startsWith('/api/'))return;
@@ -96,6 +99,26 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   const shutdown = new AbortController();
   const missions=missionRoutes(app,()=>workbench,shutdown.signal,commandMap);
   configurationRoutes(app,'/api',()=>chats.current,shutdown.signal);
+  app.get<Query>('/api/capabilities',async (request,reply)=>{
+    if(inspectorKey&&request.headers['x-echidna-inspector']!==inspectorKey)
+      return reply.code(403).send({error:'Use the private workspace link printed at startup to view Capabilities.'});
+    const {subject,since}=request.query;
+    if(Object.keys(request.query).some(key=>key!=='subject'&&key!=='since')
+      || (subject!==undefined && (typeof subject!=='string'||!/^(model|document|activity):[^\x00-\x1f]+$/.test(subject)))
+      || (since!==undefined && (typeof since!=='string'||!/^\d+$/.test(since)||Number(since)>4294967295)))
+      throw new BadRequest('Expected a visible subject and an optional snapshot generation.');
+    const {runtime}=chats.current,session=runtime.session;
+    const config=runtime.capabilityConfig;
+    const args=['capabilities'];
+    if(subject!==undefined)args.push('--subject='+subject);
+    if(since!==undefined)args.push('--since='+since);
+    const snapshot=await jsonCommand(runtime.binary,runtime.project,config,args);
+    if(runtime!==chats.current.runtime||session!==runtime.session||config!==runtime.capabilityConfig||resetting)
+      throw new Conflict('The current workspace changed. Read the new snapshot.');
+    if(snapshot.schema_version!==1||!Array.isArray(snapshot.subjects))
+      throw new Error('Expected an Echidna capabilities v1 snapshot.');
+    return snapshot;
+  });
   app.get<Query>('/api/media',async(request,reply)=>{
     const session=mediaQuery(first(request.query.session));
     if(!workbench.archive.recents().some(row=>row.id===session))throw new BadRequest('Unknown Session.');
@@ -241,5 +264,5 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its document revision.');
     return chats.current.document(memoryScope(scope), {session,text,revision}, memoryPath(path));
   });
-  return app;
+  return Object.assign(app,{launchFragment:inspectorKey?'#inspector='+inspectorKey:''});
 }

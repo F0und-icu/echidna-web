@@ -2,11 +2,36 @@
 
 [← 返回项目首页](../README.md)
 
-[启动](#startup) · [工作区](#workspace) · [Command Map](#command-map) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
+[启动](#startup) · [工作区](#workspace) · [能力画像](#capability-profiles) · [Command Map](#command-map) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
 
 Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请求、查看 token 用量和编辑 Core Memory。Web 端独立维护，通过已安装的 Echidna CLI 接入项目。
 
 ![离线工作台中的对话、任务活动和请求响应](readme/workspace.png)
+
+<a id="capability-profiles"></a>
+
+## 能力画像与离线演示
+
+先将两个同名分支的仓库并排放置。在 Node.js 22.16+ 环境中，从 Web 仓库运行以下命令。首次下载构建依赖需要网络，演示使用本地合成数据和回环服务。
+
+```sh
+cargo build --locked --manifest-path ../echidna-agent/Cargo.toml
+npm ci
+ECHIDNA_BIN="$PWD/../echidna-agent/target/debug/echidna" npm run demo:capabilities
+```
+
+打开终端打印的本机地址。演示使用随机空闲端口和独立临时项目，按 Ctrl+C 退出并移除该项目。合成样例只用于检查界面与计算规则，不能据此评价真实模型。
+
+1. 在 **Profiles → Invoice total** 查看 98/100 格式通过、15/20 已核对正确、20/100 核对覆盖。展开 **By model** 查看输入、授权和同条件样本。未核对的 80 项没有真值。
+2. 比较同名的 **paper**。primary 和 archive 分别保留各自的时间、状态和配置。archive 的上次成功已过期。**paper-light** 只登记了 ID。
+3. 在 **Invoice A-018 → Evidence** 展开两份原件核对，金额分别为 268.00 与 286.00。**A-019** 仅有模型输出，仍待核实。
+4. 在 **Changes** 输入快照号 `2` 后点 **Compare**，查看 A-017 从 180.00 更正为 108.00 的来源和受影响的业务。点记录标题返回画像。
+
+日常使用时从工作区、快捷搜索或普通对话框进入。可输入 `/capabilities`、`/capabilities document:A-017` 或 `/capabilities --since 2`。这些操作在本地打开只读视图，不把证据副本放进对话。刷新只读取本地状态，服务观测会按时间失效。
+
+真实项目请打开启动终端第二行 **Capabilities** 后的完整链接。末尾的私有片段用于读取当前工作台的画像，浏览器读入当前标签页后从地址栏移除。请勿分享该链接，重启后使用新链接。第一行仍为工作台地址。该校验只适用于新增的画像接口，其他工作台接口仍按原有单用户本机方式使用。合成演示无需私有链接。
+
+`GET /api/capabilities` 仅接受可选的 `subject` 与 `since`，项目和配置由当前工作台确定。原生端统一生成总览、证据和差异。单独的原件核验与质量样本来自可信本地导出，没有导出时仍可查看模型与服务观测。详见[原生查询与来源格式](https://github.com/F0und-icu/echidna-agent/blob/feature/capability-ledger-v2/guides/capabilities.md)。
 
 <a id="startup"></a>
 

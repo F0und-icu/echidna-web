@@ -14,7 +14,8 @@ import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
 import type {ModelRole} from './model-options.js';
 import type {ConversationSource} from './source.js';
 
-export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
+export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>,
+    showError: (error:unknown)=>void,openCapabilities:(command:string)=>void) {
   let state: WorkspaceState | undefined, online = false, acting = false;
   let previewSession:string|null=null;
   conversation.innerHTML = `
@@ -158,6 +159,14 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       body.set('session', id);
       body.set('text', text);
       body.set(image.type.startsWith('audio/')?'audio':'image', image);
+    }
+    if(/^\/capabilities(?:\s|$)/.test(text.trim())){
+      try{openCapabilities(text.trim());}catch(error){showError(error);return;}
+      inputDrafts.delete(id);
+      input.value='';
+      resizeDraft();
+      controls();
+      return;
     }
     if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
       send.querySelector('svg')!.animate([{translate:'0 0'},{translate:'0 -8px',opacity:0,offset:.44},

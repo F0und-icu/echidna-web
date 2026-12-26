@@ -115,6 +115,9 @@ export class Runtime {
   }
 
   get hasConfiguration() { return this.file !== undefined; }
+  // Saved edits can be pending or rejected. The native driver reads the
+  // staged file until it acknowledges a replacement.
+  get capabilityConfig() { return this.running?.config ?? this.file?.info().path ?? this.config; }
 
   get appliedConfiguration() {
     if (!this.appliedSnapshot || !this.appliedRevision) throw new Conflict('No configuration is applied to this Session.');
@@ -745,6 +748,8 @@ export class Runtime {
     return this.exclusive(async () => {
       if (typeof input !== 'string' || !input.trim()) throw new BadRequest('Enter a message.');
       const text = input.replaceAll('\r\n', '\n');
+      // A local read belongs in the inspector, never in the transcript archive.
+      if(/^\/capabilities(?:\s|$)/.test(text.trimStart()))throw new BadRequest('Use Capabilities to inspect the local snapshot.');
       // The picker owns the saved/applied revision handshake for this command.
       if(text.trimStart().startsWith('/model reload'))throw new BadRequest('Use the model picker to apply model settings in this workbench.');
       if(text.trimStart().startsWith('/session release'))throw new BadRequest('Use Session lifecycle commands to release this connection.');

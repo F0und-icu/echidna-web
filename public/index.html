@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/request-observations.css">
   <link rel="stylesheet" href="/conversation.css">
   <link rel="stylesheet" href="/billing.css">
+  <link rel="stylesheet" href="/capabilities.css">
   <link rel="stylesheet" href="/configuration.css">
   <link rel="stylesheet" href="/guidance.css">
   <link rel="stylesheet" href="/mission.css">
@@ -42,6 +43,7 @@
     <symbol id="i-vision" viewBox="0 0 24 24"><path d="M2 12c2.4-4.1 6-7 10-7s7.6 2.9 10 7c-2.4 4.1-6 7-10 7S4.4 16.1 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="m2.5 9 9.5-7 9.5 7v12h-6.2v-8H8.7v8H2.5z"/></symbol>
     <symbol id="i-requests" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13"/><g fill="currentColor" stroke="none"><circle cx="3" cy="5" r="1.35"/><circle cx="3" cy="12" r="1.35"/><circle cx="3" cy="19" r="1.35"/></g></symbol>
+    <symbol id="i-capabilities" viewBox="0 0 24 24"><path d="M12 2 21 7v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></symbol>
     <symbol id="i-billing" viewBox="0 0 24 24"><path d="M5 3h14v18l-2.3-1.6-2.3 1.6-2.4-1.6L9.6 21l-2.3-1.6L5 21zM8 7.5h8M8 11h8M8 14.5h4"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="5"/><path d="m11.5 10.5 8-8m-3 3 3 3m-6 0 2 2M7 15h.1"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h9m4 0h5M3 17h4m4 0h10"/><circle cx="14" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
@@ -92,6 +94,7 @@
         <a href="/configuration" data-view="configuration" title="Configuration"><svg class="icon"><use href="#i-settings"/></svg><span>Configuration</span></a>
         <a href="/guidance" data-view="guidance" title="Agent content"><svg class="icon"><use href="#i-guidance"/></svg><span>Agent content</span></a>
         <a href="/missions" data-view="missions" title="Command map"><svg class="icon"><use href="#i-phases"/></svg><span>Command map</span></a>
+        <a href="/capabilities" data-view="capabilities" title="Capabilities"><svg class="icon"><use href="#i-capabilities"/></svg><span>Capabilities</span></a>
         <div id="mission-navigation" class="mission-subnav" aria-label="Command map pages" hidden></div>
       </nav>
       <div class="recents">
@@ -163,6 +166,7 @@
         <div id="daily-view" hidden></div>
       </section>
       <section id="configuration-page" data-workspace-page="configuration" aria-labelledby="workspace-title" hidden></section>
+      <section id="capabilities-page" data-workspace-page="capabilities" aria-labelledby="workspace-title" hidden></section>
       <section id="guidance-page" data-workspace-page="guidance" aria-labelledby="workspace-title" hidden></section>
       <section id="mission-page" data-workspace-page="missions" aria-labelledby="workspace-title" hidden></section>
     </main>
