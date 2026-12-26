@@ -1,7 +1,9 @@
 import {createHash} from 'node:crypto';
 import {constants as fs} from 'node:fs';
-import type {ChildListReply, OutputReply, OutputStream} from '../../shared/conversation.js';
+import type {ChildListReply, CommandReceipt, OutputReply, OutputStream} from '../../shared/conversation.js';
 import {BadRequest} from '../errors.js';
+import {jsonCommand} from '../cli/process.js';
+import {AccessLost,fileIdentity,operatorScope} from './operator-scope.js';
 import {directoryFlags, ProjectFiles, readBytes} from './project-files.js';
 import {SessionEventCursor, sessionEventFile} from './session-events.js';
 
@@ -11,6 +13,8 @@ const reused = 'tool.execution_result_reused';
 const receipt = 'tool.execution_receipt_recorded';
 const cacheHit = 'tool.result_cache_hit';
 const eventNames = [checkpoint, outcome, reused, receipt, cacheHit].map(type => Buffer.from(JSON.stringify(type)));
+const previewLimit=16*1024;
+type Driver={binary:string;config:string};
 
 export function commandChild(value:unknown):number|null {
   if(value===undefined)return null;
@@ -58,7 +62,7 @@ interface RecordEntry {
 }
 
 export class CommandOutput {
-  private session: string | null = null;
+  private source: string | null = null;
   private cursor = new SessionEventCursor();
   private records = new Map<string, Map<number | null, RecordEntry>>();
   private pending: Promise<void> = Promise.resolve();
@@ -112,21 +116,51 @@ export class CommandOutput {
     }
   }
 
-  read(session: string, call: string, child: number | null, listChildren = false): Promise<OutputReply | ChildListReply | null> {
-    // Concurrent requests share the append cursor. One failed read still rejects
-    // its caller while letting the next inspector use the last completed offset.
-    const work = this.pending.then(() => this.readNow(session, call, child, listChildren));
-    this.pending = work.then(() => undefined, () => undefined);
-    return work;
+  async history(driver:Driver,session:string,check:boolean){
+    const scope=operatorScope(this.project,session);
+    if(check)return scope;
+    const rows=await this.receipts(driver,session,scope.id);
+    operatorScope(this.project,session,scope);
+    return {session,scope,rows};
   }
 
-  private async readNow(session: string, call: string, child: number | null, listChildren: boolean): Promise<OutputReply | ChildListReply | null> {
+  private async receipts(driver:Driver,session:string,scope:string,call?:string):Promise<CommandReceipt[]> {
+    const args=['session','commands',session,'--json'];
+    if(call!==undefined)args.push('--call='+call);
+    const report=await jsonCommand(driver.binary,this.project,driver.config,args);
+    if(report.scope_ref!==scope||report.session_id!==session)throw new AccessLost();
+    if(report.schema_revision!==2||!Array.isArray(report.rows)||report.rows.some(row=>
+      row.schema_revision!==2||row.scope_ref!==scope||typeof row.summary!=='string'||typeof row.call_summary!=='string'||
+      (call!==undefined&&row.call_id!==call)))
+      throw new Error('Expected an Echidna command receipt v2 report.');
+    return report.rows;
+  }
+
+  async read(session: string, call: string, child: number | null, listChildren = false, preview?:Driver): Promise<OutputReply | ChildListReply | null> {
+    const scope=operatorScope(this.project,session);
+    const receipts=preview&&await this.receipts(preview,session,scope.id,call);
+    if(receipts)listChildren=child===null&&receipts.some(row=>row.child_index!==null);
+    // Concurrent requests share the append cursor. One failed read still rejects
+    // its caller while letting the next inspector use the last completed offset.
+    const work = this.pending.then(() => this.readNow(session, call, child, listChildren, !!preview,scope.sessionIdentity!));
+    this.pending = work.then(() => undefined, () => undefined);
+    const data=await work;
+    operatorScope(this.project,session,scope);
+    if(!receipts)return data;
+    if(data&&'children' in data)return {...data,receipts};
+    const receipt=receipts.find(row=>row.child_index===child);
+    if(!receipt)throw new BadRequest('No observation for this command member.');
+    return {streams:data?.streams??[],exit_code:receipt.exit_code,receipt};
+  }
+
+  private async readNow(session: string, call: string, child: number | null, listChildren: boolean, preview:boolean,source:string): Promise<OutputReply | ChildListReply | null> {
     const files = new ProjectFiles();
     try {
       const control = files.control(this.project);
       const events = sessionEventFile(files, control, session);
-      if (session !== this.session) {
-        this.session = session;
+      if(fileIdentity(events)!==source)throw new AccessLost();
+      if (source !== this.source) {
+        this.source = source;
         this.cursor = new SessionEventCursor();
         this.records.clear();
       }
@@ -155,7 +189,8 @@ export class CommandOutput {
           throw new BadRequest('Retained command output does not match its receipt.');
         }
         streams.push({stream:cap.stream, retained_bytes:cap.retained_bytes, observed_bytes:cap.observed_bytes,
-          complete:cap.complete, text:bytes.toString('utf8')});
+          complete:cap.complete, ...(preview&&bytes.length>previewLimit?{preview_truncated:true}:{}),
+          text:bytes.toString('utf8',0,preview?previewLimit:bytes.length)});
       }
       return {exit_code:entry.exit_code, streams};
     } finally {

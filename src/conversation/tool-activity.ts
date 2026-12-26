@@ -1,9 +1,10 @@
 import { toolPayload } from './tool-payload.js';
 import {node as el} from '../dom.js';
 import { attention, label, stamp } from './presentation.js';
-import { commandOutput } from './command-output.js';
+import { boundedPreview, commandOutput } from './command-output.js';
+import {processBadge} from './receipt.js';
 import type { ToolFrame, Message } from '../../shared/conversation.js';
-import type { ActivityItem, FrameElement, ListChildren, ReadOutput, Row, ToolElement, ToolRecord } from './types.js';
+import type { ActivityItem, FrameElement, ListChildren, Options, ReadOutput, Row, ToolElement, ToolRecord } from './types.js';
 
 function badge(text: string, state: string) {
   const item = el('span', 'tool-state', text);
@@ -13,6 +14,10 @@ function badge(text: string, state: string) {
 }
 
 export function frameState(msg: ToolFrame) {
+  if(msg.name==='run_command'||msg.name==='run_commands'){
+    if(msg.stage==='recorded'&&msg.state==='succeeded')return 'Call returned';
+    if(msg.stage==='requested'||msg.stage==='unknown')return 'Outcome unconfirmed';
+  }
   if (msg.stage === 'checkpointed') return 'Checkpoint saved' + (msg.state && msg.state !== msg.stage ? ' · ' + label(msg.state) : '');
   return label(msg.state || msg.stage);
 }
@@ -41,7 +46,7 @@ const childStages = new Set(['checkpointed', 'child_result', 'retained']);
 
 function frameView(frame: ToolFrame, onReadOutput?: ReadOutput): FrameElement {
   const child = childStages.has(frame.stage);
-  const singleOutput = frame.name === 'run_command' && frame.stage === 'recorded';
+  const singleOutput = frame.name === 'run_command' && (frame.stage === 'recorded'||frame.stage==='unknown');
   // The tool disclosure owns the single command's output. Each batch child owns its own disclosure.
   if (singleOutput) {
     const block: FrameElement = el('div', 'tool-frame command-result');
@@ -52,6 +57,7 @@ function frameView(frame: ToolFrame, onReadOutput?: ReadOutput): FrameElement {
   const head = el('summary', 'frame-head');
   block.append(head);
   if (child) {
+    if(frame.index!==undefined)block.dataset.member=String(frame.index);
     const name = childTitle(frame), command = childCommand(frame);
     head.append(el('span', 'frame-title', name.replace(/^Subcommand /, '')));
     if (command) {
@@ -59,7 +65,7 @@ function frameView(frame: ToolFrame, onReadOutput?: ReadOutput): FrameElement {
       code.title = command;
       head.append(code);
     }
-    if (frame.state && frame.state !== frame.stage) head.append(badge(label(frame.state), frame.state));
+    if (frame.state && frame.state !== frame.stage) head.append(frame.state==='succeeded'?badge('Saved','saved'):badge(label(frame.state), frame.state));
     head.setAttribute('aria-label', [name, command, label(frame.state)].filter(Boolean).join(' · '));
     const load = commandOutput(block, frame, frame.index !== undefined ? onReadOutput : undefined);
     block.ontoggle = () => { if (block.open) void load(); };
@@ -68,7 +74,7 @@ function frameView(frame: ToolFrame, onReadOutput?: ReadOutput): FrameElement {
     const title = titles[frame.stage] || label(frame.stage);
     head.append(el('span', 'frame-title', title));
     if (frame.time) head.append(stamp(frame.time));
-    if (frame.text) block.append(toolPayload(frame));
+    if (frame.text) block.append(toolPayload(frame.name==='run_commands'?{...frame,text:boundedPreview(frame.text)}:frame));
     if (frame.stage === 'recorded' && frame.name !== 'run_commands') block.open = true;
   }
   return block;
@@ -91,20 +97,29 @@ function retainedChildren(node: HTMLDetailsElement, callId: string, onListChildr
   retry.type = 'button';
   retry.onclick = () => { queried = null; void discover(); };
   async function discover() {
-    if (!node.open || !phase || phase === queried || known.size === total) return;
+    if (!node.open || !phase || phase === queried) return;
     const requested = queried = phase;
     error.remove();
     try {
-      const {children} = await onListChildren(callId);
-      if (requested !== phase) return;
-      for (const child of children) {
+      const {children,receipts} = await onListChildren(callId);
+      if (requested !== phase || !node.contains(list)) return;
+      const members=receipts?.flatMap(row=>row.child_index===null?[]:[{index:row.child_index,state:null,exit_code:row.exit_code}])??children;
+      for (const child of members) {
         if (known.has(child.index) || supplemental.has(child.index)) continue;
-        const view = frameView({...child, time:null, text:'', role:'tool', count:total, stage:'retained', name:'run_commands', call_id:callId}, onReadOutput);
+        const view = frameView({...child, time:null, text:'', role:'tool', count:total??members.length, stage:'retained', name:'run_commands', call_id:callId}, onReadOutput);
         supplemental.set(child.index, view);
         list.append(view);
       }
+      for(const row of receipts??[]) {
+        const head=node.querySelector<HTMLElement>('[data-member="'+row.child_index+'"] > summary');
+        if(!head)continue;
+        const [text,state]=processBadge(row);
+        head.querySelector('.tool-state')?.remove();
+        head.append(badge(text,state));
+        head.setAttribute('aria-label','Subcommand '+(row.child_index!+1)+'/'+members.length+' · '+row.summary);
+      }
     } catch (err) {
-      if (requested !== phase || known.size === total) return;
+      if (requested !== phase) return;
       error.replaceChildren('Could not load retained subcommands. ' + (err instanceof Error ? err.message : String(err)) + ' ', retry);
       list.append(error);
     }
@@ -124,7 +139,7 @@ function retainedChildren(node: HTMLDetailsElement, callId: string, onListChildr
   };
 }
 
-export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, onReadOutput?: ReadOutput, onListChildren?: ListChildren) {
+export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord | undefined, {onReadOutput,onListChildren,inspectCommand}:Options) {
   const last = tool.frames[tool.frames.length - 1];
   const failedChild = tool.frames.some(m => ['checkpointed', 'child_result'].includes(m.stage) && m.state === 'failed');
   const warn = failedChild || attention.has(last.state || '');
@@ -133,30 +148,41 @@ export function updateTool(node: ToolElement, tool: ToolRecord, old: ToolRecord 
     const summary = el('summary', 'tool-head');
     summary.append(el('code', 'tool-name', tool.name || 'Tool'), badge('', ''));
     node.append(summary);
-    const callId = tool.frames[0].call_id;
-    if (tool.name === 'run_commands') {
-      node.append(el('div', 'tool-frames'));
-      if (callId && onListChildren) node.syncChildren = retainedChildren(node, callId, onListChildren, onReadOutput);
-      const records = el('details', 'batch-records');
-      records.append(el('summary', '', 'Batch details'), el('div', 'batch-frames'));
-      node.append(records);
-    }
   }
   const state = node.querySelector<HTMLElement>(':scope > summary .tool-state')!;
   state.textContent = frameState(last) + (failedChild && last.stage !== 'checkpointed' ? ' · child failed' : '');
-  state.dataset.state = failedChild ? 'partial_failure' : last.state || last.stage;
+  state.dataset.state = failedChild ? 'partial_failure' :
+    (tool.name==='run_commands'||tool.name==='run_command')&&last.state==='succeeded'?'saved':last.state || last.stage;
   state.classList.toggle('attention', warn);
-  // A collapsed tool needs only its summary. Until first expansion replace
-  // the handler with the latest frames, including results received in flight.
-  if (node.childElementCount === 1) {
-    node.ontoggle = () => {
-      if (!node.open) return;
-      node.ontoggle = tool.name === 'run_command' ? () => {
-        if (node.open) void node.querySelector<FrameElement>('.command-result')?.loadOutput?.();
-      } : null;
-      node.append(el('div', 'tool-frames'));
-      renderFrames(node, tool, undefined, onReadOutput);
-    };
+  // Defer the actual frames until this disclosure is opened. Keep the latest
+  // frames while the access check is in flight or the record is collapsed.
+  const check=(tool.name==='run_command'||tool.name==='run_commands')&&inspectCommand;
+  function show(){
+    delete node.showCommand;
+    node.ontoggle=tool.name==='run_command'?()=>{
+      if(node.open)void node.querySelector<FrameElement>('.command-result')?.loadOutput?.();
+    }:null;
+    node.replaceChildren(node.firstElementChild!,el('div','tool-frames'));
+    const callId=tool.frames[0].call_id;
+    if(tool.name==='run_commands'){
+      if(callId&&onListChildren)node.syncChildren=retainedChildren(node,callId,onListChildren,onReadOutput);
+      const records=el('details','batch-records');
+      records.append(el('summary','','Batch details'),el('div','batch-frames'));
+      node.append(records);
+    }
+    renderFrames(node,tool,undefined,onReadOutput);
+  }
+  if(check)node.resetCommand=reason=>{
+    delete node.syncChildren;
+    node.replaceChildren(node.firstElementChild!);
+    if(reason&&node.open)node.append(el('p','output-note attention command-unavailable',reason));
+    else node.open=false;
+    node.showCommand=show;
+    node.ontoggle=()=>{if(node.open)check(node);};
+  };
+  if(!old||node.showCommand){
+    node.showCommand=show;
+    if(!old)node.ontoggle=()=>{if(node.open)check?check(node):node.showCommand?.();};
     return;
   }
   renderFrames(node, tool, old, onReadOutput);

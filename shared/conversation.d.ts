@@ -53,13 +53,37 @@ export interface OutputStream {
   complete: boolean;
   retained_bytes: number;
   observed_bytes: number;
+  preview_truncated?: boolean;
+}
+
+export interface CommandReceipt {
+  schema_revision: 2;
+  scope_ref: string;
+  call_id: string;
+  child_index: number | null;
+  receipt_ref: string | null;
+  receipt_state: 'saved' | 'missing' | 'save_failed' | 'not_applicable';
+  observed_at: string;
+  call_end: 'returned' | 'aborted' | 'wait_expired' | 'unrecorded';
+  call_summary: string;
+  direct_process: 'exited' | 'terminated' | 'not_started' | 'unconfirmed';
+  exit_code: number | null;
+  signal: number | null;
+  interrupted: boolean;
+  capture: 'complete' | 'truncated' | 'incomplete' | 'missing' | 'unknown';
+  preview_truncated: boolean;
+  coverage: 'direct_only' | 'batch_member' | 'unknown';
+  evidence_ref: string;
+  summary: string;
 }
 
 export interface OutputReply {
   exit_code: number | null;
   streams: OutputStream[];
+  receipt?: CommandReceipt;
 }
 
 export interface ChildListReply {
   children: {index: number; state: string | null; exit_code: number | null}[];
+  receipts?: CommandReceipt[];
 }

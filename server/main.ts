@@ -70,6 +70,7 @@ async function main() {
       // Launchers append API paths to the first line's origin.
       console.log('Echidna Web: ' + address);
       if (app.launchFragment) console.log('Capabilities: ' + address + '/capabilities' + app.launchFragment);
+      if (app.launchFragment) console.log('Terminal: ' + address + '/terminal' + app.launchFragment);
     }
     await stopped;
   } catch (error) {

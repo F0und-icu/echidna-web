@@ -16,6 +16,7 @@ import {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations} from '../storage/session-configurations.js';
 import {configuredMemory} from '../storage/memory.js';
 import {CommandOutput} from '../storage/command-output.js';
+import {operatorScope} from '../storage/operator-scope.js';
 import {GuidanceFiles} from '../storage/guidance.js';
 import {hasCode,ProjectFiles,unlinkChild} from '../storage/project-files.js';
 import {sessionLifecycleInput,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
@@ -277,13 +278,16 @@ export class MissionControl {
       } catch(error){await rm(path);throw error;}
     });
   }
-  output(id:string,session:string,call:string,child:number|null,list:boolean) {
-    const worker=this.worker(id);
-    if(!worker.sessions.includes(session))throw new BadRequest('This Session does not belong to the selected worker.');
-    this.withArchive(worker,archive=>archive.assertReadable(session));
+  outputScope(id:string,session:string) {
+    return this.readArchive(id,session,(_,worker)=>operatorScope(worker.project,session));
+  }
+  async output(id:string,session:string,call:string,child:number|null,list:boolean,preview=false) {
+    const worker=this.readArchive(id,session,(_,worker)=>worker);
     let output=this.outputs.get(id);
     if(!output){output=new CommandOutput(worker.project);this.outputs.set(id,output);}
-    return output.read(session,call,child,list);
+    const value=await output.read(session,call,child,list,preview?this.workbench.runtime:undefined);
+    this.readArchive(id,session,()=>{});
+    return value;
   }
   memory(id:string,scope:MemoryScope='agent',path='core.md') {
     const worker=this.worker(id);

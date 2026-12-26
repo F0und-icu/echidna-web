@@ -2,6 +2,7 @@ import type {WorkspaceState} from '../../shared/workbench.js';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {ChildListReply, Message, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, restoreTranscriptScroll, transcriptStage, updateSelectionProgress} from './timeline.js';
+import {commandAccess} from './command-output.js';
 import {turnClock} from './turn-clock.js';
 import {api} from '../api.js';
 import {at, icon, loadingPreview, node, revealPaperContent, waitMark} from '../dom.js';
@@ -46,7 +47,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   at('#selection-label',selectionProgress).prepend(waitMark());
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const stop=node('button','stop-turn');
-  stop.type='button';stop.hidden=true;stop.title='Stop this task';stop.setAttribute('aria-label',stop.title);
+  stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','Stop this task');
+  stop.title='Stop this turn only. Direct command processes may be interrupted. User terminals are separate. Background processes and file changes may remain.';
   send.before(stop);
   stop.onclick=async()=>{
     busy(true);
@@ -87,20 +89,25 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   function createView(session:string|null) {
     const transcript=node('div','conversation-log'),stage=transcriptStage(transcript);
     transcript.dataset.session=session??'';
+    const access=commandAccess(transcript,'/api/command-receipts?'+new URLSearchParams({session:session!,check:'1'}));
     const render=createConversationRenderer(transcript,{
       onError:showError,
+      inspectCommand:access.inspectCommand,
       mediaSource:(source,blob)=>'/api/media?'+new URLSearchParams({session:session!,source,...(blob?{blob}:{})}),
-      onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call})),
-      onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,...(child==null?{}:{child:String(child)})})),
+      onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call,preview:'1'})),
+      onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,preview:'1',...(child==null?{}:{child:String(child)})})),
     });
-    const saved={session,transcript,stage,render,scrollTop:0,source:undefined as ConversationSource|undefined};
+    const saved={session,transcript,stage,render,access,scrollTop:0,source:undefined as ConversationSource|undefined};
     transcript.onscroll=()=>{if(saved===view&&!conversation.closest('[hidden]'))saved.scrollTop=transcript.scrollTop;};
     return saved;
   }
   const emptyView=createView(null),views=new Map<string,ReturnType<typeof createView>>();
   conversation.prepend(emptyView.stage);
   let view=emptyView;
-  function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
+  function pause() {
+    view.access.clear();
+    for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();
+  }
   function showView(next:ReturnType<typeof createView>) {
     const title=state?.sessions.find(row=>row.id===next.session)?.title??'';
     if(subject.textContent!==title)subject.textContent=subject.title=title;

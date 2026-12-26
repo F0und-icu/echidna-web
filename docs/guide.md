@@ -29,7 +29,7 @@ ECHIDNA_BIN="$PWD/../echidna-agent/target/debug/echidna" npm run demo:capabiliti
 
 日常使用时从工作区、快捷搜索或普通对话框进入。可输入 `/capabilities`、`/capabilities document:A-017` 或 `/capabilities --since 2`。这些操作在本地打开只读视图，不把证据副本放进对话。刷新只读取本地状态，服务观测会按时间失效。
 
-真实项目请打开启动终端第二行 **Capabilities** 后的完整链接。末尾的私有片段用于读取当前工作台的画像，浏览器读入当前标签页后从地址栏移除。请勿分享该链接，重启后使用新链接。第一行仍为工作台地址。该校验只适用于新增的画像接口，其他工作台接口仍按原有单用户本机方式使用。合成演示无需私有链接。
+真实项目请打开启动终端打印的 **Capabilities** 或 **Terminal** 完整链接。两者共用当前本地工作台的私有片段。浏览器读入当前标签页后从地址栏移除。请勿分享该链接，重启后使用新链接。工作台的普通地址仍按原有单用户本机方式使用。合成演示可查阅画像和回执，不能创建用户终端。
 
 `GET /api/capabilities` 仅接受可选的 `subject` 与 `since`，项目和配置由当前工作台确定。原生端统一生成总览、证据和差异。单独的原件核验与质量样本来自可信本地导出，没有导出时仍可查看模型与服务观测。详见[原生查询与来源格式](https://github.com/F0und-icu/echidna-agent/blob/feature/capability-ledger-v2/guides/capabilities.md)。
 
@@ -569,13 +569,35 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 
 进入 **Edit layout** 后，拖住卡片标题即可跨行移动，放在空白处或叠在另一张卡片上。其余卡片保持原位。拖动中按 Esc 可取消，从任意边缘或角落拖动可调整大小。键盘用户可在标题手柄上用方向键移动，在右下角手柄上用方向键缩放。桌面和窄屏分别记住位置与尺寸。要找回移出视野的卡片，可滚动画布，或在 **Add panel → Restore default layout** 恢复默认布局。
 
-在 **Activity → run_commands** 中，展开某一条命令即可查看退出码和返回内容。stdout 与 stderr 分开展示，完整的空流会收起；部分输出标明实际保留的字节数。**Original record** 可查看原始记录，**Batch details** 保留整批入参和结果。普通 `run_command` 也支持展开查看。在离线演示输入 `Run the two release checks and show the JSON result.` 即可试用。
+在 **Activity → run_commands** 中，展开某一条命令即可查看直接进程结果和输出预览。stdout 与 stderr 分开展示，完整的空流会收起，部分输出标明实际保留的字节数。**Original record** 显示记录预览，**Batch details** 提供批次入参和结果预览。普通 `run_command` 也支持展开查看。在离线演示输入 `Run the two release checks and show the JSON result.` 即可试用。
 
 输入框支持选择、粘贴或拖入单张 PNG / JPEG（最多 32 MiB），可在发送前预览和移除。提交时 CLI 会检查当前配置能否接收图片。若 Provider 在可观察的 Responses 事件流中提供公开推理摘要，**Activity** 会随当前会话展示；其他连接仍可查看 CLI 报告的采样阶段。
 
 选择任务上下文时，顶栏显示 **Selecting context**，对话输入框上方会显示流动进度条。选择结束后可在 **Activity** 查看结果。开启系统“减少动态效果”时，工作台使用静态指示条。
 
 ![实际会话中选择任务上下文时的进度提示](task-selection.gif)
+
+### 命令历史和用户终端
+
+请配套使用两个仓库的 `feature/command-receipts-terminals` 分支。打开 **Terminal → Command history**，或在有当前会话时从 **Capabilities → Receipts** 进入。命令历史与 `echidna session commands SESSION_ID --json` 共用版本 2 的原生查询。展开记录可查看证据范围、来源、保存时间和每个流最多 16 KiB 的预览。刷新会重查当前会话的权限，旧画像不提供访问权。
+
+**Call returned** 只表示调用已返回。退出码 0、信号终止、等待超时、未启动和没有结果各有独立标记。成功退出和输出截断可以同时出现。缺少回执或保存失败时不根据输出文字补全结果。切回历史记录和 **Resume** 都不会再次执行命令。
+
+在 macOS 或 Linux 上，用本机 **Terminal** 链接打开 **User terminals**。交互终端与 Chat 中运行的命令各自独立。
+
+| 操作 | 效果 |
+| --- | --- |
+| **New terminal** | 在当前项目启动独立 Shell。旧进程、未提交输入和环境修改不会带入。 |
+| **Return** | 核对名称、所有者、资源短 ID 和最近确认时间后，回到存活的原终端。另一个标签页先前持有的输入权同时失效。 |
+| **Interrupt** 或聚焦终端时按 Ctrl+C | 将中断字符交给当前前台程序。Chat 的 **Stop** 只作用于当前回合。两种操作都不会撤销文件改动。 |
+| **Close** | 确认后关闭选中的 Shell，未保存的状态可能丢失。可取消并保留草稿。已经派生的其他进程可能仍在运行。 |
+| **View record** 和 **Start fresh** | 查看退出时的只读预览，或另开一个新进程。新进程不会恢复原进程内存。 |
+
+切换页面、关闭标签页或长时间没有输出都不会自动关闭用户终端。**Shell live** 来自原生端最近对直接进程的确认。提示符和最后输出时间无法证明应用是否在等待输入。缺少新的确认时显示 **Unconfirmed**。
+
+同一本地用户主目录下每个项目最多同时开启 2 个终端。全部工作台共用 4 个名额，启动时的临时目录不影响计数。达到上限时可回到已有终端或明确关闭一个。工作台和直接 Shell 的常驻内存与输出缓存分列。活动终端最多缓存最近 256 KiB。退出后只在当前工作台进程内保留最近 8 份记录，每份最多 16 KiB，截断会标注。按键和完整环境不会写入能力索引。程序自行回显的文字可能出现在预览中。前台程序长时间不接收输入时，队列满后会明确拒绝新输入。请核对原终端后再继续，工作台不会自动补发。
+
+停止或重启工作台会结束其管理的终端并清除内存记录。更换或回退版本前请先保存工作。命令历史来自原项目的会话记录，停用新界面无需重写旧日志。浏览器的终端渲染使用本地打包的 xterm.js 6.0.0 和 FitAddon 0.11.0，随资源提供 MIT 许可。
 
 <a id="recovery"></a>
 
@@ -614,6 +636,8 @@ npm run typecheck
 npm test
 npm run test:browser -- --binary "$ECHIDNA_BIN"
 ```
+
+仅验收终端和回执时，使用 `npm run test:browser -- --suite terminal --binary "$ECHIDNA_BIN"`。该用例在独立临时项目中运行本机 Shell 和 Python 3 调试器，通过回环测试服务产生示例命令记录。
 
 仅运行媒体展示、下载错误状态、桌面/手机布局与音频持续播放专项：
 

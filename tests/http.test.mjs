@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {cp, mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
+import {chmod, cp, mkdir, readFile, realpath, stat, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {json} from 'node:stream/consumers';
 import {dirname, join} from 'node:path';
@@ -1013,7 +1013,16 @@ auth_store = ${JSON.stringify(join(root,id))}
 });
 
 test('retained child output is scoped to the active session and the actual command', options, async t => {
-  const {get,send,wait,open} = await fixture(t);
+  const {get,send,wait,open,demo,workbench} = await fixture(t,{events(wire,number){
+    const events=demoEvents(wire,number);
+    const batch=events.find(e=>e.item?.name==='run_commands');
+    if(batch){
+      const args=JSON.parse(batch.item.arguments);
+      args.commands[0].argv=['/bin/sh','-c','yes x | head -c 20000'];
+      batch.item.arguments=JSON.stringify(args);
+    }
+    return events;
+  }});
   const session = await open();
   assert.equal((await send('/api/message',{session,text:CHECK_TASK})).status,200);
   const row = (await wait()).messages.find(m => m.name === 'run_commands');
@@ -1023,6 +1032,35 @@ test('retained child output is scoped to the active session and the actual comma
   const streams = (await (await output({child:'1'})).json()).streams;
   assert.deepEqual(Object.fromEntries(streams.map(s => [s.stream,s.text])),{stdout:'',stderr:'Review reminder\n'});
   for (const [query,code] of [[{child:'2'},404],[{child:'../1'},400],[{call:'unknown'},404]]) assert.equal((await output(query)).status,code);
+  const path='/api/command-receipts?'+new URLSearchParams({session});
+  const report=await (await get(path)).json();
+  assert.deepEqual(report.rows.map(r=>[r.call_id,r.child_index,r.direct_process,r.exit_code]),
+    [0,1].map(i=>[row.call_id,i,'exited',0]));
+  const lostFrame=t.mock.method(workbench.runtime,'commandName',()=>null);
+  assert.equal((await output({child:'1'})).status,404);
+  assert.deepEqual((await (await output({preview:1})).json()).receipts,report.rows);
+  const preview=await (await output({child:'1',preview:1})).json();
+  assert.deepEqual(preview.receipt,report.rows[1]);
+  assert.deepEqual(preview.streams,streams);
+  const large=await (await output({child:'0',preview:1})).json();
+  const stdout=large.streams.find(s=>s.stream==='stdout');
+  assert.equal(large.receipt.capture,'complete');
+  assert.equal(stdout.retained_bytes,20000);
+  assert.equal(stdout.preview_truncated,true);
+  assert.equal(Buffer.byteLength(stdout.text),16*1024);
+  lostFrame.mock.restore();
+  assert.deepEqual(await (await get(path+'&check=1')).json(),report.scope);
+  assert.equal((await get('/api/terminals')).status,403);
+  const control=join(demo.project,'.echidna'),mode=(await stat(control)).mode;
+  await chmod(control,0o777);
+  try{
+    for(const response of [await get(path),await get(path+'&check=1'),await output({child:'1',preview:1})]){
+      assert.equal(response.status,403);
+      const text=await response.text();
+      assert.ok(!text.includes(report.rows[1].evidence_ref)&&!text.includes('Review reminder'));
+    }
+  }finally{await chmod(control,mode);}
   await open();
   assert.equal((await output()).status,409);
+  assert.equal((await get(path)).status,409);
 });

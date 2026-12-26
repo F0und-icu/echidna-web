@@ -11,6 +11,7 @@ import type {CatalogModel} from '../../shared/model-catalog.js';
 import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
 import {createConversationRenderer,restoreTranscriptScroll,transcriptStage} from '../conversation/timeline.js';
+import {commandAccess} from '../conversation/command-output.js';
 import {turnClock} from '../conversation/turn-clock.js';
 import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
@@ -59,7 +60,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   let view:MissionView='map',selectedWorker:string|null=null,selectedSession:string|undefined;
   let locationKey='',readerKey='',lastWorkspaceView:MissionView|undefined,headerKey='';
   let fetching:Promise<void>|null=null,refreshAgain=false,detailKey='',inspection=0,mapSelection:MapSelection|null=null;
-  const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;
+  const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;access:ReturnType<typeof commandAccess>;
     stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
   let savingModel=false,updateComposer:((worker?:WorkerView)=>void)|undefined;
@@ -121,7 +122,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     missionChooser.close();
     sessionPicker.close();
     navigation.hidden=root.hidden;
-    if(root.hidden){for(const audio of detail.querySelectorAll('audio'))audio.pause();requests.hide();readerPage.hidden=true;return;}
+    if(root.hidden){
+      for(const reader of transcripts.values())reader.access.clear();
+      for(const audio of detail.querySelectorAll('audio'))audio.pause();
+      requests.hide();readerPage.hidden=true;return;
+    }
     syncLocation();if(state){render();renderSidebar();}
   });
   const picker=setupModelPicker(root,value=>{savingModel=value;updateComposer?.();},refresh,onError,{
@@ -640,7 +645,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     picker.close();
     updateComposer=undefined;
     for(const audio of detail.querySelectorAll('audio'))audio.pause();
-    for(const cached of transcripts.values())if(detail.contains(cached.element))cached.top=cached.element.scrollTop;
+    for(const cached of transcripts.values())if(detail.contains(cached.element)){
+      cached.top=cached.element.scrollTop;
+      cached.access.suspend();
+    }
   }
   function renderTaskDetail(item:WorkItem) {
     detail.hidden=false;
@@ -784,8 +792,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(!reader){
       detailKey='';
       const element=node('div','mission-transcript conversation-log'),source=new ConversationSource();
-      const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call});
-      reader={worker:worker.id,session,element,source,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,presentInput,
+      const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call,preview:'1'});
+      const access=commandAccess(element,'/api/missions/output?'+new URLSearchParams({worker:worker.id,session:session!,check:'1'}));
+      reader={worker:worker.id,session,element,source,access,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,presentInput,
+        inspectCommand:access.inspectCommand,
         mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
         onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
         onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
@@ -794,7 +804,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     // Keep a bounded working set of main/child readers, not every opened long history.
     transcripts.delete(draftKey);transcripts.set(draftKey,reader);
-    if(transcripts.size>4)transcripts.delete(transcripts.keys().next().value!);
+    if(transcripts.size>4){
+      const [key,older]=transcripts.entries().next().value!;
+      older.access.clear();transcripts.delete(key);
+    }
     const opening=detailKey!==key;
     if(opening){
       leaveSessionDetail();
@@ -874,7 +887,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       revealPaperContent(reader.stage);
     }
     syncSessionView(worker,session);
-    if(opening)restoreTranscriptScroll(reader.element,reader.top);
+    if(opening){
+      void reader.access.resume();
+      restoreTranscriptScroll(reader.element,reader.top);
+    }
     if(!session)return;
     const status=worker.sessionStates[session];
     if(status==='deleted'||status==='deleting') {
@@ -883,7 +899,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       notice.setAttribute('role','alert');
       notice.textContent=status==='deleted'?'This Session’s conversation was permanently deleted. Independent task reports remain in Results.'
         :'Session deletion is incomplete. Open Manage Sessions → Archived to finish cleanup.';
-      reader.timing.update(undefined);reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
+      reader.access.clear();reader.timing.update(undefined);reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
     }
     const request=++inspection;
     reader.element.setAttribute('aria-busy','true');
@@ -1024,6 +1040,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         for(const [key,reader] of transcripts){const worker=state.workers.find(worker=>worker.id===reader.worker),status=reader.session&&worker?.sessionStates[reader.session];
           if(!worker||status==='deleted'||status==='deleting'){
             if(detail.contains(reader.element))inspection++;
+            reader.access.clear();
             transcripts.delete(key);
           }
         }

@@ -36,6 +36,7 @@ import {requestPerformanceChecks} from './request-performance.ts';
 import {mediaChecks} from './media.ts';
 import {mediaSelectionChecks} from './media-selection.ts';
 import {workspaceFlow} from './workspace-flow.ts';
+import {terminalChecks} from './terminal.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'},suite:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -166,6 +167,10 @@ try {
 }
 }
 
+if(!values.suite||values.suite==='terminal'){
+  await terminalChecks(executablePath,values.binary?resolve(values.binary):process.env.ECHIDNA_BIN??'echidna',values.screenshots);
+  console.log('Passed local terminal ownership, desktop/mobile history and project visibility checks.');
+}
 if(!values.suite||values.suite==='capabilities')await run('capabilities');
-if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','capabilities'].includes(values.suite??''))await run('lifecycle');
-if(values.suite!=='lifecycle'&&values.suite!=='capabilities')await run('workspace');
+if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','capabilities','terminal'].includes(values.suite??''))await run('lifecycle');
+if(!['lifecycle','capabilities','terminal'].includes(values.suite??''))await run('workspace');

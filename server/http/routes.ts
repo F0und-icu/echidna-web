@@ -22,6 +22,8 @@ import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {conversationRead} from './conversation-query.js';
 import {mediaQuery,serveMedia} from './media.js';
+import {terminalRoutes} from '../terminals/routes.js';
+import {AccessLost,operatorScope} from '../storage/operator-scope.js';
 
 const headers = {
   'Cache-Control':'no-store',
@@ -53,13 +55,14 @@ function localBrowser(app: FastifyInstance) {
 
 function staticFiles(app: FastifyInstance) {
   const root = fileURLToPath(new URL('../../../public/', import.meta.url));
-  const types: Record<string,string> = {'.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml', '.js':'text/javascript'};
-  const assets = ['index.html', 'style.css', 'panels.css', 'request-observations.css', 'conversation.css', 'billing.css', 'capabilities.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg',
+  const types: Record<string,string> = {'.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml', '.js':'text/javascript','.txt':'text/plain'};
+  const assets = ['index.html', 'style.css', 'panels.css', 'request-observations.css', 'conversation.css', 'billing.css', 'capabilities.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg','terminal.css','assets/terminal/xterm.css',
+    'assets/terminal/xterm-LICENSE.txt','assets/terminal/fit-LICENSE.txt',
     ...readdirSync(join(root, 'assets'), {recursive:true, encoding:'utf8'}).filter(name => name.endsWith('.js')).map(name => 'assets/' + name)];
   for (const file of assets) {
     app.get('/' + file, (request, reply) => reply.type(types[extname(file)]).send(createReadStream(join(root, file))));
   }
-  for (const page of ['/', '/billing', '/capabilities', '/configuration', '/guidance', '/missions',
+  for (const page of ['/', '/billing', '/capabilities', '/configuration', '/guidance', '/missions','/terminal',
     ...['conversation','sessions','requests','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
     app.get(page, (request, reply) => reply.type('text/html').send(createReadStream(join(root, 'index.html'))));
   }
@@ -82,7 +85,7 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   app.addHook('preHandler',async(request,reply)=>{
     if(!request.routeOptions.url?.startsWith('/api/'))return;
     if(resetting)throw new Conflict('Project reset is in progress.');
-    if((request.method==='POST'||request.method==='PUT')&&request.routeOptions.url!=='/api/project/reset') {
+    if((request.method==='POST'||request.method==='PUT')&&request.routeOptions.url!=='/api/project/reset'&&request.routeOptions.url!=='/api/terminals') {
       writes++;
       reply.raw.once('close',()=>{writes--;});
     }
@@ -92,6 +95,7 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
     reply.code(error.statusCode ?? 500).send({error:error.message});
   });
   staticFiles(app);
+  terminalRoutes(app,initial.runtime.project,initial.runtime.binary,inspectorKey);
   app.addHook('onListen',async()=>{
     const address=app.server.address();
     if(address&&typeof address!=='string')workbench.agentReloadUrl='http://127.0.0.1:'+address.port+'/api/agent/reload';
@@ -99,9 +103,14 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   const shutdown = new AbortController();
   const missions=missionRoutes(app,()=>workbench,shutdown.signal,commandMap);
   configurationRoutes(app,'/api',()=>chats.current,shutdown.signal);
-  app.get<Query>('/api/capabilities',async (request,reply)=>{
-    if(inspectorKey&&request.headers['x-echidna-inspector']!==inspectorKey)
-      return reply.code(403).send({error:'Use the private workspace link printed at startup to view Capabilities.'});
+  function capabilityScope(key:unknown){
+    if(inspectorKey&&key!==inspectorKey)
+      throw Object.assign(new Error('Use the private workspace link printed at startup to view Capabilities.'),{statusCode:403});
+    return operatorScope(chats.current.runtime.project);
+  }
+  app.get('/api/capabilities/scope',async request=>capabilityScope(request.headers['x-echidna-inspector']));
+  app.get<Query>('/api/capabilities',async request=>{
+    const scope=capabilityScope(request.headers['x-echidna-inspector']);
     const {subject,since}=request.query;
     if(Object.keys(request.query).some(key=>key!=='subject'&&key!=='since')
       || (subject!==undefined && (typeof subject!=='string'||!/^(model|document|activity):[^\x00-\x1f]+$/.test(subject)))
@@ -117,7 +126,12 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
       throw new Conflict('The current workspace changed. Read the new snapshot.');
     if(snapshot.schema_version!==1||!Array.isArray(snapshot.subjects))
       throw new Error('Expected an Echidna capabilities v1 snapshot.');
-    return snapshot;
+    operatorScope(runtime.project,undefined,scope);
+    if(scope.id!==snapshot.scope)throw new AccessLost();
+    // Only a locator. The target checks its own current visibility and uses
+    // the original observations, independent of this snapshot's generation.
+    return {...snapshot,operator_scope:scope,command_resource:session&&!snapshot.stale?
+      {session_id:session,scope_ref:scope.id,schema_revision:2}:null};
   });
   app.get<Query>('/api/media',async(request,reply)=>{
     const session=mediaQuery(first(request.query.session));
@@ -255,8 +269,16 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   });
   app.get<Query>('/api/command-output', async (request, reply) => {
     const child = commandChild(first(request.query.child));
-    return await chats.current.output(first(request.query.session), first(request.query.call) ?? '', child)
-      ?? reply.code(404).send({error:'No retained output record for this command.'});
+    const source=chats.current;
+    const result=await source.output(first(request.query.session), first(request.query.call) ?? '', child,request.query.preview==='1');
+    if(source!==chats.current||resetting)throw new Conflict('The active Session changed.');
+    return result??reply.code(404).send({error:'No retained output record for this command.'});
+  });
+  app.get<Query>('/api/command-receipts', async request => {
+    const source=chats.current;
+    const report=await source.commandHistory(first(request.query.session),request.query.check==='1');
+    if(source!==chats.current||resetting)throw new Conflict('The active Session changed.');
+    return report;
   });
   app.get<Query>('/api/memory', async request => chats.current.document(memoryScope(first(request.query.scope)), undefined, first(request.query.path)));
   app.put('/api/memory', async request => {

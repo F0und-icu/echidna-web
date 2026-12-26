@@ -35,7 +35,7 @@ export function setupRecovery(form:HTMLFormElement,send:(command:string)=>Promis
     bar.dataset.mode=mode;
     const resume=mode==='resume';
     heading.textContent=resume?'Turn stopped':'Context limit reached';
-    hint.textContent=resume?'Resume without replaying the task.':'Compact uses the model to summarize history.';
+    hint.textContent=resume?'Rebuild from saved history. Commands are not replayed. User terminals stay separate.':'Compact uses the model to summarize history.';
     next.textContent=resume?'Resume':'Compact';
     next.title=resume?'Rebuild the session (/resume)':'Summarize earlier work (/compact)';
     next.onclick=()=>run(resume?'/resume':'/compact');

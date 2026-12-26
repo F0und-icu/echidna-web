@@ -187,6 +187,7 @@ export async function commandOutputChecks(page: Page) {
   const tool = await releaseCheckTool(page);
   if (!await isOpen(tool)) await tool.locator(':scope > summary').click();
   const children = tool.locator('.subcommand');
+  await children.nth(1).waitFor({state:'attached'});
   assert.equal(await children.count(), 2);
   assert.deepEqual(await children.evaluateAll(rows => rows.map(row => (row as HTMLDetailsElement).open)), [false,false]);
   for (const [i,[stream,text]] of [['stdout','Release checks passed\n'], ['stderr','Review reminder\n']].entries()) {

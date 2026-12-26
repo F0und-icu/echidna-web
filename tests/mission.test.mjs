@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,readFile,rename,stat,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -304,6 +304,18 @@ command({action:'worker.close',worker:'native-writer',reason:'The report is acce
   const query=new URLSearchParams({worker:'native-writer',session:writer.session,call});
   const output=await f.get('/api/missions/output?'+query);
   assert.equal(output.exit_code,0);assert.match(output.streams.find(s=>s.stream==='stdout').text,/Wrote the note/);
+  const check='/api/missions/output?'+new URLSearchParams({worker:'native-writer',session:writer.session,check:'1'});
+  const scope=await f.get(check);
+  const preview=await f.get('/api/missions/output?'+query+'&preview=1');
+  assert.equal(preview.receipt.scope_ref,scope.id);
+  assert.equal(preview.receipt.direct_process,'exited');
+  assert.ok(scope.sessionIdentity);
+  const control=join(board.workers.find(w=>w.id==='native-writer').project,'.echidna'),mode=(await stat(control)).mode;
+  await chmod(control,0o777);
+  try{
+    await f.get(check,403);
+    await f.get('/api/missions/output?'+query+'&preview=1',403);
+  }finally{await chmod(control,mode);}
   await f.get('/api/missions/output?'+query+'&child=-1',400);
   query.set('worker','commander');await f.get('/api/missions/output?'+query,400);query.set('worker','native-writer');
   await f.send({action:'worker.open',actor:'commander',worker:'native-writer',new_session:true});

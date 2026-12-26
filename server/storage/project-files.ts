@@ -91,6 +91,11 @@ export class ProjectFiles {
     this.lock(control,'chat.runtime.lock','A Command Map worker still has an active Chat. Close it before resetting.');
   }
 
+  tryTerminalSlot(directory:number,slot:string):boolean {
+    try {this.lock(directory,slot,'Terminal slot occupied.');return true;}
+    catch(error){if(error instanceof Conflict)return false;throw error;}
+  }
+
   private lock(control:number,name:string,message:string) {
     let fd: number;
     try {

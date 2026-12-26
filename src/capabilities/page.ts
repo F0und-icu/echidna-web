@@ -1,5 +1,5 @@
 import type {CapabilitySnapshot,Change,Subject} from '../../shared/capabilities.js';
-import {acceptInspectorLink,api} from '../api.js';
+import {acceptInspectorLink,api,watchScope} from '../api.js';
 import {at,icon,loadingPreview,node,readable,revealPaperContent,selectControl} from '../dom.js';
 import {badge,evidence,labels,profile,stamp,symbols} from './profile.js';
 
@@ -53,13 +53,23 @@ function historyItem(change:Change,open:()=>void){
   return el;
 }
 
-export function setupCapabilities(root:HTMLElement){
+export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
   acceptInspectorLink();
   const stage=node('div','cap-stage'),header=node('header','cap-header'),info=node('div','cap-info');
   const toolbar=node('div','cap-toolbar'),content=node('div','cap-content');
   const profiles=button('Profiles',()=>void show(),'capabilities');
   const timeline=button('Changes',()=>void showChanges(),'timing');
   const refresh=button('Refresh',()=>void show(),'refresh');
+  const receipts=button('Receipts',openReceipts,'terminal');
+  receipts.hidden=true;
+  let scopeCheck:(()=>void)|undefined;
+  function stopChecking(){
+    scopeCheck?.();
+    receipts.hidden=true;
+  }
+  function unavailable(error:unknown){
+    hide();content.append(errorNotice(error,()=>void show()));
+  }
   let snapshot:CapabilitySnapshot|undefined,selection:string|undefined;
   let request=0,from:number|undefined;
   let command:{subject?:string;since?:number}|undefined;
@@ -69,9 +79,12 @@ export function setupCapabilities(root:HTMLElement){
     command={subject:match[2],since:match[1]===undefined?undefined:Number(match[1])};
     at('.workspace-nav [data-view="capabilities"]').click();
   }
-  toolbar.append(profiles,timeline,refresh);
+  toolbar.append(profiles,timeline,receipts,refresh);
   header.append(info,toolbar);stage.append(header,content);root.append(stage);
   function context(data:CapabilitySnapshot){
+    stopChecking();
+    receipts.hidden=data.command_resource?.scope_ref!==data.scope;
+    scopeCheck=watchScope('/api/capabilities/scope',data.operator_scope,unavailable);
     const heading=node('div','cap-line');
     heading.append(node('strong','','Snapshot '+data.generation),node('span','cap-local','Local index'));
     const observed=node('span','cap-note','Updated '+stamp(data.as_of));
@@ -162,7 +175,7 @@ export function setupCapabilities(root:HTMLElement){
           const data=await api<CapabilitySnapshot>('/api/capabilities?subject='+encodeURIComponent(s.subject_id));
           if(ticket!==request)return;
           if(data.stale){showStale(data);return;}
-          if(data.generation!==snapshot!.generation){
+          if(data.scope!==snapshot!.scope||data.generation!==snapshot!.generation){
             snapshot=undefined;
             context(data);
             content.replaceChildren(button('Snapshot changed · Refresh profile',()=>void show(),'refresh'));
@@ -170,7 +183,7 @@ export function setupCapabilities(root:HTMLElement){
           }
           result.replaceChildren(evidence(data.evidence!));
         }catch(e){
-          if(ticket===request){snapshot=undefined;content.replaceChildren(errorNotice(e,()=>void show()));}
+          if(ticket===request)unavailable(e);
         }
       };
       render();body.replaceChildren(title,result);revealPaperContent(result);
@@ -202,10 +215,11 @@ export function setupCapabilities(root:HTMLElement){
       input.max=String(data.generation);
       results.replaceChildren(node('p','cap-note',rows.length?rows.length+' changes through snapshot '+data.generation:'No changes since this snapshot.'));
       for(const change of rows)results.append(historyItem(change,()=>{selection=change.subject_id;void show();}));
-    }catch(error){if(ticket===request)results.replaceChildren(errorNotice(error,()=>void showChanges()));}
+    }catch(error){if(ticket===request)unavailable(error);}
   }
   async function show(){
     if(root.hidden)return;
+    stopChecking();
     const ticket=++request;
     refresh.setAttribute('aria-busy','true');
     content.replaceChildren(loadingPreview('Reading the local index…'));
@@ -225,10 +239,11 @@ export function setupCapabilities(root:HTMLElement){
       }
       showProfiles();
     }catch(error){
-      if(ticket===request){snapshot=undefined;content.replaceChildren(errorNotice(error,()=>void show()));}
+      if(ticket===request)unavailable(error);
     }finally{refresh.removeAttribute('aria-busy');}
   }
   function hide(){
+    stopChecking();
     request++;snapshot=undefined;from=undefined;command=undefined;
     content.replaceChildren();info.replaceChildren();
   }

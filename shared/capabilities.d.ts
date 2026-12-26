@@ -32,7 +32,10 @@ type Summary = {state:string;revision:string;conclusion:Record<string,unknown>};
 export type Change = {subject_id:string;display_name:string;generation:number;at:string;reason:string;before:Summary|null;after:Summary;
   cause:{event_id:string;observed_at:string;source_ref:string;supersedes:string|null}|null;
   differences:{field:string;before:unknown;after:unknown}[]};
+export interface OperatorScope {id:string;projectIdentity:string;sessionIdentity:string|null}
 export interface CapabilitySnapshot {
+  operator_scope:OperatorScope;
+  command_resource?:{scope_ref:string;session_id:string;schema_revision:2}|null;
   schema_version:1;scope:string;generation:number;as_of:string;evaluated_at:string;has_updates:boolean;
   stale:boolean;sync_error?:string;last_known?:Subject[];
   rule_version:number;subjects:Subject[];changes:Change[]|null;evidence:Evidence[]|null;

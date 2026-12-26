@@ -58,8 +58,10 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/output',async(request,reply)=>{
     const query=request.query;
+    const worker=text(query.worker,'a worker ID'),session=text(query.session,'a Session ID');
+    if(query.check==='1')return service(request).outputScope(worker,session);
     if(query.list!==undefined&&query.list!=='true')throw new BadRequest('Use list=true to read retained subcommands.');
-    return await service(request).output(text(query.worker,'a worker ID'),text(query.session,'a Session ID'),text(query.call,'a tool call ID'),commandChild(query.child),query.list==='true')
+    return await service(request).output(worker,session,text(query.call,'a tool call ID'),commandChild(query.child),query.list==='true',query.preview==='1')
       ?? reply.code(404).send({error:'No retained output record for this command.'});
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/artifact',async(request,reply)=>{

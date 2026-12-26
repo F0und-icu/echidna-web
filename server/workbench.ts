@@ -573,12 +573,23 @@ export class Workbench {
     });
   }
 
-  async output(id: unknown, call: string, child: number | null) {
+  async commandHistory(id:unknown,check:boolean) {
+    const session=this.active(id);
+    this.archive.assertReadable(session);
+    const report=await this.outputs.history(this.runtime,session,check);
+    this.archive.assertReadable(this.active(id));
+    return report;
+  }
+
+  async output(id: unknown, call: string, child: number | null, preview=false) {
     const session = this.active(id);
-    const name = this.runtime.commandName(call);
-    if (name !== 'run_commands' && !(name === 'run_command' && child === null)) return null;
-    const result = await this.outputs.read(session, call, child, name === 'run_commands' && child === null);
-    this.active(id);
+    this.archive.assertReadable(session);
+    // Legacy raw reads require a display entry. A preview is authorized by
+    // the native Session projection even when a live display frame was lost.
+    const name = preview ? null : this.runtime.commandName(call);
+    if (!preview && name !== 'run_commands' && !(name === 'run_command' && child === null)) return null;
+    const result = await this.outputs.read(session, call, child, name === 'run_commands' && child === null,preview?this.runtime:undefined);
+    this.archive.assertReadable(this.active(id));
     return result;
   }
 
