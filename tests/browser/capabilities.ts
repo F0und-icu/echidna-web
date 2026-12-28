@@ -47,8 +47,14 @@ export async function capabilityChecks(page:Page,cdp:CDPSession,folder?:string){
   await stage.locator('.cap-item').filter({hasText:'archive'}).click();
   await waitText(stage,'The last result does not confirm current availability');
   await stage.locator('.cap-item').filter({hasText:'paper-light'}).click();
-  await waitText(stage.locator('.cap-comparison'),'Unknown');
+  await waitText(stage.locator('.cap-body'),'Model ID only');
+  await waitText(stage.locator('.cap-title'),'No project requests yet');
+  assert.doesNotMatch(await stage.locator('.cap-body').innerText(),/Version unknown|unknown-\d|Unknown/);
+  await stage.getByText('Identity and configuration',{exact:true}).click();
+  await waitText(stage.locator('.cap-body'),'No verified revision');
   await stage.locator('.cap-item').filter({hasText:'primary · r1'}).click();
+  await waitText(stage.locator('.cap-title'),'Last result · Success');
+  await waitText(stage.locator('.cap-title .cap-badge'),'Service · Recent success');
   await waitText(stage.locator('.cap-body'),'Authorization');
   await fits();
   await screenshot(page,folder,'capabilities-model.png');

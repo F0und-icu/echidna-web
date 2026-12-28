@@ -9,9 +9,9 @@ import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
 import {mcpConnections,mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configTable,parseConfig} from '../config.js';
-import {runtimeSettings} from '../settings/composer.js';
 import {HistoryCache} from './history-cache.js';
 import {TurnDisplay} from './turn-display.js';
+import {TerminalFeed} from '../terminals/observations.js';
 import {withoutModelContext} from '../settings/model-context.js';
 import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
 import type {ProjectFiles} from '../storage/project-files.js';
@@ -59,6 +59,7 @@ export class Runtime {
   turnInProgress = false;
   lastToolResult?:ToolObservation;
   activeProcesses = false;
+  readonly terminals = new TerminalFeed();
   mcp?:ReturnType<typeof mcpConnections>;
   private display = new TurnDisplay();
   private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
@@ -88,6 +89,7 @@ export class Runtime {
   private releaseRequest?: {done:ReturnType<typeof deferred<void>>;result?:{status:'released'|'rejected';message:string}};
   private releaseSupported = false;
   private hostSupported = false;
+  private mapSelectionSupported = false;
   private appliedHostText?: string;
   private hostUpdate?: {text:string;done:ReturnType<typeof deferred<void>>;result?:{status:'applied'|'rejected';message:string}};
   private restoring?: {session:string;binaryVersion:string;items:unknown[]|null;complete:boolean;version?:string};
@@ -106,7 +108,7 @@ export class Runtime {
     this.project = realpathSync(project);
     this.config = realpathSync(config);
     this.history = history ?? new HistoryCache(this.binary,this.project,read=>read(this.archive));
-    this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project);
+    this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project, commandMapPort!==undefined);
   }
 
   get configuration() {
@@ -119,6 +121,7 @@ export class Runtime {
   // staged file until it acknowledges a replacement.
   get capabilityConfig() { return this.running?.config ?? this.file?.info().path ?? this.config; }
 
+  get appliedRuntime() {return this.running!.runtime;}
   get appliedConfiguration() {
     if (!this.appliedSnapshot || !this.appliedRevision) throw new Conflict('No configuration is applied to this Session.');
     return this.appliedSnapshot;
@@ -128,6 +131,7 @@ export class Runtime {
   get acceptingCommands() { return this.active && !this.broken && !this.closing && !this.child!.stdin.writableEnded; }
   get ready() { return this.inputReady && this.acceptingCommands; }
   get supportsHostContext() { return this.hostSupported; }
+  get supportsMapSelection() { return this.mapSelectionSupported; }
 
   async discover() {
     const list = await jsonCommand(this.binary, this.project, this.config, ['session', 'list']);
@@ -152,7 +156,7 @@ export class Runtime {
     return {project:basename(this.project), session:this.session, connected:this.active && !this.broken, ready:this.ready,
       recovery:this.recovery,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
-      media:applied?.media,
+      media:applied?.media,taskSelection:applied?.runtime.task_selection??null,
       sessions, messages:this.display.messages, timings:this.display.timings, ...this.reports.data};
   }
 
@@ -411,6 +415,7 @@ export class Runtime {
     this.agentSource = this.researchEnabled = null;
     this.releaseSupported = false;
     this.hostSupported = false;
+    this.mapSelectionSupported = false;
     this.binding = 'unavailable';
     if (this.inheritAgent) this.bindConfiguration(this.session!, this.inheritAgent);
   }
@@ -440,6 +445,7 @@ export class Runtime {
       this.agentId = record.agent_id === null ? null : stringField(record, 'agent_id');
       this.releaseSupported = record.session_release === true;
       this.hostSupported = record.host_context === true;
+      this.mapSelectionSupported = record.map_task_selection === true;
       this.effectiveScope = record.memory as 'agent' | 'project' | 'none';
       const source = object(record.source);
       if (source.kind !== 'local' && source.kind !== 'builtin') throw new Error('Unknown Agent definition source.');
@@ -500,11 +506,13 @@ export class Runtime {
           this.appliedRevision = null;
         } else this.bindConfiguration(id, snapshot);
         this.session = id;
+        this.terminals.clear();
         this.turnInProgress = false;
         this.agentId = this.effectiveScope = null;
         this.agentSource = this.researchEnabled = null;
         this.releaseSupported = false;
         this.hostSupported = false;
+        this.mapSelectionSupported = false;
         this.appliedHostText = undefined;
         this.binding = 'needed';
         this.samples.clear();
@@ -512,6 +520,13 @@ export class Runtime {
         this.archive.session(id);
         break;
       }
+      case 'pty':
+        if (stringField(row,'session_id')!==this.session)throw new Error('PTY observation belongs to another Session.');
+        if(typeof row.active_processes!=='boolean')throw new Error('Invalid PTY process observation.');
+        this.terminals.observe(row);
+        if(this.activeProcesses===row.active_processes)return;
+        this.activeProcesses=row.active_processes;
+        break;
       case 'input': await this.input(stringField(row, 'mode'),row.recovery,row.active_processes,row.mcp); break;
       case 'resume_history_start': {
         const restore=this.restoring;
@@ -565,7 +580,7 @@ export class Runtime {
         if(row.vision_mode!==profile.vision_mode||row.vision_model!==(vision?.model??null)||row.vision_reasoning_effort!==(vision?.effort??null)) {
           throw new Error('Echidna confirmed a different vision configuration.');
         }
-        for(const [key,value] of Object.entries(runtimeSettings(config)))if(row[key]!==value)throw new Error('Echidna confirmed a different Runtime setting: '+key+'.');
+        for(const [key,value] of Object.entries(running.runtime))if(row[key]!==value)throw new Error('Echidna confirmed a different Runtime setting: '+key+'.');
         const servers=Object.keys(config.mcp_servers===undefined?{}:configTable(config.mcp_servers)).sort();
         // Newer drivers distinguish the Session TOML from the connections after project overrides.
         const configured=row.configured_mcp_servers===undefined?row.mcp_servers:row.configured_mcp_servers;
@@ -725,6 +740,7 @@ export class Runtime {
     if (status !== 0) this.display.system('Echidna exited with status ' + status + '.', 'error');
     this.display.disconnect();
     this.inputReady = false;
+    this.terminals.clear();
     this.recovery = undefined;
     this.effectiveScope = null;
     this.paste?.resolve(false);
@@ -744,7 +760,7 @@ export class Runtime {
     }
   }
 
-  send(input: string, image?: {path: string; name: string;kind?:Attachment['kind']}) {
+  send(input: string, image?: {path: string; name: string;kind?:Attachment['kind']},taskSelection=false) {
     return this.exclusive(async () => {
       if (typeof input !== 'string' || !input.trim()) throw new BadRequest('Enter a message.');
       const text = input.replaceAll('\r\n', '\n');
@@ -754,7 +770,7 @@ export class Runtime {
       if(text.trimStart().startsWith('/model reload'))throw new BadRequest('Use the model picker to apply model settings in this workbench.');
       if(text.trimStart().startsWith('/session release'))throw new BadRequest('Use Session lifecycle commands to release this connection.');
       if(text.trimStart().startsWith('/host context'))throw new BadRequest('Host context is supplied by the workbench.');
-      if (text.includes('\r') || text === '/paste' || (text.includes('\n') && text.split('\n').includes('/end'))) {
+      if (text.includes('\r') || text === '/paste' || text.trim()==='/paste --task-selection' || (text.includes('\n') && text.split('\n').includes('/end'))) {
         throw new BadRequest('This message cannot be framed as one Echidna input.');
       }
       if (image && text.trimStart().startsWith('/')) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
@@ -786,7 +802,7 @@ export class Runtime {
             throw new Conflict('Echidna did not confirm the image. Reopen the session before retrying.');
           }
         }
-        await this.writeInput(text, image?.name);
+        await this.writeInput(text, image?.name,taskSelection);
       } catch (error) {
         // EOF clears a possibly queued image before another user's message can consume it.
         if (mayHaveImage) await this.close();
@@ -795,12 +811,12 @@ export class Runtime {
     });
   }
 
-  private async writeInput(text: string, imageName?: string) {
+  private async writeInput(text: string, imageName?: string,taskSelection=false) {
     let data = text + '\n';
-    if (text.includes('\n')) {
+    if (taskSelection||text.includes('\n')) {
       this.paste = deferred<boolean>();
       try {
-        await this.write('/paste\n');
+        await this.write(taskSelection?'/paste --task-selection\n':'/paste\n');
         if (!await this.paste.promise) throw new Conflict('Echidna did not accept paste mode.');
       } finally { this.paste = undefined; }
       data += '/end\n';

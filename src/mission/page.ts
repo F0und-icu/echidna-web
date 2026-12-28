@@ -4,6 +4,8 @@ import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
+import {setupCapabilities} from '../capabilities/page.js';
+import {setupTerminalPage} from '../terminal/page.js';
 import {node,icon,at,fadeInPanels,revealPaperContent,waitMark,loadingPreview,readable} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
 import {catalogFrames,modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
@@ -33,10 +35,12 @@ import {setupMissionPicker} from './mission-picker.js';
 import {sessionManagement} from '../session-management.js';
 
 const views=[['map','Task map','grid'],['conversation','Conversation','persona'],['sessions','All sessions','phases'],
-  ['requests','Requests','requests'],['configuration','Configuration','settings'],['instructions','Instructions','guidance'],
+  ['requests','Requests','requests'],['capabilities','Capabilities','capabilities'],['terminal','Terminal','terminal'],
+  ['configuration','Configuration','settings'],['instructions','Instructions','guidance'],
   ['memory','Memory','memory'],['billing','Billing','billing'],['experience','Experience','methods']] as const;
 type MissionView=typeof views[number][0];
 const readerViews:MissionView[]=['configuration','instructions','memory','billing'];
+const sessionViews:MissionView[]=[...readerViews,'requests','capabilities','terminal'];
 
 const lines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
 const label=(value:string)=>value.replaceAll('_',' ');
@@ -71,14 +75,18 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const overview=node('div','mission-overview'),surface=node('div','mission-surface'),detail=node('aside','mission-detail');
   const timeline=node('details','mission-timeline'),dialog=node('dialog','mission-dialog'),finalReport=node('div','mission-report-container');
   const readerPage=node('section','mission-reader-page'),requestPage=node('section','mission-requests-page');
+  const profilesPage=node('section','mission-capabilities'),terminalPage=node('section','mission-terminal');
+  terminalPage.id='mission-terminal';
+  const terminals=setupTerminalPage(terminalPage);
+  let profiles:ReturnType<typeof setupCapabilities>|undefined;
   const pageNotice=node('p','mission-empty');pageNotice.hidden=true;
   const contextBar=node('div','mission-context-bar'),windowHost=node('div'),summary=node('div');
   const loading=loadingPreview('Loading command workspace…');
-  root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,dialog);
+  root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,profilesPage,terminalPage,dialog);
   const missionChooser=setupMissionPicker(root,mission=>{
     selectedMission=mission.id;selectedTask=null;selectedReport=null;mapSelection=null;detailKey='';navigate(view,mission.commander,null);
   });
-  readerPage.hidden=requestPage.hidden=true;
+  readerPage.hidden=requestPage.hidden=profilesPage.hidden=terminalPage.hidden=true;
   const requests=createMissionRequests(requestPage,onError);
   const sessionManager=sessionManagement(root,async()=>{
     const snapshot=await api<MissionSnapshot>('/api/missions');
@@ -123,9 +131,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     sessionPicker.close();
     navigation.hidden=root.hidden;
     if(root.hidden){
+      inspection++;
       for(const reader of transcripts.values())reader.access.clear();
       for(const audio of detail.querySelectorAll('audio'))audio.pause();
-      requests.hide();readerPage.hidden=true;return;
+      requests.hide();readerPage.hidden=true;closeObservations();readerKey='';return;
     }
     syncLocation();if(state){render();renderSidebar();}
   });
@@ -220,7 +229,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     toggle.setAttribute('aria-label',toggle.title);toggle.setAttribute('aria-expanded',String(treeExpanded));toggle.append(icon('chevron'));
     const entry=(worker:SidebarWorker,session:string|null,child=false)=>{
       const current=session===worker.session,status=current?workerStatus(worker):'history';
-      const link=button('',()=>['requests',...readerViews].includes(view)&&!root.hidden?navigate(view,worker.id,session??undefined):openSession(worker.id,session??undefined),'mission-tree-item');link.dataset.worker=worker.id;link.dataset.session=session??'';link.title=(session??'Not started')+' · '+worker.purpose;
+      const link=button('',()=>sessionViews.includes(view)&&!root.hidden?navigate(view,worker.id,session):openSession(worker.id,session??undefined),'mission-tree-item');link.dataset.worker=worker.id;link.dataset.session=session??'';link.title=(session??'Not started')+' · '+worker.purpose;
       const dot=node('i'),words=node('span');dot.dataset.state=status;
       words.append(node('strong','',child?worker.name:'Mission commander'),node('small','',status==='recovery'?'Recovery required':child?'Session '+(worker.sessions.indexOf(session!)+1)+' · '+(current?'current':'history'):'Main conversation'));
       link.append(dot,words);link.setAttribute('aria-label',(child?'Open child Session: '+worker.name+' · '+session:'Open main Session'));
@@ -549,8 +558,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     header.append(title,actions);
     missionChooser.update(state!.missions,mission?.id??null);
     toolbar.replaceChildren();const tabs=node('nav','mission-tabs');tabs.setAttribute('aria-label','Command workspace views');
-    for(const [key,name,symbol] of views.filter(([id])=>['conversation','map','sessions','requests','experience'].includes(id))){
-      const tab=button('',()=>navigate(key,context?.worker.id,context?.session));tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);
+    for(const [key,name,symbol] of views.filter(([id])=>!readerViews.includes(id))){
+      const tab=button('',()=>navigate(key,context?.worker.id,context?.session));
+      tab.title=name;tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);
     }
     const controls=node('div','mission-actions mission-toolbar-tools');
     const manage=button('',()=>sessionManager.open());
@@ -565,7 +575,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       settings.setAttribute('aria-label','Open configuration for '+worker.name);receipt.setAttribute('aria-label','Open billing for '+worker.name);receipt.disabled=session===null;
       controls.append(caption,settings,receipt);
     }
-    if((view!=='map'||mission)&&!readerViews.includes(view)&&view!=='requests'){
+    if((view!=='map'||mission)&&!sessionViews.includes(view)){
       const menu=node('details','mission-window-menu'),caption=node('summary');caption.append(icon('grid'),node('span','','Panels'),icon('chevron'));menu.append(caption);
       const choices=node('div','mission-window-choices');
       for(const [id,name,symbol] of [['map','Task map','grid'],['reader','Conversation & results','persona'],['activity','Mission activity','phases'],['overview','Mission overview','work']]){
@@ -576,7 +586,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       choices.append(reset);menu.append(choices);controls.append(menu);
     }
     toolbar.append(tabs,controls);
-    contextBar.replaceChildren();contextBar.hidden=!context||(!readerViews.includes(view)&&view!=='requests');
+    contextBar.replaceChildren();contextBar.hidden=!context||!sessionViews.includes(view);
     if(context&&!contextBar.hidden){
       const {worker,session}=context,identity=node('nav','mission-identity-switcher'),children=node('div','mission-identity-children');
       identity.setAttribute('aria-label','Session identities');
@@ -738,8 +748,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(item.resources.length)detail.append(node('h4','','Exclusive resources'),prose(item.resources.join('\n')));
     const metadata=node('details','mission-task-metadata');metadata.append(node('summary','','Execution details'),pair('Task ID',item.id));
     if(expanded)metadata.open=true;
+    if(item.task_selection!==undefined)metadata.append(pair('Context selection',item.task_selection?'On · requested by commander':'Off · local context'));
     if(attempt){metadata.append(pair('Session',attempt.session??'Unconfirmed'),pair('Configuration',attempt.configRevision??'Unconfirmed'));
       metadata.append(pair('Attempt',attempt.id));
+      for(const [index,config] of attempt.configurations.entries())if(index>0&&config.task_selection!==undefined)
+        metadata.append(pair('Follow-up '+index,config.task_selection?'Context selection on':'Local context'));
       for(const source of attempt.sources??[])metadata.append(pair('Input',source.path),pair('Report',source.report),pair('SHA-256',source.hash));
       detail.append(node('h4','','Latest attempt'),pair('Executed model',attempt.model??'Unconfirmed'));
       if(attempt.model)detail.append(pair('Reasoning effort',attempt.effort?effortLabel(attempt.effort):'Provider default'));
@@ -822,6 +835,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       }
       shortcut('Memory','memory',()=>memory(state!.workers.find(w=>w.id===worker.id)!));
       shortcut('Instructions','guidance',()=>guidance(state!.workers.find(w=>w.id===worker.id)!,session));
+      shortcut('Capabilities','capabilities',()=>navigate('capabilities',worker.id,session)).disabled=session===null;
+      shortcut('Terminal','terminal',()=>navigate('terminal',worker.id,session)).disabled=session===null;
       shortcut('Configuration','settings',()=>configuration(state!.workers.find(w=>w.id===worker.id)!,session));
       shortcut('Billing','billing',()=>billing(state!.workers.find(w=>w.id===worker.id)!,session!)).disabled=session===null;
       if(worker.commander)shortcut('Main Session controls','menu',()=>mainControls(state!.workers.find(w=>w.id===worker.id)!)).classList.add('mission-worker-controls');
@@ -946,6 +961,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     conversation.hidden=sessionTab!=='conversation';results.hidden=sessionTab!=='results';
     if(changed)revealPaperContent(sessionTab==='conversation'?conversation:results);
     for(const tab of detail.querySelectorAll<HTMLElement>('[role=tab]'))tab.setAttribute('aria-selected',String(tab.dataset.tab===sessionTab));
+    const resultTab=detail.querySelector<HTMLElement>('[data-tab=results]')!;
+    const finished=worker.commander&&state!.missions.some(m=>m.commander===worker.id&&m.reportSession===session);
+    resultTab.toggleAttribute('data-final',finished);
+    resultTab.title=finished?'View the final answer':'View Session results';
     if(sessionTab==='results'){
       renderSessionResults(results,state!,worker.id,session);
       if(selectedReport){const report=results.querySelector<HTMLElement>(`[data-report="${selectedReport}"]`);report?.scrollIntoView({block:'nearest'});selectedReport=null;}
@@ -969,6 +988,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       for(const [title,key] of [['Reported tokens','tokens'],['Usage reports','reports'],['Elapsed milliseconds','elapsedMs']] as const)card.append(pair(title,String(comparison.baselineMetrics[key])+' → '+String(comparison.candidateMetrics[key])));surface.append(card);}
     if(!state!.evaluations.length)surface.append(node('p','mission-empty','Ask the main Session to compare completed attempts and record the result.'));
   }
+  function closeObservations(){
+    profiles?.hide();profiles=undefined;
+    profilesPage.hidden=terminalPage.hidden=true;
+    terminals.update(undefined);
+  }
   function render() {
     if(!state)return;loading.hidden=true;navigation.hidden=root.hidden;
     if(activeConfiguration){const worker=state.workers.find(worker=>worker.id===activeConfiguration!.worker)!;
@@ -977,7 +1001,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const mission=state.missions.find(m=>m.id===selectedMission);
     renderHeader(mission);renderOverview(mission);
     content.dataset.view=view;
-    const pageView=readerViews.includes(view)||view==='requests';
+    const pageView=sessionViews.includes(view);
+    if(lastWorkspaceView!==view){
+      // A pending conversation read must not move the shared Session picker back into hidden detail.
+      if(pageView)inspection++;
+      closeObservations();
+    }
     content.hidden=pageView;readerPage.hidden=!readerViews.includes(view);requestPage.hidden=view!=='requests';pageNotice.hidden=true;
     windowHost.hidden=view==='map'&&!mission;
     if(windowHost.hidden&&state.missions.length){
@@ -986,7 +1015,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     if(lastWorkspaceView!==view){
       if(lastWorkspaceView){
-        if(pageView)revealPaperContent(view==='requests'?requestPage:readerPage);
+        if(pageView)revealPaperContent(view==='requests'?requestPage:view==='capabilities'?profilesPage:view==='terminal'?terminalPage:readerPage);
         else fadeInPanels(content);
       }
       if(view==='conversation')windows.maximize('reader');
@@ -999,14 +1028,28 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(view!=='requests')requests.hide();
     if(pageView){
       const context=inspectedIdentity(mission);
-      const configurationReader=view==='configuration'&&context&&
-        !(context.worker.commander&&context.worker.connected&&context.session===context.worker.session);
-      const settings=configurationReader?context.worker.settings:null;
-      const key=JSON.stringify([view,context?.worker.id,context?.session,view==='configuration'&&context?.worker.connected,
-        settings&&[settings.revision,settings.applied?.revision,settings.update]]);
-      if(!context){requests.hide();readerPage.hidden=true;pageNotice.hidden=false;pageNotice.textContent='Start a mission to see its Sessions.';return;}
+      if(!context){requests.hide();closeObservations();readerKey='';readerPage.hidden=true;pageNotice.hidden=false;pageNotice.textContent='Select a mission Session.';return;}
       const {worker,session}=context;
-      if(view==='requests'){
+      const current=session===worker.session;
+      const settings=view==='configuration'&&!(worker.commander&&worker.connected&&current)?worker.settings:null;
+      const key=JSON.stringify([view,worker.id,session,view==='configuration'&&worker.connected,
+        settings&&[settings.revision,settings.applied?.revision,settings.update],
+        view==='capabilities'&&current&&[worker.connected,worker.connected?worker.settings?.applied?.revision:worker.settings?.revision]]);
+      if(view==='capabilities'||view==='terminal'){
+        if(!session||!['active','archived'].includes(worker.sessionStates[session])){
+          closeObservations();readerKey='';pageNotice.hidden=false;pageNotice.textContent='Select an available Session.';return;
+        }
+        const target={worker:worker.id,session};
+        if(view==='terminal'){
+          terminalPage.hidden=false;
+          terminals.update({...target,ready:current&&worker.ready,connected:current&&worker.connected});
+        }else if(readerKey!==key){
+          closeObservations();readerKey=key;
+          profilesPage.hidden=false;profilesPage.replaceChildren();
+          profiles=setupCapabilities(profilesPage,history=>{navigate('terminal',worker.id,session);terminals.select(history);},target);
+          void profiles.show();
+        }
+      }else if(view==='requests'){
         if(session)void requests.show(worker,session).catch(onError);
         else {requests.hide();pageNotice.hidden=false;pageNotice.textContent='This identity has no Session requests yet.';}
       }else if(readerKey!==key){

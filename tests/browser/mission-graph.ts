@@ -190,13 +190,16 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     await map.locator('.mission-task[data-task="'+completed.id+'"]').press('Enter');
     await detail.getByRole('button',{name:'View conversation',exact:true}).click();
     assert.equal(await transcript.evaluate(log=>log.scrollTop),readingAt,'returning from a task restores the same reading position');
-    await page.setViewportSize({width:390,height:844});
+    for(const width of [820,320,390]){
+      await page.setViewportSize({width,height:844});
+      assert.ok(await page.locator('.mission-tabs').evaluate(tabs=>tabs.scrollWidth<=tabs.clientWidth),'all Command views fit at '+width);
+      assert.ok(await page.locator('.mission-tabs button span').evaluateAll(labels=>
+        labels.every(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)),'view names stay on one line at '+width);
+    }
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     assert.ok(await map.evaluate(element=>element.scrollWidth<=element.clientWidth),'graph chips fit the mobile panel');
     assert.ok(await map.locator('.mission-map-filters').evaluate(bar=>bar.scrollWidth<=bar.clientWidth),'all status filters are visible on mobile');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'graph view does not widen the mobile page');
-    assert.ok(await page.locator('.mission-tabs').evaluate(tabs=>tabs.scrollWidth<=tabs.clientWidth),'all Command views fit on mobile');
-    assert.ok(await page.locator('.mission-tabs button span').evaluateAll(labels=>labels.every(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)),'mobile view names stay on one line');
     await page.getByRole('button',{name:'Browse tasks'}).tap();
     const list=map.getByRole('group',{name:'Task list'});
     await list.waitFor();

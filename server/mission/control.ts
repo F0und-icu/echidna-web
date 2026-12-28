@@ -2,7 +2,7 @@ import {readFile} from 'node:fs/promises';
 import {parseArgs} from 'node:util';
 
 async function main() {
-  const {values,positionals}=parseArgs({allowPositionals:true,options:{context:{type:'string'},file:{type:'string'},
+  const {values,positionals}=parseArgs({allowPositionals:true,options:{context:{type:'string'},file:{type:'string'},summary:{type:'boolean'},
     after:{type:'string'},mission:{type:'string'},timeout:{type:'string'},worker:{type:'string'},session:{type:'string'}}});
   if(!values.context) throw new Error('Supply --context /absolute/command-context.json.');
   const context=JSON.parse(await readFile(values.context,'utf8')) as {origin:string;worker:string};
@@ -19,6 +19,7 @@ async function main() {
   } else if(action==='inspect') {
     const query=new URLSearchParams({worker:values.worker??context.worker});
     if(values.session)query.set('session',values.session);
+    if(values.summary)query.set('summary','1');
     path+='/inspect?'+query;
   } else if(action==='help') path+='/help';
   else if(action==='graph')path+='/graph'+(values.mission?'?'+new URLSearchParams({mission:values.mission}):'');

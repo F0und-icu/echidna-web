@@ -70,42 +70,100 @@ function quality(q:Quality){
   return el;
 }
 
-function model(el:HTMLElement,{data:d,revision}:Model){
-  const service=d.service,last=service.last;
-  const info=group('Channel activity',rows([
-    ['Authorization',yes(d.authorization)],['Last observation',last?readable(last.outcome)+' · '+stamp(last.observed_at):'None yet'],
-    ['Last success',stamp(service.last_success)],['Valid until',stamp(last?.valid_until??null)],['Attempts',service.attempts],
-    ['Reported tokens',number(service.input_tokens)+' in  /  '+number(service.output_tokens)+' out'],
-    ['Latency',service.last_latency_ms===null?'Unknown':number(service.last_latency_ms)+' ms'+(service.previous_latency_ms===null?'':' · previous '+number(service.previous_latency_ms)+' ms')],
-  ]));
-  if(last && service.current==='unconfirmed')info.prepend(note('The last result does not confirm current availability.'));
-  const table=node('table','cap-comparison');
-  const head=table.createTHead().insertRow();
-  for(const text of ['Capability','Configured','Declared'])head.append(node('th','',text));
-  const body=table.createTBody();
-  for(const [label,configured,declared] of [
-    ['Text input',d.configured?.text_input,d.declared?.input_modalities?.includes('text')],
-    ['Image input',d.configured?.image_input,d.declared?.input_modalities?.includes('image')],
-    ['Context window',d.configured?.context_window,d.declared?.context_window],
-    ['Reasoning effort',d.configured?.reasoning_effort,d.declared?.default_reasoning_level],
-    ['Tool calls',d.configured?.tool_call,null],['Structured output',d.configured?.structured_output,null],
-    ['Hosted image generation',d.configured?.hosted_image_generation,null],
-    ['Image API',d.configured?.image_generation,null]
+function model(el:HTMLElement,{data:d}:Model){
+  const {service,declared,configured}=d,last=service.last;
+  const modalities=declared?.input_modalities?.map(readable);
+  const levels=declared?.supported_reasoning_levels?.map(level=>level.effort);
+  const cards=node('div','cap-highlights');
+  for(const [symbol,label,setting,catalog] of [
+    ['vision','Input types',undefined,modalities],
+    ['memory','Context window',configured?.context_window,declared?.context_window],
+    ['capabilities','Reasoning effort',configured?.reasoning_effort,declared?.default_reasoning_level],
   ] as const){
-    const row=body.insertRow();
-    row.append(node('th','',label),node('td','',display(configured)),node('td','',display(declared)));
+    if(setting==null&&catalog==null)continue;
+    const card=node('div'),title=node('span');
+    title.append(icon(symbol),label);
+    card.append(title,node('strong','',display(setting??catalog)),node('small','',setting==null?'Catalog':'Configured'));
+    cards.append(card);
   }
-  const sources=group('Capability sources',table);
+  if(cards.childElementCount)el.append(cards);
+
+  const sources=group('Capability sources');
+  const common:[string,unknown,unknown][]=[],localOnly:[string,unknown][]=[],catalogOnly:[string,unknown][]=[];
+  for(const [label,local,catalog] of [
+    ['Text input',configured?.text_input,declared?.input_modalities?.includes('text')],
+    ['Image input',configured?.image_input,declared?.input_modalities?.includes('image')],
+    ['Audio input',null,declared?.input_modalities?.includes('audio')],
+    ['Context window',configured?.context_window,declared?.context_window],
+    ['Maximum context',null,declared?.max_context_window],
+    ['Reasoning effort',configured?.reasoning_effort,declared?.default_reasoning_level],
+    ['Reasoning summaries',null,declared?.supports_reasoning_summary_parameter],
+    ['Tool calls',configured?.tool_call,null],['Structured output',configured?.structured_output,null],
+    ['Hosted image generation',configured?.hosted_image_generation,null],
+    ['Image API',configured?.image_generation,null],['Image editing',configured?.image_edit,null],
+    ['Speech generation',configured?.speech_generation,null],['Transcription',configured?.audio_transcription,null],
+    ['Streaming',configured?.streaming,null],['Usage reporting',configured?.usage_reporting,null]
+  ] as const){
+    if(local!=null&&catalog!=null)common.push([label,local,catalog]);
+    else if(local!=null)localOnly.push([label,local]);
+    else if(catalog!=null)catalogOnly.push([label,catalog]);
+  }
+  if(common.length){
+    const table=node('table','cap-comparison');
+    const head=table.createTHead().insertRow(),body=table.createTBody();
+    for(const text of ['Capability','Configured','Catalog'])head.append(node('th','',text));
+    for(const [label,local,catalog] of common){
+      body.insertRow().append(node('th','',label),node('td','',display(local)),node('td','',display(catalog)));
+    }
+    sources.append(table);
+  }
+  if(catalogOnly.length)sources.append(node('h4','','Catalog declarations'),rows(catalogOnly));
+  if(levels?.length){
+    const options=node('div','cap-line');
+    options.append(node('small','','Catalog efforts · default '+(declared?.default_reasoning_level??'not specified')));
+    for(const level of levels)options.append(badge(level));
+    sources.append(options);
+  }
+  if(localOnly.length){
+    const settings=node('div','cap-settings');
+    for(const [label,value] of localOnly){
+      const item=node('span','cap-setting');
+      if(typeof value==='boolean')item.dataset.enabled=String(value);
+      item.append(node('span','',label),node('strong','',typeof value==='boolean'?value?'On':'Off':display(value)));
+      settings.append(item);
+    }
+    sources.append(node('h4','','Local configuration'),settings);
+  }
+  if(!common.length&&!localOnly.length&&!catalogOnly.length&&!levels?.length)
+    sources.append(note('Model ID only. No capability details were supplied.'));
+  else if(!configured)sources.append(note('Catalog declarations only. This model has no local mapping in the selected configuration.'));
   const summary=node('div','cap-line');
-  summary.append(badge(d.catalog.state),note('Last complete catalog · '+stamp(d.catalog.complete_at)));
+  summary.append(badge(d.catalog.state));
+  if(d.catalog.complete_at)summary.append(note('Last complete catalog · '+stamp(d.catalog.complete_at)));
   sources.append(summary);
   if(d.catalog.state==='unreadable')sources.append(note('Catalog sync incomplete. Declarations reflect the last complete catalog only.'));
-  sources.append(disclosure('Identity and configuration',rows([
-    ['Provider',d.provider],['Protocol',d.protocol],['Channel',d.channel],['Version',d.identity?revision:'Unverified · '+revision],
-    ['Mapping',d.mapping],['Configuration',d.config_id],['Configuration observed',stamp(d.configured_at??null)],
-    ['Catalog checked',stamp(d.catalog.checked_at)],['Image editing',d.configured?.image_edit],
-    ['Speech generation',d.configured?.speech_generation],['Transcription',d.configured?.audio_transcription],
-  ])));
+  const identity:[string,unknown][]=[
+    ['Model ID',d.alias],['Provider',d.provider],['Protocol',d.protocol],
+    ['Revision',d.identity?.version??'No verified revision for this model ID'],['Channel',d.channel],
+  ];
+  if(d.identity)identity.push(['Vendor',d.identity.vendor],['Canonical ID',d.identity.canonical_id]);
+  if(d.mapping)identity.push(['Mapping',d.mapping]);
+  if(d.config_id)identity.push(['Configuration',d.config_id]);
+  if(d.configured_at)identity.push(['Configuration observed',stamp(d.configured_at)]);
+  if(d.catalog.checked_at)identity.push(['Catalog checked',stamp(d.catalog.checked_at)]);
+  sources.append(disclosure('Identity and configuration',rows(identity)));
+
+  const observations:[string,unknown][]=[['Attempts',service.attempts],['Authorization',yes(d.authorization)]];
+  if(last)observations.push(['Last observation',readable(last.outcome)+' · '+stamp(last.observed_at)]);
+  if(service.last_success)observations.push(['Last success',stamp(service.last_success)]);
+  if(last?.valid_until)observations.push(['Valid until',stamp(last.valid_until)]);
+  if(service.input_tokens!==null)observations.push(['Reported input tokens',service.input_tokens]);
+  if(service.output_tokens!==null)observations.push(['Reported output tokens',service.output_tokens]);
+  if(service.last_latency_ms!==null)observations.push(['Latency',number(service.last_latency_ms)+' ms'+
+      (service.previous_latency_ms===null?'':' · previous '+number(service.previous_latency_ms)+' ms')]);
+  const info=group('Channel activity',rows(observations));
+  if(!service.attempts)info.append(note('No requests recorded for this model and channel in this project.'));
+  if(last&&service.current==='unconfirmed')info.append(note('The last result does not confirm current availability.'));
   el.append(sources,info);
   if(d.public.length){
     const refs=group('Public references');

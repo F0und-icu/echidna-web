@@ -9,6 +9,7 @@ import {Archive} from '../dist/server/storage/archive.js';
 import {startDemo,demoEvents} from '../dist/server/demo/project.js';
 import {Workbench} from '../dist/server/workbench.js';
 import {MissionControl} from '../dist/server/mission/controller.js';
+import {readCapabilities} from '../dist/server/http/capabilities.js';
 
 const binary=process.env.ECHIDNA_BIN;
 const selected=doc=>doc.current;
@@ -51,7 +52,16 @@ test('disconnected worker edits its current saved Session and resumed dispatch u
   assert.ok(disconnected.providers.some(provider=>provider.id==='shared-new'),'existing disconnected workers see new shared connections');
   const selection={revision:disconnected.revision,resourcesRevision:disconnected.resourcesRevision,provider:'shared-new',model:selected(disconnected).model,effort:'low'};
   await assert.rejects(command({action:'worker.configure',worker:'reader',selection}),/commander manages child Sessions/);
+  const target=()=>control.capabilityTarget('reader',current.session);
+  const before=target();
+  assert.equal(before.revision,currentDocument.revision);
   const saved=await command({action:'worker.configure',actor:'commander',worker:'reader',selection});
+  assert.equal(target().config,before.config);
+  assert.equal(target().revision,saved.revision);
+  assert.equal(control.capabilityTarget('reader',older.session).revision,historical.revision);
+  // Supply the exact two observations on opposite sides of the save, without timing the CLI.
+  const observations=[before,target()];
+  await assert.rejects(readCapabilities({},()=>observations.shift()),{statusCode:409});
   assert.equal(saved.provider,'shared-new');
   assert.equal(selected(saved).effort,'low');assert.notEqual(saved.revision,disconnected.revision);
   await assert.rejects(command({action:'worker.configure',actor:'commander',worker:'reader',selection}),/Settings changed/);

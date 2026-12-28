@@ -1050,11 +1050,16 @@ test('retained child output is scoped to the active session and the actual comma
   assert.equal(Buffer.byteLength(stdout.text),16*1024);
   lostFrame.mock.restore();
   assert.deepEqual(await (await get(path+'&check=1')).json(),report.scope);
-  assert.equal((await get('/api/terminals')).status,403);
+  assert.equal((await get('/api/terminals')).status,404);
+  assert.equal((await send('/api/terminals',{action:'create',name:'User shell'})).status,404);
+  const terminals='/api/agent-terminals?session='+session;
+  assert.deepEqual((await (await get(terminals)).json()).terminals,[]);
+  assert.equal((await send(terminals,{action:'write',input:'unexpected'})).status,404);
+  assert.equal((await get(terminals+'&after=-1')).status,400);
   const control=join(demo.project,'.echidna'),mode=(await stat(control)).mode;
   await chmod(control,0o777);
   try{
-    for(const response of [await get(path),await get(path+'&check=1'),await output({child:'1',preview:1})]){
+    for(const response of [await get(path),await get(path+'&check=1'),await get(terminals),await output({child:'1',preview:1})]){
       assert.equal(response.status,403);
       const text=await response.text();
       assert.ok(!text.includes(report.rows[1].evidence_ref)&&!text.includes('Review reminder'));

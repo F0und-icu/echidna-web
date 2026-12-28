@@ -6,11 +6,13 @@ import {BadRequest} from '../errors.js';
 import {MissionControl} from './controller.js';
 import {optionalText,text} from './input.js';
 import {commandChild} from '../storage/command-output.js';
+import {terminalSelection} from '../terminals/observations.js';
 import {configurationRoutes,payload} from '../http/configuration-routes.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {catalogRefresh} from '../cli/model-catalog.js';
 import {conversationRead} from '../http/conversation-query.js';
+import {readCapabilities} from '../http/capabilities.js';
 import {mediaQuery,serveMedia} from '../http/media.js';
 import {withImage} from '../http/image-upload.js';
 
@@ -56,6 +58,19 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     await withImage(request,data=>service(request).sendAttachment(text(request.query.worker,'a worker ID'),data.session,data.text,data.image).then(()=>{}));
     return {ok:true};
   });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/capabilities',request=>{
+    const {worker,session,...query}=request.query;
+    const id=text(worker,'a worker ID'),selected=text(session,'a Session ID'),control=service(request);
+    return readCapabilities(query,()=>control.capabilityTarget(id,selected));
+  });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/agent-terminals',request=>{
+    const worker=text(request.query.worker,'a worker ID'),session=text(request.query.session,'a Session ID');
+    return service(request).terminals(worker,session,terminalSelection(request.query));
+  });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/command-receipts',request=>{
+    const worker=text(request.query.worker,'a worker ID'),session=text(request.query.session,'a Session ID');
+    return request.query.check==='1'?service(request).outputScope(worker,session):service(request).commandHistory(worker,session);
+  });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/output',async(request,reply)=>{
     const query=request.query;
     const worker=text(query.worker,'a worker ID'),session=text(query.session,'a Session ID');
@@ -77,6 +92,7 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     return serveMedia(request,reply,file,query.blob===file.hash);
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/inspect',request=>{
+    if(request.query.summary==='1')return service(request).inspectSummary(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'));
     return service(request).inspect(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'),conversationRead(request.query));
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/wait',async(request,reply)=>{

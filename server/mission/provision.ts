@@ -35,10 +35,11 @@ export async function provision(root:string,binary:string,sourceConfig:string,in
       (input.persona?'\n\n## Specialist role\n'+input.persona:'');
     await writeFile(join(definition,'persona.md'),persona+'\n\nAssigned expertise: '+input.purpose+'\n');
     await writeFile(join(definition,'work.md'),await readFile(join(assets,'work.md')));
-    await writeFile(join(definition,'capability.md'),await readFile(join(assets,'capability.md')));
+    await writeFile(join(definition,'capability.md'),await readFile(join(assets,'operations.md')));
     await writeFile(join(definition,'methods.md'),input.methods??'Use direct evidence, scoped checks and concise sourced memory.\n');
     const tools=Object.fromEntries(['read_file','read_files','list_files','search_files','write_file','apply_patch',
       'run_command','run_commands','view_image','http_request','tool_search','memory_read','memory_write','inspect_project'].map(name=>[name,'direct']));
+    for(const name of ['start_pty','input_pty','poll_pty','resize_pty','stop_pty'])tools[name]='deferred';
     const config={schema_version:1,id:input.id,name:input.name,
       instructions:{persona_file:'persona.md',work_file:'work.md',method_files:['capability.md','methods.md']},
       context:{personal:'configured',project:'configured',memory:'agent'},tools,

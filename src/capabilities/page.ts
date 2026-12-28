@@ -1,5 +1,6 @@
 import type {CapabilitySnapshot,Change,Subject} from '../../shared/capabilities.js';
-import {acceptInspectorLink,api,watchScope} from '../api.js';
+import type {TerminalReport} from '../../shared/terminal.js';
+import {api,requireSameScope,watchScope} from '../api.js';
 import {at,icon,loadingPreview,node,readable,revealPaperContent,selectControl} from '../dom.js';
 import {badge,evidence,labels,profile,stamp,symbols} from './profile.js';
 
@@ -18,7 +19,12 @@ function errorNotice(cause:unknown,retry:()=>void){
 }
 function identity(s:Subject){
   switch(s.kind){
-    case 'model':return s.data.provider+' · '+(s.data.identity?s.data.identity.version:'Version unknown');
+    case 'model':{
+      const {provider,identity,declared,configured}=s.data;
+      if(identity)return provider+' · '+identity.version;
+      const context=configured?.context_window??declared?.context_window;
+      return [provider,context?context.toLocaleString()+' ctx':'',declared?.input_modalities?.map(readable).join(' + ')].filter(Boolean).join(' · ');
+    }
     case 'activity':return s.data.definition.condition+' · '+s.revision;
     case 'document':return s.subject_id.slice(9)+' · '+s.revision.slice(0,8);
   }
@@ -53,19 +59,23 @@ function historyItem(change:Change,open:()=>void){
   return el;
 }
 
-export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
-  acceptInspectorLink();
+export function setupCapabilities(root:HTMLElement,openTerminals:(history:boolean)=>void,target?:{worker:string;session:string}){
+  const read=(params:Record<string,string>={})=>{
+    const query=new URLSearchParams({...target,...params});
+    return api<CapabilitySnapshot>((target?'/api/missions/capabilities':'/api/capabilities')+(query.size?'?'+query:''));
+  };
   const stage=node('div','cap-stage'),header=node('header','cap-header'),info=node('div','cap-info');
   const toolbar=node('div','cap-toolbar'),content=node('div','cap-content');
   const profiles=button('Profiles',()=>void show(),'capabilities');
   const timeline=button('Changes',()=>void showChanges(),'timing');
   const refresh=button('Refresh',()=>void show(),'refresh');
-  const receipts=button('Receipts',openReceipts,'terminal');
-  receipts.hidden=true;
+  const runtime=button('Runtime',()=>void showRuntime(),'terminal');
+  const receipts=button('Receipts',()=>openTerminals(true),'archive');
+  receipts.hidden=runtime.hidden=true;
   let scopeCheck:(()=>void)|undefined;
   function stopChecking(){
     scopeCheck?.();
-    receipts.hidden=true;
+    receipts.hidden=runtime.hidden=true;
   }
   function unavailable(error:unknown){
     hide();content.append(errorNotice(error,()=>void show()));
@@ -79,14 +89,15 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
     command={subject:match[2],since:match[1]===undefined?undefined:Number(match[1])};
     at('.workspace-nav [data-view="capabilities"]').click();
   }
-  toolbar.append(profiles,timeline,receipts,refresh);
+  toolbar.append(profiles,timeline,runtime,receipts,refresh);
   header.append(info,toolbar);stage.append(header,content);root.append(stage);
   function context(data:CapabilitySnapshot){
     stopChecking();
-    receipts.hidden=data.command_resource?.scope_ref!==data.scope;
-    scopeCheck=watchScope('/api/capabilities/scope',data.operator_scope,unavailable);
+    receipts.hidden=runtime.hidden=data.command_resource?.scope_ref!==data.scope;
+    const check=target?'/api/missions/command-receipts?'+new URLSearchParams({...target,check:'1'}):'/api/capabilities/scope';
+    scopeCheck=watchScope(check,data.operator_scope,unavailable);
     const heading=node('div','cap-line');
-    heading.append(node('strong','','Snapshot '+data.generation),node('span','cap-local','Local index'));
+    heading.append(node('strong','','Snapshot '+data.generation),node('span','cap-local',target?'Worker project':'Local index'));
     const observed=node('span','cap-note','Updated '+stamp(data.as_of));
     observed.title='Evaluated '+stamp(data.evaluated_at)+' · Rule v'+data.rule_version+' · '+data.scope;
     info.replaceChildren(heading,observed);
@@ -107,6 +118,53 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
   function active(tab:HTMLButtonElement){
     profiles.setAttribute('aria-pressed',String(tab===profiles));
     timeline.setAttribute('aria-pressed',String(tab===timeline));
+    runtime.setAttribute('aria-pressed',String(tab===runtime));
+  }
+  async function showRuntime(){
+    if(!snapshot?.command_resource)return;
+    const ticket=++request,session=snapshot.command_resource.session_id;
+    active(runtime);
+    const query=new URLSearchParams({...target,session,view:'metadata'});
+    content.replaceChildren(loadingPreview('Reading Session resources…'));
+    try{
+      const report=await api<TerminalReport>((target?'/api/missions/':'/api/')+'agent-terminals?'+query);
+      if(ticket!==request)return;
+      if(report.session!==session)throw new Error('The selected Session changed.');
+      requireSameScope(report.scope,snapshot.operator_scope);
+      const {terminals,runtime:driver}=report;
+      const area=node('section','cap-runtime'),heading=node('header','cap-title'),identity=node('div');
+      const mode=driver?.taskSelection;
+      identity.append(node('p','cap-eyebrow',target?target.worker:'Chat'),node('h2','',driver?'Session resources':'Recorded resources'),
+        node('code','cap-note',session));
+      heading.append(identity,node('span','cap-badge',mode==null?'Context selection unconfirmed':
+        target?'Context selection · Per instruction':'Context selection · '+(mode?'On':'Off')));
+      const group=(title:string,symbol:string)=>{
+        const block=node('section','cap-resource'),line=node('h3','cap-line');
+        line.append(icon(symbol),title);
+        block.append(line);area.append(block);return block;
+      };
+      const row=(label:string,note:string,status:string)=>{
+        const item=node('div','cap-resource-item'),text=node('div');
+        text.append(node('strong','',label),node('p','cap-note',note));
+        item.append(text,badge(status));return item;
+      };
+      area.append(heading);
+      const ptys=group('Agent terminals','terminal');
+      for(const t of terminals){
+        const id=t.pid===null?t.id:'PID '+t.pid+' · '+t.id.slice(-9);
+        const link=t.parentId?' · Linked to '+t.parentId.slice(-9):'';
+        ptys.append(row(t.program,id+link+' · '+readable(t.source)+' · '+stamp(t.observedAt),t.state));
+      }
+      if(!terminals.length)ptys.append(node('p','cap-note','No terminals recorded in this Session.'));
+      ptys.append(button('View terminals',()=>openTerminals(false),'expand'));
+      const servers=group('MCP connections','grid');
+      if(!driver?.mcp)servers.append(node('p','cap-note','No current connection report.'));
+      else if(!driver.mcp.length)servers.append(node('p','cap-note','No MCP servers reported.'));
+      else for(const m of driver.mcp)servers.append(row(m.name,readable(m.scope)+' · '+m.transport+' · '+m.tools+' tools',
+        m.enabled?m.connection:'disabled'));
+      area.append(node('p','cap-note','Last reported for this Session. Refresh to check again. Opening this view starts no processes or connections.'));
+      content.replaceChildren(area);revealPaperContent(area);
+    }catch(error){if(ticket===request)unavailable(error);}
   }
   function showProfiles(){
     if(!snapshot)return;
@@ -160,9 +218,16 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
       for(const [key,item] of buttons)item.setAttribute('aria-pressed',String(key===selection));
       const title=node('header','cap-title'),copy=node('div'),line=node('div','cap-line');
       copy.append(node('p','cap-eyebrow',labels[s.kind]+'  /  '+identity(s)),node('h2','',s.display_name));
+      const status=badge(s.state);
+      if(s.kind==='model'){
+        status.prepend('Service · ');
+        const {attempts,last}=s.data.service;
+        const count=attempts?attempts.toLocaleString()+(attempts===1?' project request':' project requests'):'No project requests yet';
+        copy.append(node('p','cap-note',count+(last?' · Last result · '+readable(last.outcome)+' · '+stamp(last.observed_at):'')));
+      }
       const result=node('div','cap-result');
       const sources=button('Evidence',()=>void explain(),'path');
-      line.append(badge(s.state),sources);title.append(copy,line);
+      line.append(status,sources);title.append(copy,line);
       const render=()=>{
         request++;sources.querySelector('span')!.textContent='Evidence';sources.onclick=()=>void explain();
         result.replaceChildren(profile(s));
@@ -172,7 +237,7 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
         sources.querySelector('span')!.textContent='Profile';sources.onclick=render;
         result.replaceChildren(loadingPreview('Reading evidence…'));
         try{
-          const data=await api<CapabilitySnapshot>('/api/capabilities?subject='+encodeURIComponent(s.subject_id));
+          const data=await read({subject:s.subject_id});
           if(ticket!==request)return;
           if(data.stale){showStale(data);return;}
           if(data.scope!==snapshot!.scope||data.generation!==snapshot!.generation){
@@ -187,8 +252,10 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
         }
       };
       render();body.replaceChildren(title,result);revealPaperContent(result);
+      if(body.getBoundingClientRect().top<root.closest('[data-workspace-page]')!.getBoundingClientRect().top)body.scrollIntoView({block:'start'});
     }
-    if(subjects.length)choose(subjects.find(s=>s.subject_id===selection)??subjects[0]);
+    const configured=target&&subjects.find(s=>s.kind==='model'&&s.data.configured);
+    if(subjects.length)choose(subjects.find(s=>s.subject_id===selection)??configured??subjects[0]);
     else body.append(node('p','cap-note','No visible resources in this project.'));
   }
 
@@ -207,7 +274,7 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
     results.append(loadingPreview('Comparing snapshots…'));
     panel.append(form,results);content.replaceChildren(panel);
     try{
-      const data=await api<CapabilitySnapshot>('/api/capabilities?since='+input.value);
+      const data=await read({since:input.value});
       if(ticket!==request)return;
       if(data.stale){showStale(data);return;}
       context(data);
@@ -225,11 +292,16 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
     content.replaceChildren(loadingPreview('Reading the local index…'));
     info.replaceChildren();
     try{
-      const data=await api<CapabilitySnapshot>('/api/capabilities');
+      const data=await read();
       if(ticket!==request)return;
       if(data.stale){showStale(data);return;}
       if(snapshot&&snapshot.scope===data.scope&&data.generation>snapshot.generation)from=snapshot.generation;
       snapshot=data;
+      if(!command&&data.command_resource&&runtime.getAttribute('aria-pressed')==='true'){
+        context(data);
+        await showRuntime();
+        return;
+      }
       if(command){
         const {subject,since}=command;
         command=undefined;
@@ -244,6 +316,7 @@ export function setupCapabilities(root:HTMLElement,openReceipts:()=>void){
   }
   function hide(){
     stopChecking();
+    active(profiles);
     request++;snapshot=undefined;from=undefined;command=undefined;
     content.replaceChildren();info.replaceChildren();
   }

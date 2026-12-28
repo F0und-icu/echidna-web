@@ -18,10 +18,11 @@ export function providerSelection(config: TomlTable, provider: TomlTable): Compo
 }
 
 /** These omissions have explicit native Runtime defaults; applied input has passed native validation. */
-export function runtimeSettings(config: TomlTable): RuntimeSettings {
+export function runtimeSettings(config: TomlTable,commandMap:boolean): RuntimeSettings {
   const runtime=config.runtime===undefined?{}:configTable(config.runtime);
   return {model_request_limit_per_turn:(runtime.model_request_limit_per_turn??0) as number,
     auto_compact:(runtime.auto_compact??false) as boolean,
+    task_selection:!commandMap&&((runtime.task_selection??true) as boolean),
     compaction_reasoning_effort:(runtime.compaction_reasoning_effort??null) as string|null,
     task_selection_reasoning_effort:(runtime.task_selection_reasoning_effort??null) as string|null};
 }

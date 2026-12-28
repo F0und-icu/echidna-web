@@ -4,7 +4,7 @@ import type {InputRecovery,SessionStatus,Usage} from './workbench.js';
 export type WorkState = 'queued' | 'running' | 'awaiting_report' | 'review' | 'accepted' | 'failed' | 'cancelled' | 'unknown';
 export interface Mission {
   id:string; title:string; goal:string; acceptance:string[]; state:'active' | 'paused' | 'completed';
-  commander:string; parallelism:number; created:string; report:string | null; verification:{criterion:string;reports:string[]}[];
+  commander:string; parallelism:number; created:string; report:string | null; reportSession?:string; verification:{criterion:string;reports:string[]}[];
 }
 export interface Worker {
   id:string; name:string; purpose:string; commander:boolean; project:string; definition:string; config:string;
@@ -12,7 +12,7 @@ export interface Worker {
   defaultsSyncSession?:string;
 }
 export interface WorkItem {
-  input_modality?:'text'|'image'; min_context?:number;
+  input_modality?:'text'|'image'; min_context?:number; task_selection?:boolean;
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
   dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
   state:WorkState; dispatched:boolean; blocker:string|null; created:string;
@@ -30,7 +30,7 @@ export interface Attempt {
   checkpoint?:{due:string;notified?:string;receipt?:ToolObservation};
   sources?:{report:string;path:string;hash:string}[];
 }
-export interface AttemptConfiguration {time:string;revision:string;path:string;model:string;effort:string|null;vision:string|null;visionEffort:string|null}
+export interface AttemptConfiguration {time:string;revision:string;path:string;model:string;effort:string|null;vision:string|null;visionEffort:string|null;task_selection?:boolean}
 export interface Evidence {path:string; hash:string; bytes:number; snapshot:string}
 export interface Report {
   id:string; attempt:string; summary:string; checks:{criterion:string; result:string; evidence:string[]}[];
@@ -52,6 +52,7 @@ export interface InboxMessage {
   id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string;
   graph?:{mission:string;item:string;outcome?:'claimed'|'unclaimed'|'interrupted';resolution?:string};
   awaitingReport?:string;
+  task_selection?:boolean;
   continuation?:{attempt:string;session:string;ended:string|null;turn:number;resolution?:string};
   checkpoint?:string;
   cancelReason?:string;

@@ -23,6 +23,7 @@ export interface VisionSelection {
 export interface RuntimeSettings {
   model_request_limit_per_turn: number;
   auto_compact: boolean;
+  task_selection: boolean;
   compaction_reasoning_effort: string | null;
   task_selection_reasoning_effort: string | null;
 }
@@ -35,6 +36,7 @@ export interface AppliedConfiguration {
 }
 export interface ConfigurationUpdate {
   revision: string;
+  taskSelection?: boolean;
   status: 'saved' | 'queued' | 'applying' | 'applied' | 'rejected' | 'failed' | 'pending_reopen';
   message: string;
 }

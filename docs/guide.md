@@ -29,7 +29,11 @@ ECHIDNA_BIN="$PWD/../echidna-agent/target/debug/echidna" npm run demo:capabiliti
 
 日常使用时从工作区、快捷搜索或普通对话框进入。可输入 `/capabilities`、`/capabilities document:A-017` 或 `/capabilities --since 2`。这些操作在本地打开只读视图，不把证据副本放进对话。刷新只读取本地状态，服务观测会按时间失效。
 
-真实项目请打开启动终端打印的 **Capabilities** 或 **Terminal** 完整链接。两者共用当前本地工作台的私有片段。浏览器读入当前标签页后从地址栏移除。请勿分享该链接，重启后使用新链接。工作台的普通地址仍按原有单用户本机方式使用。合成演示可查阅画像和回执，不能创建用户终端。
+真实项目直接从普通工作台打开 **Capabilities** 或 **Terminal**。本机工作台面向单人使用，能访问该本机地址的进程也能使用这些功能。合成演示也可以查阅画像和回执。
+
+在 **Command Map** 选中主控或子会话后，打开 **Capabilities** 查看该会话的配置及所属工作项目的目录与渠道观测。运行中的会话使用已生效的配置，离线会话读取保存的配置。相同工作项目下多次轮换的会话共享项目统计。目录中的模型 ID 与经过核实的服务端修订号分开显示。只有两边都提供的字段才并排比较，其余能力按目录声明和本地配置分组。实际可用性仍以有时效的服务观测为准。
+
+**Terminal → Agent terminals** 只展示当前会话中的 Agent 终端。在会话树中切换即可分别查看主控、子会话与历史记录。**Command history** 展示同一会话里的一次性命令。查看 Command Map 不会切换普通 Chat，也不会连接或操作其他会话的进程。
 
 `GET /api/capabilities` 仅接受可选的 `subject` 与 `since`，项目和配置由当前工作台确定。原生端统一生成总览、证据和差异。单独的原件核验与质量样本来自可信本地导出，没有导出时仍可查看模型与服务观测。详见[原生查询与来源格式](https://github.com/F0und-icu/echidna-agent/blob/feature/capability-ledger-v2/guides/capabilities.md)。
 
@@ -205,6 +209,10 @@ If a child’s default configuration cannot be synchronized, its error remains v
 <a id="command-map"></a>
 
 ## Command Map
+
+主控可以直接用 `worker_create`、`model_apply`、`task_launch` 建立第一批工作。子会话用 `task_claim` 原子认领，完成后单独提交 `report_submit`。主控按验收条件审核后，可以用 `task_advance` 把已接受的证据作为下一层任务的依赖。需要检查进程或用量时，在控制 CLI 使用 `inspect --summary --worker ID --session ID`，无需读取完整对话。
+
+确认所有验收条件后，主控单独调用 `mission_finish`，将最终答复写入 `report`。服务端检查每项证据并确认完成后，本轮直接结束。任务概览显示最终报告，原生提交报告的主控会话也可在 **Results** 中查看。已有任务继续按其保存的配置运行。
 
 [Task map](readme/command-map.png) · [Main conversation](command-main-session.png) · [Child Session](command-sessions.png) · [Results](command-results.png) · [Memory](command-memory.png) · [Command output](command-output.png) · [Sent prompts](command-requests.png) · [Scoped pages](command-navigation.png) · [Mobile](command-mobile.png)
 
@@ -577,27 +585,31 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 
 ![实际会话中选择任务上下文时的进度提示](task-selection.gif)
 
-### 命令历史和用户终端
+### 命令历史和 Agent 终端
+
+Chat 输入框右侧的 **Context** 开关决定是否额外请求模型选择相关历史。每个 Chat 单独保存，默认开启。忙碌时显示排队状态，当前回合结束并收到原生确认后生效。关闭后仍保留当前任务、可验证的历史和必要约束。上下文预算和压缩继续生效，运行中的终端不会关闭。
+
+Command Map 由主控逐条决定。任务目标清晰或延续当前工作时默认用本地上下文。需要从多段历史中辨别相关工作时，主控可以在 `task_launch`、`task_advance` 的单个任务、`task.create` 或给子会话的普通 `worker.send` 指令上指定 `task_selection: true`。每条新指令独立选择，无需改写子会话配置。任务的 **Execution details** 显示派工和后续指令的选择。主控的审核通知和规划提醒默认使用本地上下文。
+
+**Capabilities → Runtime** 显示该会话最近上报的终端、MCP 连接、工具数量和上下文选择方式。此页不探测服务器或保存终端原始输出。打开 **View terminals** 可查看输出。Profiles 另外列出有记录的模型、文档和活动。
+
+Unix 上，Agent 可用 `start_pty({"argv":["sh","debug.sh"],"script_terminal":true})` 启动脚本。脚本内可执行一次 `"$ECHIDNA_BIN" terminal -- python3 -m pdb example.py`，相关文件应包含在启动时声明的资源中。调试器在原启动目录获得独立终端，仍由同一会话的 Agent 控制。工作台收到观测后自动分屏，窄屏上下排列。**Split view** 可收起或并排查看两个窗口。启动入口不能接管外部 Terminal。
+
+如果 Chat 已排队更新 Agent 指令，仍有活动的终端或后台作业时可以继续发消息。进程结束后，工作台在下一个正常的空闲边界应用更新。失败或被拒绝的更新保留原有提示。
 
 请配套使用两个仓库的 `feature/command-receipts-terminals` 分支。打开 **Terminal → Command history**，或在有当前会话时从 **Capabilities → Receipts** 进入。命令历史与 `echidna session commands SESSION_ID --json` 共用版本 2 的原生查询。展开记录可查看证据范围、来源、保存时间和每个流最多 16 KiB 的预览。刷新会重查当前会话的权限，旧画像不提供访问权。
 
 **Call returned** 只表示调用已返回。退出码 0、信号终止、等待超时、未启动和没有结果各有独立标记。成功退出和输出截断可以同时出现。缺少回执或保存失败时不根据输出文字补全结果。切回历史记录和 **Resume** 都不会再次执行命令。
 
-在 macOS 或 Linux 上，用本机 **Terminal** 链接打开 **User terminals**。交互终端与 Chat 中运行的命令各自独立。
+调试时，可以在对话中要求 Agent “在同一个 Python 调试器里暂停，保留断点和变量，等下一个回合继续”。打开 **Terminal → Agent terminals** 查看当前会话的程序、PID、终端标识、启动目录、输出和最近观测时间。没有交互程序时，点 **View command history** 查阅普通命令。
 
-| 操作 | 效果 |
-| --- | --- |
-| **New terminal** | 在当前项目启动独立 Shell。旧进程、未提交输入和环境修改不会带入。 |
-| **Return** | 核对名称、所有者、资源短 ID 和最近确认时间后，回到存活的原终端。另一个标签页先前持有的输入权同时失效。 |
-| **Interrupt** 或聚焦终端时按 Ctrl+C | 将中断字符交给当前前台程序。Chat 的 **Stop** 只作用于当前回合。两种操作都不会撤销文件改动。 |
-| **Close** | 确认后关闭选中的 Shell，未保存的状态可能丢失。可取消并保留草稿。已经派生的其他进程可能仍在运行。 |
-| **View record** 和 **Start fresh** | 查看退出时的只读预览，或另开一个新进程。新进程不会恢复原进程内存。 |
+Agent 通过 `tool_search` 搜索 `pty`，用 `list_ptys` 找到本会话仍在运行的进程，再用原来的 `pty_session_id` 读取和输入。只有需要新进程时才使用 `start_pty`。输入、调整终端尺寸和停止程序都由 Agent 的原生工具完成。浏览器只读，可以滚动、回到最新输出、展开查看。切换标签、缩放页面或暂时切到另一个会话都不会改变调试现场。
 
-切换页面、关闭标签页或长时间没有输出都不会自动关闭用户终端。**Shell live** 来自原生端最近对直接进程的确认。提示符和最后输出时间无法证明应用是否在等待输入。缺少新的确认时显示 **Unconfirmed**。
+**Running** 表示原生进程仍在运行，不能据此判断它是否正在等输入。Chat 的 **Stop** 只停止当次回合，后台程序和文件改动可能保留。直接进程退出后，Agent 可用 `poll_pty` 取得最终结果。工作台失去连接后只展示已有记录，缺少最终结果时标注 **Unconfirmed**。历史和 **Resume** 无法恢复已经结束的进程内存。
 
-同一本地用户主目录下每个项目最多同时开启 2 个终端。全部工作台共用 4 个名额，启动时的临时目录不影响计数。达到上限时可回到已有终端或明确关闭一个。工作台和直接 Shell 的常驻内存与输出缓存分列。活动终端最多缓存最近 256 KiB。退出后只在当前工作台进程内保留最近 8 份记录，每份最多 16 KiB，截断会标注。按键和完整环境不会写入能力索引。程序自行回显的文字可能出现在预览中。前台程序长时间不接收输入时，队列满后会明确拒绝新输入。请核对原终端后再继续，工作台不会自动补发。
+Command Map 的同一工作会话可以保留调试进程，提交当前结果后再认领下一项任务。调试器的断点和变量留在原进程里，接续任务需要交给同一会话。其他节点只能使用自己的终端。
 
-停止或重启工作台会结束其管理的终端并清除内存记录。更换或回退版本前请先保存工作。命令历史来自原项目的会话记录，停用新界面无需重写旧日志。浏览器的终端渲染使用本地打包的 xterm.js 6.0.0 和 FitAddon 0.11.0，随资源提供 MIT 许可。
+实时预览最多取最近 32 KiB。历史预览来自已保存的轮询内容或校验过的输出前缀，截断会标注。原生运行时结束后，未保存的输出可能不再可见。界面使用本地打包的 xterm.js 6.0.0 和 FitAddon 0.11.0，随资源提供 MIT 许可。
 
 <a id="recovery"></a>
 
@@ -637,7 +649,7 @@ npm test
 npm run test:browser -- --binary "$ECHIDNA_BIN"
 ```
 
-仅验收终端和回执时，使用 `npm run test:browser -- --suite terminal --binary "$ECHIDNA_BIN"`。该用例在独立临时项目中运行本机 Shell 和 Python 3 调试器，通过回环测试服务产生示例命令记录。
+仅验收终端和回执时，使用 `npm run test:browser -- --suite terminal --binary "$ECHIDNA_BIN"`。该用例使用本地回环服务模拟模型请求，原生 Agent 工具启动真实的 Python 3 调试器，跨回合核对 PID、变量、断点和会话隔离。
 
 仅运行媒体展示、下载错误状态、桌面/手机布局与音频持续播放专项：
 

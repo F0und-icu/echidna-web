@@ -9,6 +9,7 @@ import {at, icon, loadingPreview, node, revealPaperContent, waitMark} from '../d
 import {setupModelPicker} from './model-picker.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
+import {contextSwitch} from './context-switch.js';
 import {setupAttachment} from './attachment.js';
 import {acceptsDraft,setupRecovery} from './recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
@@ -24,7 +25,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     <div class="selection-track" role="progressbar" aria-labelledby="selection-label"></div></div>
     <form class="composer"><div class="image-draft" hidden><img alt=""><span></span><button type="button" class="remove-image" aria-label="Remove image" title="Remove image">×</button></div>
     <input type="file" id="image-file" accept="image/png,image/jpeg" hidden>
-    <textarea id="message-text" rows="1" aria-label="Message Echidna" placeholder="Message Echidna…" disabled></textarea>
+    <div class="composer-draft"><textarea id="message-text" rows="1" aria-label="Message Echidna" placeholder="Message Echidna…" disabled></textarea></div>
     <div class="composer-row"><button type="button" class="attach-image" aria-label="Attach image" title="Attach image" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m8 14 7.5-7.5a2.1 2.1 0 0 1 3 3L9.7 18.3a4 4 0 0 1-5.7-5.6L13 3.8a5.6 5.6 0 0 1 8 7.9l-9 9"/></svg></button>
     <div class="composer-options" hidden>
       <button type="button" class="composer-option" data-role="text" aria-label="Text model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Text</span><span class="composer-option-detail"></span></button>
@@ -48,7 +49,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const stop=node('button','stop-turn');
   stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','Stop this task');
-  stop.title='Stop this turn only. Direct command processes may be interrupted. User terminals are separate. Background processes and file changes may remain.';
+  stop.title='Stop this turn only. Direct commands may be interrupted. Agent terminals, background jobs and file changes can remain.';
   send.before(stop);
   stop.onclick=async()=>{
     busy(true);
@@ -61,6 +62,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     audio:()=>!!state?.media?.transcription.provider,changed:controls,error:showError});
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
+  const selection=contextSwitch(refresh,showError);
+  input.after(selection.button);
   options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
@@ -213,6 +216,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     stop.hidden=!send.hidden;
     stop.disabled=input.disabled;
     model.disabled = vision.disabled = input.disabled || saving || previewSession!==null;
+    if(state)selection.update(previewSession===null?state.session:null,state.taskSelection,state.configurationUpdate,model.disabled||!!state.recovery);
     for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=model.disabled;
     options.hidden=!state?.composer;
     options.toggleAttribute('data-preview',previewSession!==null);
@@ -246,6 +250,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       view.source=source;
       timing.update(next.timings);
       options.hidden = !next.composer;
+      selection.update(next.session,next.taskSelection,next.configurationUpdate,model.disabled||!!next.recovery);
       if (next.composer) {
         renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
         mediaLabelsUpdate(options,next.media);
@@ -265,7 +270,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
         return;
       }
       const cached=views.get(session);
-      previewSession=session;picker.close();
+      previewSession=session;picker.close();selection.button.hidden=true;
       const next=cached??createView(session);
       showView(next);timing.update(undefined);
       if(!cached){

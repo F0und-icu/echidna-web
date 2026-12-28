@@ -22,8 +22,9 @@ import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {conversationRead} from './conversation-query.js';
 import {mediaQuery,serveMedia} from './media.js';
-import {terminalRoutes} from '../terminals/routes.js';
-import {AccessLost,operatorScope} from '../storage/operator-scope.js';
+import {terminalSelection} from '../terminals/observations.js';
+import {readCapabilities} from './capabilities.js';
+import {operatorScope} from '../storage/operator-scope.js';
 
 const headers = {
   'Cache-Control':'no-store',
@@ -63,7 +64,7 @@ function staticFiles(app: FastifyInstance) {
     app.get('/' + file, (request, reply) => reply.type(types[extname(file)]).send(createReadStream(join(root, file))));
   }
   for (const page of ['/', '/billing', '/capabilities', '/configuration', '/guidance', '/missions','/terminal',
-    ...['conversation','sessions','requests','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
+    ...['conversation','sessions','requests','capabilities','terminal','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
     app.get(page, (request, reply) => reply.type('text/html').send(createReadStream(join(root, 'index.html'))));
   }
 }
@@ -78,14 +79,11 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   let workbench=initial;
   const app = Fastify({logger:false, bodyLimit:bufferLimits.MAX_STRING_LENGTH});
   localBrowser(app);
-  // Loopback alone cannot distinguish local accounts. Only the launching
-  // browser gets the private inspector link. Demo projects are synthetic.
-  const inspectorKey=initial.demo?null:randomUUID();
   let resetting=false,writes=0,resetToken=randomUUID();
   app.addHook('preHandler',async(request,reply)=>{
     if(!request.routeOptions.url?.startsWith('/api/'))return;
     if(resetting)throw new Conflict('Project reset is in progress.');
-    if((request.method==='POST'||request.method==='PUT')&&request.routeOptions.url!=='/api/project/reset'&&request.routeOptions.url!=='/api/terminals') {
+    if((request.method==='POST'||request.method==='PUT')&&request.routeOptions.url!=='/api/project/reset') {
       writes++;
       reply.raw.once('close',()=>{writes--;});
     }
@@ -95,7 +93,6 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
     reply.code(error.statusCode ?? 500).send({error:error.message});
   });
   staticFiles(app);
-  terminalRoutes(app,initial.runtime.project,initial.runtime.binary,inspectorKey);
   app.addHook('onListen',async()=>{
     const address=app.server.address();
     if(address&&typeof address!=='string')workbench.agentReloadUrl='http://127.0.0.1:'+address.port+'/api/agent/reload';
@@ -103,35 +100,18 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   const shutdown = new AbortController();
   const missions=missionRoutes(app,()=>workbench,shutdown.signal,commandMap);
   configurationRoutes(app,'/api',()=>chats.current,shutdown.signal);
-  function capabilityScope(key:unknown){
-    if(inspectorKey&&key!==inspectorKey)
-      throw Object.assign(new Error('Use the private workspace link printed at startup to view Capabilities.'),{statusCode:403});
-    return operatorScope(chats.current.runtime.project);
+  function chatTarget(){
+    const {runtime}=chats.current;
+    return {project:runtime.project,session:runtime.session,binary:runtime.binary,config:runtime.capabilityConfig};
   }
-  app.get('/api/capabilities/scope',async request=>capabilityScope(request.headers['x-echidna-inspector']));
+  app.get('/api/capabilities/scope',async()=>{
+    const {project,session}=chatTarget();
+    return operatorScope(project,session??undefined);
+  });
   app.get<Query>('/api/capabilities',async request=>{
-    const scope=capabilityScope(request.headers['x-echidna-inspector']);
-    const {subject,since}=request.query;
-    if(Object.keys(request.query).some(key=>key!=='subject'&&key!=='since')
-      || (subject!==undefined && (typeof subject!=='string'||!/^(model|document|activity):[^\x00-\x1f]+$/.test(subject)))
-      || (since!==undefined && (typeof since!=='string'||!/^\d+$/.test(since)||Number(since)>4294967295)))
-      throw new BadRequest('Expected a visible subject and an optional snapshot generation.');
-    const {runtime}=chats.current,session=runtime.session;
-    const config=runtime.capabilityConfig;
-    const args=['capabilities'];
-    if(subject!==undefined)args.push('--subject='+subject);
-    if(since!==undefined)args.push('--since='+since);
-    const snapshot=await jsonCommand(runtime.binary,runtime.project,config,args);
-    if(runtime!==chats.current.runtime||session!==runtime.session||config!==runtime.capabilityConfig||resetting)
-      throw new Conflict('The current workspace changed. Read the new snapshot.');
-    if(snapshot.schema_version!==1||!Array.isArray(snapshot.subjects))
-      throw new Error('Expected an Echidna capabilities v1 snapshot.');
-    operatorScope(runtime.project,undefined,scope);
-    if(scope.id!==snapshot.scope)throw new AccessLost();
-    // Only a locator. The target checks its own current visibility and uses
-    // the original observations, independent of this snapshot's generation.
-    return {...snapshot,operator_scope:scope,command_resource:session&&!snapshot.stale?
-      {session_id:session,scope_ref:scope.id,schema_revision:2}:null};
+    const snapshot=await readCapabilities(request.query,chatTarget);
+    if(resetting)throw new Conflict('The current workspace changed. Read the new snapshot.');
+    return snapshot;
   });
   app.get<Query>('/api/media',async(request,reply)=>{
     const session=mediaQuery(first(request.query.session));
@@ -274,6 +254,12 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
     if(source!==chats.current||resetting)throw new Conflict('The active Session changed.');
     return result??reply.code(404).send({error:'No retained output record for this command.'});
   });
+  app.get<Query>('/api/agent-terminals', async request => {
+    const source=chats.current;
+    const report=await source.terminals(first(request.query.session),terminalSelection(request.query));
+    if(source!==chats.current||resetting)throw new Conflict('The active Session changed.');
+    return report;
+  });
   app.get<Query>('/api/command-receipts', async request => {
     const source=chats.current;
     const report=await source.commandHistory(first(request.query.session),request.query.check==='1');
@@ -286,5 +272,5 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
     if (typeof text !== 'string' || typeof revision !== 'string') throw new BadRequest('Expected Markdown text and its document revision.');
     return chats.current.document(memoryScope(scope), {session,text,revision}, memoryPath(path));
   });
-  return Object.assign(app,{launchFragment:inspectorKey?'#inspector='+inspectorKey:''});
+  return app;
 }

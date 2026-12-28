@@ -68,7 +68,7 @@ export function advanceSources(data:MissionData,mission:Mission,reports:string[]
   });
 }
 
-export const nextInstruction='If all criteria are verified, call mission.finish. Otherwise test the next distinct idea via control CLI task.advance with mission, reports, reason and tasks (task.create fields without mission or dependencies). Merge relevant findings. For a side branch use stop (excluded, resolved or blocked) instead of tasks. Leave work running, finish, or name the blocker.';
+export const nextInstruction='If all criteria are verified, make one standalone mission_finish call with the final answer and exact report mappings. Otherwise use task_advance to publish the next distinct check from accepted reports. For a side branch use control CLI task.advance with stop (excluded, resolved or blocked). Yield after dispatch, finish, or name the blocker.';
 
 export function planNotice(data:MissionData,ids:string[]) {
   const findings=ids.map(report=>{

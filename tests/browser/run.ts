@@ -169,7 +169,7 @@ try {
 
 if(!values.suite||values.suite==='terminal'){
   await terminalChecks(executablePath,values.binary?resolve(values.binary):process.env.ECHIDNA_BIN??'echidna',values.screenshots);
-  console.log('Passed local terminal ownership, desktop/mobile history and project visibility checks.');
+  console.log('Passed Agent debugger continuity, Session isolation, desktop/mobile history and project visibility checks.');
 }
 if(!values.suite||values.suite==='capabilities')await run('capabilities');
 if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','capabilities','terminal'].includes(values.suite??''))await run('lifecycle');

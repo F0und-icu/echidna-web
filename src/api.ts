@@ -1,24 +1,10 @@
 import type {OperatorScope} from '../shared/capabilities.js';
 
-// The private launch fragment stays in this tab and is never part of a
-// request URL, navigation history entry or a model request.
-const inspectorKey='echidna.inspector';
-export function acceptInspectorLink(){
-  if(location.hash.startsWith('#inspector=')){
-    sessionStorage.setItem(inspectorKey,location.hash.slice('#inspector='.length));
-    history.replaceState(history.state,'',location.pathname+location.search);
-  }
-}
-
 export async function request(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<Response> {
   const init: RequestInit = {method, cache:'no-store', signal};
-  if(path==='/api/capabilities'||path.startsWith('/api/capabilities?')||path==='/api/capabilities/scope'||path==='/api/terminals'){
-    const key=sessionStorage.getItem(inspectorKey);
-    if(key)init.headers={'X-Echidna-Inspector':key};
-  }
   if (data instanceof FormData) init.body = data;
   else if (data !== undefined) {
-    init.headers = {...init.headers,'Content-Type':'application/json'};
+    init.headers = {'Content-Type':'application/json'};
     init.body = JSON.stringify(data);
   }
   const response = await fetch(path, init);

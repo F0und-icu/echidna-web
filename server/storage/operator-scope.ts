@@ -7,7 +7,7 @@ import {sessionEventFile} from './session-events.js';
 
 export class AccessLost extends Error {
   readonly statusCode=403;
-  constructor(cause?:unknown) {super('The workspace is no longer readable. Reopen it from the local launch link.', {cause});}
+  constructor(cause?:unknown) {super('The workspace is no longer readable. Check the project and Session, then reopen the workspace.', {cause});}
 }
 
 export function fileIdentity(fd:number) {

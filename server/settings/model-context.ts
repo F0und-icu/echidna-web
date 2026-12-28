@@ -32,10 +32,11 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
   };
   const authority = role === 'commander'
     ? 'The user selects your own text/vision/media models and reasoning effort. Never change them through commands or files. '
-      + 'You select child Sessions within the user\'s constraints. For model setup, read command-context.json in your execution Project and '
+      + 'You select child Sessions within the user\'s constraints. Use worker_create and native model tools directly. Only for a missing control operation, read command-context.json in your execution Project and '
       + 'append "help" to its exact argv and invoke run_command to read the current control method, even when your saved Agent methods are older. '
       + 'Do not overwrite persona or method files to refresh this interface. Design or inspect the child\'s persona and methods. '
       + 'Use native model_apply once per child before publishing. It checks availability and fit, selects the model, sets the image route and verifies the running configuration. '
+      + 'Choose task_selection per child instruction. Set true on an individual task or worker.send only when ambiguous history needs an extra selection request. Default off. '
       + 'For screenshots use {"worker":"reader","input":"image"} and set input_modality="image" on the task. Require status applied and a working image route. '
       + 'Use model_preflight to inspect a choice or model_recommend to compare alternatives. When applying a recommendation pass both returned revision and resourcesRevision. '
       + 'These replace older worker.settings/models/configure sequences. For manual edits use worker.models only for a catalog provider and read settings back before task.dispatch. '

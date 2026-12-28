@@ -80,7 +80,7 @@ test('capability inspector uses the native offline view, audit attempts and chan
   assert.equal(subject(await read(''),'document:A-017').state,'confirmed');
 });
 
-test('a private project requires its own launch link and reads only the applied configuration',options,async t=>{
+test('a local project opens directly and reads only the applied configuration',options,async t=>{
   const demo=await startDemo(binary);
   const archive=new Archive(join(demo.root,'display','display.sqlite3'));
   const bench=new Workbench(binary,demo.project,demo.config,archive);
@@ -90,21 +90,10 @@ test('a private project requires its own launch link and reads only the applied 
   await bench.switch(null);
   const address=await app.listen({host:'127.0.0.1',port:0});
   const url=address+'/api/capabilities';
-  const key=new URLSearchParams(app.launchFragment.slice(1)).get('inspector');
-  assert.ok(key);
-  for(const suffix of ['','?since=0','?subject=document:A-017']){
-    for(const headers of [{},{'X-Echidna-Inspector':'another-instance'}]){
-      const denied=await fetch(url+suffix,{headers});
-      assert.equal(denied.status,403);
-      assert.doesNotMatch(await denied.text(),/fixture-text|subject_id|evidence|scope|generation|A-017/);
-    }
-  }
   const read=async()=>{
-    const res=await fetch(url,{headers:{'X-Echidna-Inspector':key}});
+    const res=await fetch(url);
     assert.equal(res.status,200);
-    const view=await res.json();
-    assert.ok(!JSON.stringify(view).includes(key));
-    return view;
+    return res.json();
   };
   const original=await read();
   const runtime=bench.runtime;

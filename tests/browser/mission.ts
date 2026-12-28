@@ -59,6 +59,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.locator('.mission-task[data-state=accepted]').nth(1).waitFor({timeout:90000});
   await page.getByText('Final mission report',{exact:true}).waitFor({state:'attached'});
   await page.locator('.mission-session-status[data-state=ready]').waitFor();
+  assert.equal(await page.locator('.mission-model-controls .context-switch').count(),0,'Only the commander chooses per instruction.');
   const readerHeight=(await page.locator('[data-mission-window=reader]').boundingBox())!.height;
   const transcriptHeight=(await page.locator('.mission-transcript').boundingBox())!.height;
   assert.ok(transcriptHeight>=readerHeight*.6,'the normal Session reader devotes most of its height to conversation output');
@@ -384,6 +385,11 @@ export async function missionChecks(page:Page,screenshots?:string) {
   assert.deepEqual(await modelPicker.getByRole('group',{name:'Reasoning effort',exact:true}).getByRole('button').allTextContents(),['Provider default','Low','High','Max']);
   assert.equal(await modelPicker.getByRole('button',{name:/^(Apply|Cancel)$/}).count(),0);
   const effort=await modelPicker.getByRole('button',{name:'Low',exact:true}).getAttribute('aria-pressed')==='true'?'High':'Low';
+  const inspector=await page.context().newPage();
+  await inspector.goto((await page.locator('#mission-navigation [data-mission-view=capabilities]').getAttribute('href'))!);
+  const profile=inspector.locator('.mission-capabilities .cap-highlights');
+  await profile.waitFor();
+  assert.ok(!(await profile.innerText()).includes(effort.toLowerCase()));
   const pendingSelection=await holdCommand('worker.configure');
   const changedResponse=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/command'&&r.request().postDataJSON().action==='worker.configure');
   await modelPicker.getByRole('button',{name:effort,exact:true}).click();
@@ -396,6 +402,8 @@ export async function missionChecks(page:Page,screenshots?:string) {
   assert.ok(changed.ok(),await changed.text());
   const selection:ComposerSettings=await changed.json();
   assert.equal(selection.current.effort,effort.toLowerCase());
+  await profile.getByText(effort.toLowerCase(),{exact:true}).waitFor();
+  await inspector.close();
   await modelPicker.waitFor({state:'hidden'});
   assert.equal(await input.inputValue(),'Keep this main Session draft.','model edits retain the main Session draft');
   await visionButton.click();

@@ -1,35 +1,28 @@
-export interface OperatorTerminal {
+import type {OperatorScope} from './capabilities.js';
+import type {McpConnection,McpScope} from './settings.js';
+
+export interface AgentTerminal {
   id:string;
-  name:string;
-  owner:string;
-  project:string;
-  scope_ref:string;
-  shell:string;
-  reserved:boolean;
-  pid:number | null;
-  state:'opening'|'live'|'closing'|'exited'|'unconfirmed';
-  observedAt:string | null;
-  outputAt:string | null;
-  cachedBytes:number;
-  trimmed:boolean;
-  exitCode:number | null;
-  signal:string | null;
-  error?:string;
+  parentId?:string;
+  program:string;
+  cwd:string;
+  pid:number|null;
+  source:'runtime'|'history';
+  state:'running'|'stopping'|'completed'|'failed'|'cancelled'|'unconfirmed';
+  observedAt:string;
+  exitCode:number|null;
+  reason:string|null;
+  readError:string|null;
+  bytes:number;
+  truncated:boolean;
 }
-export interface TerminalInventory {
-  project:string;
-  scope_ref:string;
-  source:'native_pty';
-  projectFree:number;
-  globalFree:number;
-  workbenchBytes:number;
-  shells:Record<string,number>;
-  terminals:OperatorTerminal[];
-}
-export interface TerminalConnection {id:string; lease:string}
-export interface TerminalScreen {
-  terminal:OperatorTerminal;
-  start:number;
-  next:number;
-  data:string;
+
+export interface TerminalPreview {id:string;start:number;next:number;data:string}
+export interface TerminalReport {
+  session:string;
+  scope:OperatorScope;
+  terminals:AgentTerminal[];
+  preview:TerminalPreview|null;
+  companion?:TerminalPreview;
+  runtime?:{taskSelection:boolean|null;mcp?:(McpConnection & {scope:McpScope})[]};
 }

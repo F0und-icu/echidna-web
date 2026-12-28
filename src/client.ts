@@ -54,9 +54,9 @@ manageSessions.append(icon('archive'));manageSessions.onclick=()=>void sessionMa
 const billingPage = at('#billing-page');
 const capabilityPage=at('#capabilities-page');
 const terminals=setupTerminalPage(at('#terminal-page'));
-const capabilities=setupCapabilities(capabilityPage,()=>{
+const capabilities=setupCapabilities(capabilityPage,history=>{
   at('.workspace-nav [data-view="terminal"]').click();
-  terminals.history();
+  terminals.select(history);
 });
 const configurationPage = at('#configuration-page'), workspacePanels = at('#workspace-panels');
 const configuration = setupConfiguration(configurationPage);

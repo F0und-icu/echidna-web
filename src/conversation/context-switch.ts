@@ -1,0 +1,48 @@
+import type {ConfigurationUpdate} from '../../shared/composer.js';
+import type {SessionSettingsDoc} from '../../shared/settings.js';
+import {api} from '../api.js';
+import {node} from '../dom.js';
+
+export function contextSwitch(refresh:()=>Promise<void>,onError:(error:Error)=>void) {
+  const button=node('button','context-switch');
+  button.type='button';
+  button.hidden=true;
+  button.setAttribute('role','switch');
+  button.setAttribute('aria-label','Context selection');
+  const detail=node('span','context-state');
+  button.append(node('span','','Context'),node('span','context-track'),detail);
+  let saving=false;
+  function update(session:string|null,enabled:boolean|null,change:ConfigurationUpdate|null,locked:boolean) {
+    if(!session||enabled===null||!change){
+      button.hidden=true;
+      button.onclick=null;
+      return;
+    }
+    button.hidden=false;
+    const pending=change.status==='queued'||change.status==='applying';
+    const queued=pending&&change.taskSelection!==undefined&&change.taskSelection!==enabled;
+    button.disabled=saving||locked||change.status!=='applied';
+    button.setAttribute('aria-checked',String(enabled));
+    button.setAttribute('aria-busy',String(saving||queued));
+    button.toggleAttribute('data-queued',queued);
+    detail.textContent=queued?(change.taskSelection?'On next turn':'Off next turn'):enabled?'On':'Off';
+    button.setAttribute('aria-description',detail.textContent);
+    button.title=change.status!=='applied'?change.message:
+      'Select relevant history with a separate model request. Off continues the current task locally. Changes apply to this Session on the next turn.';
+    button.onclick=async()=>{
+      saving=true;
+      button.disabled=true;
+      button.setAttribute('aria-busy','true');
+      try {
+        const saved=await api<SessionSettingsDoc>('/api/settings','PUT',{session,revision:change.revision,
+          changes:[{path:['runtime','task_selection'],value:!enabled}]});
+        if(saved.update.status==='failed'||saved.update.status==='rejected')throw new Error(saved.update.message);
+      } catch(error) {onError(error instanceof Error?error:new Error(String(error)));}
+      finally {
+        saving=false;
+        await refresh().catch(onError);
+      }
+    };
+  }
+  return {button,update};
+}

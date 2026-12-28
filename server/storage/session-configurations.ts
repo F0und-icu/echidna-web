@@ -3,15 +3,15 @@ import {constants,fsyncSync,lstatSync, mkdirSync, mkdtempSync, readFileSync, rea
 import {basename,join} from 'node:path';
 import {stringify} from 'smol-toml';
 import {configTable,parseConfig,rebasePaths} from '../config.js';
-import {configuredVision,providerSelection} from '../settings/composer.js';
-import type {ComposerSelection,VisionSelection,MediaSettings} from '../../shared/composer.js';
+import {configuredVision,providerSelection,runtimeSettings} from '../settings/composer.js';
+import type {ComposerSelection,VisionSelection,MediaSettings,RuntimeSettings} from '../../shared/composer.js';
 import {mediaSettings} from '../settings/media.js';
 import {ConfigurationFile} from './configuration.js';
 import {directoryChildren,directoryFlags,hasCode,ProjectFiles,removeDirectoryChild,unlinkChild} from './project-files.js';
 import {BadRequest,Conflict} from '../errors.js';
 
 export interface ConfigSnapshot {bytes:Buffer; origin:string; archived:boolean}
-export interface RunningConfiguration {config:string;startupAgent?:string;selections:ReadonlyMap<string,ComposerSelection>;vision:VisionSelection|null;media:MediaSettings;close():void}
+export interface RunningConfiguration {config:string;startupAgent?:string;selections:ReadonlyMap<string,ComposerSelection>;vision:VisionSelection|null;media:MediaSettings;runtime:RuntimeSettings;close():void}
 
 export function withAgentSource(snapshot: ConfigSnapshot, manifest: string | null): ConfigSnapshot {
   const config = parseConfig(snapshot.bytes);
@@ -23,7 +23,7 @@ export function withAgentSource(snapshot: ConfigSnapshot, manifest: string | nul
 export class SessionConfigurations {
   private readonly root: string;
   constructor(archiveDirectory: string, private readonly startup: string, private readonly binary: string,
-              private readonly project: string) {
+              private readonly project: string, private readonly commandMap=false) {
     const directory = join(archiveDirectory, 'session-configuration');
     mkdirSync(directory, {mode:0o700, recursive:true});
     const info = lstatSync(directory);
@@ -101,7 +101,7 @@ export class SessionConfigurations {
     const directory=mkdtempSync(join(this.root,'.running-')),path=join(directory,'settings.toml');
     try {writeFileSync(path,stringify(config),{mode:0o600});}
     catch(error){rmSync(directory,{recursive:true,force:true});throw error;}
-    return {config:path,startupAgent,selections,vision,media:mediaSettings(config,profile),close:()=>rmSync(directory,{recursive:true,force:true})};
+    return {config:path,startupAgent,selections,vision,media:mediaSettings(config,profile),runtime:runtimeSettings(config,this.commandMap),close:()=>rmSync(directory,{recursive:true,force:true})};
   }
 
   // New session IDs are assigned by the CLI. Publish the exact bytes it started with and their

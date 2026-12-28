@@ -1,5 +1,5 @@
-Execute the current mission assignment and use capability.md for the local
-coordination interface. The host's task board owns assignment and acceptance
+Execute the current mission assignment with the advertised native tools.
+The host's task board owns assignment and acceptance
 state. Native Session history, execution receipts and artifacts own execution
 facts. Reports and memories retain references to those facts.
 

@@ -244,8 +244,21 @@ test('model check uses the newest complete catalog for queued input, window and 
   assert.match(board.items[2].blocker,/unsupported_effort/);
 });
 
+test('selection belongs to a commander instruction and rejects invalid or misattributed overrides',options,async t=>{
+  const f=await fixture(t);
+  await f.worker('reader');
+  const task={workers:['reader'],title:'Inspect data',objective:'Check counts',inputs:[],resources:[],acceptance:['Checked']};
+  const launch={action:'task.launch',mission:f.mission.id};
+  await f.command({...launch,tasks:[{...task,actor:'commander',task_selection:true}]},409);
+  await f.command({...launch,actor:'commander',tasks:[{...task,task_selection:'true'}]},400);
+  await f.command({action:'worker.send',actor:'reader',worker:'commander',text:'Check data',task_selection:true},409);
+  await f.command({action:'worker.send',actor:'commander',worker:'reader',text:'/context',task_selection:true},409);
+  assert.equal((await f.board()).items.length,0);
+});
+
 test('accepted evidence grows the next graph level through the native commander and survives restart',options,async t=>{
-  const observations=[],prompts=[],errors=[];
+  const observations=[],prompts=[],errors=[],selections=[];
+  let initialMission;
   const steps=[
     ['Inspect input','Were the rows lost?','[excluded] Source and import both contain 3 rows.'],
     ['Isolate filter','Is the filter dropping blank values?','[supported] Filter shows 2 of 3 rows.'],
@@ -257,13 +270,21 @@ test('accepted evidence grows the next graph level through the native commander 
     const call=(name,args)=>[{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
     const advance=(mission,report,index)=>{
       const body=index===steps.length?{action:'mission.finish',mission,report:'Verified all rows.',verification:[{criterion:'Graph tasks verified',reports:[report]}]}:
-        {action:'task.advance',mission,reports:[report],reason:steps[index-1][2],tasks:[{workers:['reader'],title:steps[index][0],question:steps[index][1],
+        {action:'task.advance',mission,reports:[report],reason:steps[index-1][2],tasks:[{workers:['reader'],title:steps[index][0],question:steps[index][1],task_selection:index===2,
           objective:'Compare row counts.',inputs:[],resources:[],acceptance:['Result checked']}]};
-      return call('run_command',{argv:[process.execPath,'-e',script({},'console.log(command('+JSON.stringify(body)+'));')]});
+      const {action,...args}=body;
+      return call(action==='mission.finish'?'mission_finish':'task_advance',args);
     };
     if(latest?.type==='function_call_output'){
       const result=JSON.parse(latest.output);
       if(result.status!=='succeeded'){errors.push(result);return answer(n,'Inspect failure.');}
+      if(latest.call_id.startsWith('mission_finish-'))errors.push('A confirmed final report caused another model request.');
+      if(latest.call_id.startsWith('worker_create-'))return call('model_apply',{worker:result.output.id,input:'text'});
+      if(latest.call_id.startsWith('model_apply-')){
+        if(result.output.status!=='applied')errors.push('Unverified model.');
+        return call('task_launch',{mission:initialMission,tasks:[{workers:['reader'],title:steps[0][0],question:steps[0][1],task_selection:false,
+          objective:'Compare row counts.',inputs:[],resources:[],acceptance:['Result checked']}]});
+      }
       if(latest.call_id.startsWith('task_claim-')){
         const claim=result.output,step=steps[observations.length];
         observations.push(claim.task);
@@ -284,14 +305,22 @@ test('accepted evidence grows the next graph level through the native commander 
     if(source.startsWith('[Echidna graph wake'))return call('task_claim',{});
     if(data.reports)return call('report_review',{report:data.reports[0].report,decision:'accepted',review:'Verified the observed row counts.'});
     if(data.findings){prompts.push(data);return advance(data.mission,data.findings[0].report,observations.length);}
-    return answer(n,'Ready.');
+    initialMission=data.mission.id;
+    return call('worker_create',{id:'reader',name:'Reader',purpose:'Check counts.',persona:'Be precise.',methods:'Compare each row.'});
   };
-  const f=await fixture(t,{drive,parallelism:1});
-  await f.worker('reader');
-  const first=await f.task(['reader'],{title:steps[0][0],question:steps[0][1]});
-  await f.command({action:'task.publish',items:[first.id]});
+  const f=await fixture(t,{drive,parallelism:1,observeSelection:wire=>selections.push(wire)});
   const board=await f.until(s=>errors.length||s.missions[0].state==='completed'&&s.workers.find(w=>w.commander).ready);
   assert.deepEqual(errors,[]);
+  assert.equal(selections.length,1);
+  assert.ok(JSON.stringify(selections[0].input).includes('Correct filter'),'The selector can match the instruction before claiming it.');
+  assert.deepEqual(observations.map(task=>task.task_selection),[false,false,true,false]);
+  assert.deepEqual(board.attempts.map(a=>a.configurations[0].task_selection),[false,false,true,false]);
+  assert.equal(board.missions[0].report,'Verified all rows.');
+  assert.equal(board.missions[0].reportSession,board.workers.find(w=>w.commander).session);
+  const summaryPath='/api/missions/inspect?summary=1&worker=reader&session='+board.attempts[0].session;
+  const summary=await f.get(summaryPath);
+  assert.ok(summary.connected&&summary.ready&&summary.usage.records>0);
+  assert.ok(!('messages' in summary));
   assert.equal(prompts.length,1);
   assert.equal(prompts[0].findings[0].report,board.reports[0].id);
   assert.deepEqual(observations.map(task=>task.title),steps.map(row=>row[0]));
@@ -305,6 +334,12 @@ test('accepted evidence grows the next graph level through the native commander 
   }
   assert.deepEqual(board.graph.paths,[{mission:f.mission.id,criterion:'Graph tasks verified',ends:[ids.at(-1)],items:ids}]);
   await f.restart();
+  const historical=await f.get(summaryPath);
+  assert.equal(historical.connected,false);
+  assert.deepEqual(historical.usage,summary.usage);
+  const old=await f.get(summaryPath.replace('summary=1&',''));
+  assert.equal(old.connected,false);
+  assert.equal(old.usage.length,historical.usage.records);
   const saved=await f.get('/api/missions/graph?mission='+f.mission.id);
   assert.deepEqual(saved.paths,board.graph.paths);
   assert.equal(saved.claims.length,4);
@@ -374,6 +409,86 @@ test('native graph tools claim on the first request, submit and review across a 
   }
 });
 
+test('a worker claims and submits linked tasks while keeping one Agent PTY alive',options,async t=>{
+  let handle,claim;
+  const seen=[],errors=[],selections=[];
+  const drive=(wire,n)=>{
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user');
+    const call=(name,args)=>[{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,
+      name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
+    if(latest.type!=='function_call_output'){
+      if(latest.content.some(part=>part.text?.includes('[Echidna graph wake')))return call('task_claim',{});
+      return answer(n,'Ready.');
+    }
+    const result=JSON.parse(latest.output),output=result.output;
+    if(result.status!=='succeeded'){errors.push(result);return answer(n,'Failed.');}
+    const submit=summary=>call('report_submit',{attempt:claim.attempt,summary,artifacts:[],limitations:[],
+      checks:[{criterion:'Result checked',result:'passed',evidence:['session:'+claim.session]}]});
+    const name=latest.call_id.split('-')[0];
+    switch(name){
+      case 'task_claim':claim=output;return call('tool_search',{query:'pty'});
+      case 'tool_search':return handle?call('list_ptys',{}):call('start_pty',{argv:['/bin/sh','-c','stty -echo; value=37; read extra; echo "sum=$((value+extra))"; read end']});
+      case 'start_pty':handle=output.pty_session_id;seen.push([handle,output.pid]);return submit('Calculator started.');
+      case 'list_ptys':seen.push(...output.terminals.map(t=>[t.pty_session_id,t.pid]));return call('input_pty',{pty_session_id:handle,input:'5\n'});
+      case 'input_pty':return call('poll_pty',{pty_session_id:handle,wait_ms:2000});
+      case 'poll_pty':
+        if(!output.output.data.includes('sum=42'))errors.push(output);
+        return call('stop_pty',{pty_session_id:handle});
+      case 'stop_pty':return submit('sum=42');
+      default:throw Error('Unexpected tool '+name);
+    }
+  };
+  const f=await fixture(t,{drive,observeSelection:wire=>selections.push(wire)});
+  await f.worker('calculator');
+  const a=await f.task(['calculator'],{task_selection:true}),b=await f.task(['calculator'],{dependencies:[a.id]});
+  await f.command({action:'task.publish',items:[a.id,b.id]});
+  for(const i of [0,1]){
+    const board=await f.until(s=>errors.length||s.reports[i]&&s.attempts[i].ended);
+    assert.deepEqual(errors,[]);
+    if(i===0) {
+      await f.command({action:'worker.send',worker:'calculator',actor:'commander',text:'/agent reload'});
+      assert.equal((await f.board()).inbox.find(row=>row.text==='/agent reload').state,'queued');
+    }
+    await f.accept(board.reports[i]);
+  }
+  const board=await f.until(s=>s.inbox.some(row=>row.text==='/agent reload'&&row.state==='sent')&&s.workers.find(w=>w.id==='calculator').ready);
+  const inspection=await f.get('/api/missions/inspect?worker=calculator');
+  assert.ok(inspection.messages.some(m=>m.text?.includes('Agent `calculator` reloaded at definition')));
+  assert.deepEqual(board.reports.map(r=>r.summary),['Calculator started.','sum=42']);
+  assert.equal(selections.length,1);
+  assert.deepEqual(board.attempts.map(a=>a.configurations[0].task_selection),[true,false]);
+  assert.equal(board.attempts[0].configRevision,board.attempts[1].configRevision);
+  assert.equal(board.attempts[0].session,board.attempts[1].session);
+  assert.ok(seen[0][1]>0);
+  assert.deepEqual(seen,[seen[0],seen[0]]);
+});
+
+test('an idle worker delivers a deferred reload when its last PTY exits without another message',options,async t=>{
+  const drive=(wire,n)=>{
+    const latest=wire.input.findLast(item=>item.type==='function_call_output'||item.role==='user');
+    const call=(name,args)=>[{type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,
+      name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
+    if(latest.type==='function_call_output') {
+      assert.equal(JSON.parse(latest.output).status,'succeeded',latest.output);
+      if(latest.call_id.startsWith('tool_search-'))return call('start_pty',{argv:['sh','-c','while [ ! -f done ]; do sleep .05; done']});
+      return answer(n,'Waiting for the file.');
+    }
+    return latest.content.some(p=>p.text?.includes('Watch for the file'))?call('tool_search',{query:'pty'}):answer(n,'Ready.');
+  };
+  const f=await fixture(t,{drive}),worker=await f.worker('watcher');
+  const send=text=>f.command({action:'worker.send',actor:'commander',worker:worker.id,text});
+  const sent=await send('Watch for the file.');
+  const ready=s=>s.workers.find(w=>w.id===worker.id).ready;
+  await f.until(s=>ready(s)&&s.inbox.find(row=>row.id===sent.id).state==='sent');
+  const pending=await send('/agent reload');
+  const state=s=>s.inbox.find(row=>row.id===pending.id).state;
+  assert.equal(state(await f.board()),'queued');
+  await writeFile(join(worker.project,'done'),'');
+  await f.until(s=>ready(s)&&state(s)==='sent');
+  const view=await f.get('/api/missions/inspect?worker=watcher');
+  assert.ok(view.messages.some(m=>m.text?.includes('Agent `watcher` reloaded at definition')));
+});
+
 test('a blocked native exploration continues once with its original claim and excludes a hypothesis',options,async t=>{
   const actions=[],views=[],suffix='CORE-END-命令地图';
   let claim;
@@ -403,14 +518,14 @@ test('a blocked native exploration continues once with its original claim and ex
     }
     return answer(n,'Waiting for a decision.');
   };
-  const f=await fixture(t,{drive,parallelism:1,observeSelection:wire=>{
+  const f=await fixture(t,{drive,parallelism:1,config:text=>text+'\n[runtime]\ntask_selection = true\n',observeSelection:wire=>{
     const input=wire.input.flatMap(row=>row.content??[]).find(part=>part.text?.startsWith('TASK_CONTEXT_CANDIDATES_V1\n'));
     if(input)views.push(JSON.parse(input.text.split('\n')[1]));
   }});
   const worker=await f.worker('explorer'),dir=join(worker.project,'.echidna','memory','agents',worker.id);
   await mkdir(dir,{recursive:true});
   await writeFile(join(dir,'core.md'),'# Prior observations\n'+'x'.repeat(1550)+suffix);
-  const task=await f.task(['explorer'],{question:'Is the input missing?',input_modality:'image',checkpoint_seconds:90,resources:[join(f.demo.project,'scratch')]});
+  const task=await f.task(['explorer'],{task_selection:true,question:'Is the input missing?',input_modality:'image',checkpoint_seconds:90,resources:[join(f.demo.project,'scratch')]});
   const draft=await f.task(['explorer'],{dependencies:[task.id]});
   await f.command({action:'task.publish',items:[task.id]});
   const waiting=await f.until(s=>s.items[0].state==='awaiting_report');
@@ -433,7 +548,7 @@ test('a blocked native exploration continues once with its original claim and ex
   assert.equal(stillWaiting.items[0].blocker,waiting.items[0].blocker);
   await f.command({action:'mission.pause',mission:f.mission.id});
   await vision('primary_direct');
-  const reply=await f.command({action:'worker.send',actor:'commander',worker:'explorer',attempt:claim.attempt,text:'Use the assigned scratch directory.'});
+  const reply=await f.command({action:'worker.send',actor:'commander',worker:'explorer',attempt:claim.attempt,task_selection:true,text:'Use the assigned scratch directory.'});
   await f.restart();
   const paused=await f.board();
   assert.equal(paused.inbox.find(row=>row.id===reply.id).state,'queued');
@@ -445,7 +560,9 @@ test('a blocked native exploration continues once with its original claim and ex
   assert.equal(review.attempts[0].session,claim.session);
   assert.equal(review.inbox.find(row=>row.id===reply.id).state,'sent');
   assert.equal(review.attempts[0].configurations.length,2);assert.equal(review.items[0].blocker,null);
+  assert.deepEqual(review.attempts[0].configurations.map(row=>row.task_selection),[true,true]);
   assert.deepEqual(actions,['task_claim','run_command','report_submit']);
+  assert.equal(views.length,2,'the commander does not inherit the Chat setting');
   const selected=views.filter(view=>view.context.some(unit=>unit.core_range));
   assert.equal(selected.length,2,'one selector each for the claim and continuation');
   assert.ok(selected.every(view=>view.context.find(unit=>unit.core_range).excerpt.endsWith(suffix)));

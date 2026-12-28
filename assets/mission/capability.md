@@ -1,6 +1,13 @@
 # Echidna command workspace, interface v3
 
-Use the native Command Map tools first. On a graph wake call `task_claim` with
+Use the native Command Map tools first. The commander can create a child
+with worker_create, verify its route with model_apply and publish independent
+first tasks with task_launch. After acceptance use task_advance for dependent
+work, then submit the answer and report mappings with mission_finish alone.
+For a compact status use inspect --summary --worker ID --session ID.
+It lists up to eight recent terminals and recorded usage without transcript
+or terminal data. Read detailed evidence separately when needed.
+On a graph wake call `task_claim` with
 no arguments. After checking the work, call `report_submit` by itself.
 A successful standalone submission closes the child turn.
 The commander inspects the evidence in each review notice and calls
@@ -13,8 +20,7 @@ with that argv. Append `graph --mission ID` for the compact task graph,
 `status` for the full board, `help` for this interface,
 or `command --file /absolute/command.json` for a mutation. Do not invent native
 Echidna slash commands for coordination.
-This guide is loaded as an Agent method. Use the control CLI's `help` command to
-read its current version; do not guess a capability.md path in either Project.
+The control CLI's `help` command reads this reference on demand.
 
 Every CLI mutation JSON requires a stable, unique `operation_id` and an `action`.
 Reuse that operation_id only to retrieve the outcome of the identical command.
@@ -34,6 +40,9 @@ Actions and fields (strings unless indicated):
   dependencies and resources (string arrays). Acceptance must not be empty.
   Resources name exclusive writable files/directories or devices. Use absolute
   file paths. Dependencies contain existing work-item IDs in this mission.
+  The commander may set `task_selection: true` for an individual task when
+  identifying related history needs an extra model request. Omit for local
+  continuation. This choice applies to the assignment only.
   Optional `question` marks an exploration whose answer determines a route.
   Give the alternatives, comparison, evidence and stopping point. List exact
   canonical artifact paths separately in inputs for versioned dependency checks.
@@ -67,7 +76,9 @@ Actions and fields (strings unless indicated):
   `decision` with `reports` (exactly their accepted report IDs) and `reason`
   (why the evidence warrants this route). Publish separate decisions separately.
   Ordinary dependencies keep automatic release and take no decision.
-- `worker.send`: worker, text. For awaiting_report include the waiting `attempt`
+- `worker.send`: worker, text. The commander may set `task_selection: true`
+  for a single ordinary instruction to a child. Each new message defaults to
+  local context. For awaiting_report include the waiting `attempt`
   ID to resume in the same Session. Plain replies to an active child also bind
   to that attempt. Delivery waits for an idle boundary and a free execution slot.
   The host withdraws queued replies when the target turn or attempt changes.

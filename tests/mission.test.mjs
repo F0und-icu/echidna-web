@@ -109,6 +109,10 @@ test('mission shares available resources and keeps each Session selection with i
   const specialist=await f.send({action:'worker.create',actor:'commander',id:'specialist',name:'Specialist',purpose:'Review the assigned evidence.',persona:'Use concise source-linked reviews.',methods:'Read sources, run focused checks, then submit a sourced report.'});
   const persona=await readFile(join(specialist.definition,'..','persona.md'),'utf8');
   assert.match(persona,/You are a persistent Echidna specialist/);
+  const operations=await readFile(join(specialist.definition,'..','capability.md'),'utf8');
+  assert.match(operations,/inspect --summary/);
+  assert.doesNotMatch(operations,/Actions and fields/);
+  assert.match((await f.get('/api/missions/help')).guide,/Actions and fields/);
   assert.match(persona,/Submit the report using the native report_submit tool/);
   assert.match(persona,/## Specialist role\nUse concise source-linked reviews\./);
   let child=await f.send({action:'worker.settings',worker:specialist.id});
