@@ -1,9 +1,11 @@
-<a href="docs/readme/banner-still.png"><picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 680px)" srcset="docs/readme/banner-mobile-still.png">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/banner-still.png">
-  <source media="(max-width: 680px)" srcset="docs/readme/banner-mobile.gif">
-  <img src="docs/readme/banner.gif" width="100%" alt="Echidna Web · 规划有图，协作有迹。沿任务路线从目标走到验收，保留被排除的分支。">
-</picture></a>
+<p>
+  <a href="docs/readme/banner-still.png"><picture>
+    <source media="(prefers-reduced-motion: reduce) and (max-width: 680px)" srcset="docs/readme/banner-mobile-still.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/banner-still.png">
+    <source media="(max-width: 680px)" srcset="docs/readme/banner-mobile.gif">
+    <img src="docs/readme/banner.gif" width="100%" alt="Echidna Web · 规划有图，协作有迹。沿任务路线从目标走到验收，保留被排除的分支。">
+  </picture></a>
+</p>
 
 <p align="center"><strong>让多个会话协作，按证据验收任务。</strong></p>
 
@@ -70,10 +72,12 @@ npm start -- --demo
 
 </details>
 
-<a href="docs/readme/capabilities.svg"><picture>
-  <source media="(max-width: 680px)" srcset="docs/readme/capabilities-mobile.svg">
-  <img src="docs/readme/capabilities.svg" width="100%" alt="Chat 查看对话与请求，Command Map 负责派工与验收，Knowledge 追溯证据和分歧，Terminal 区分进程与回执。">
-</picture></a>
+<p>
+  <a href="docs/readme/capabilities.svg"><picture>
+    <source media="(max-width: 680px)" srcset="docs/readme/capabilities-mobile.svg">
+    <img src="docs/readme/capabilities.svg" width="100%" alt="Chat 查看对话与请求，Command Map 负责派工与验收，Knowledge 追溯证据和分歧，Terminal 区分进程与回执。">
+  </picture></a>
+</p>
 
 <a id="workspace"></a>
 
@@ -108,10 +112,12 @@ npm start -- --demo
 
 > 只读本地样例，测量结果写入测试目录，不访问网络。找出差异，给出保持 5 秒超时的新配置。验收时列出两版的输入和换算结果，证明它们都得到 5000 ms。
 
-<a href="docs/readme/command-map.png"><picture>
-  <source media="(max-width: 680px)" srcset="docs/readme/verified-mobile.png">
-  <img src="docs/readme/command-map.png" width="100%" alt="SDK 升级排查。桌面任务图保留了被排除的导入分支，移动视图列出最终验收引用的四步。">
-</picture></a>
+<p>
+  <a href="docs/readme/command-map.png"><picture>
+    <source media="(max-width: 680px)" srcset="docs/readme/verified-mobile.png">
+    <img src="docs/readme/command-map.png" width="100%" alt="SDK 升级排查。桌面任务图保留了被排除的导入分支，移动视图列出最终验收引用的四步。">
+  </picture></a>
+</p>
 
 <p align="right"><sub>SDK upgrade · 独立离线样例 · <a href="docs/readme/command-map.png">完整任务图</a> · <a href="docs/readme/verified-mobile.png">手机验收路径</a> · <a href="docs/readme/README.md">截图来源 ↗</a></sub></p>
 
@@ -181,10 +187,12 @@ npm start -- --demo
 
 下面用独立 Chat 复查同一组数据。一个脚本拉起两个 Python 解释器，Agent 在下一轮继续读取先前的变量。两个窗口都执行了断言，分别检验旧版基准和新版换算。
 
-<a href="docs/readme/agent-terminals.png"><picture>
-  <source media="(max-width: 680px)" srcset="docs/readme/agent-terminals-mobile.png">
-  <img src="docs/readme/agent-terminals.png" width="100%" alt="同一会话的两个只读终端。SDK 2 把 5 换成 5000 后，与 SDK 1 的 5000 毫秒结果一致。">
-</picture></a>
+<p>
+  <a href="docs/readme/agent-terminals.png"><picture>
+    <source media="(max-width: 680px)" srcset="docs/readme/agent-terminals-mobile.png">
+    <img src="docs/readme/agent-terminals.png" width="100%" alt="同一会话的两个只读终端。SDK 2 把 5 换成 5000 后，与 SDK 1 的 5000 毫秒结果一致。">
+  </picture></a>
+</p>
 
 <p align="right"><sub>独立 Chat · 两个 Python 解释器 · <a href="docs/readme/agent-terminals-mobile.png">手机分屏</a> · <a href="docs/guide.md#agent-terminals">终端与脚本 ↗</a></sub></p>
 
@@ -205,12 +213,14 @@ npm start -- --demo
 
 浏览器通过 HTTP 和 SSE 连接本机的 TypeScript 服务。Web 管理面板、任务调度、知识图和展示记录。主控与每个执行者分别运行 [Echidna Agent](https://github.com/F0und-icu/echidna-agent)，各自持有会话历史和进程。原生 CLI 负责模型请求、上下文、工具和恢复，通过 JSONL 发布展示事件。
 
-<a href="docs/readme/architecture-still.png"><picture>
-  <source media="(prefers-reduced-motion: reduce) and (max-width: 680px)" srcset="docs/readme/architecture-mobile-still.png">
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/architecture-still.png">
-  <source media="(max-width: 680px)" srcset="docs/readme/architecture-mobile.gif">
-  <img src="docs/readme/architecture.gif" width="100%" alt="浏览器连接本机工作台。图示主控与两个执行者各运行一条独立的原生会话，每条会话只有一个 AgentLoop。">
-</picture></a>
+<p>
+  <a href="docs/readme/architecture-still.png"><picture>
+    <source media="(prefers-reduced-motion: reduce) and (max-width: 680px)" srcset="docs/readme/architecture-mobile-still.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/architecture-still.png">
+    <source media="(max-width: 680px)" srcset="docs/readme/architecture-mobile.gif">
+    <img src="docs/readme/architecture.gif" width="100%" alt="浏览器连接本机工作台。图示主控与两个执行者各运行一条独立的原生会话，每条会话只有一个 AgentLoop。">
+  </picture></a>
+</p>
 
 <p align="right"><sub>架构示意 · <a href="docs/readme/architecture-still.png">桌面静态图</a> · <a href="docs/readme/architecture-mobile-still.png">手机静态图</a> · <a href="docs/readme/README.md">图片与重建 ↗</a></sub></p>
 
