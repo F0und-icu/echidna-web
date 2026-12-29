@@ -40,11 +40,20 @@ npm run test:browser -- --binary "$ECHIDNA_BIN" --chrome "$CHROME" --screenshots
 
 ## 原创图解
 
-[桌面架构图](architecture-still.png) 和 [移动架构图](architecture-mobile-still.png) 展示 Web、原生会话、模型与工具的职责。动画只说明数据流向。首页根据屏幕宽度与减少动态效果偏好选择图片。旧版 [封面](banner-still.png) 和 [功能图](capabilities.svg) 仍随源码保留。
+封面沿用工作台的流线 E 和四翼蝶饰。绿色路线从目标走到验收，虚线标出被排除的解释。架构图以一名主控和两个执行者为例，展示浏览器、本机服务与独立 CLI 会话的关系。光点仅表示流向，动画时长与实际耗时无关。
 
-安装 Chromium 和 ffmpeg 后，从仓库根目录运行以下命令可重新导出 SVG 的首帧和八秒循环动画。
+| 图解 | 桌面 | 手机 |
+| --- | --- | --- |
+| 封面 | [源图](banner.svg) · [静帧](banner-still.png) · [动图](banner.gif) | [源图](banner-mobile.svg) · [静帧](banner-mobile-still.png) · [动图](banner-mobile.gif) |
+| 功能 | [源图](capabilities.svg) | [源图](capabilities-mobile.svg) |
+| 架构 | [源图](architecture.svg) · [静帧](architecture-still.png) · [动图](architecture.gif) | [源图](architecture-mobile.svg) · [静帧](architecture-mobile-still.png) · [动图](architecture-mobile.gif) |
+
+首页在视口宽度不超过 680 CSS 像素时切换到手机构图。系统启用“减少动态效果”时，两种布局都显示静帧。
+
+准备 Node.js 22.16+、npm、Chromium 和 ffmpeg，在仓库根目录运行以下命令。`npm ci` 安装渲染器使用的 `playwright-core`。每段动图循环八秒，每秒十二帧。
 
 ```sh
+npm ci
 node docs/readme/render.mjs --chrome /path/to/chrome
 ```
 

@@ -1,71 +1,70 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="640" height="710" viewBox="0 0 640 710" fill="none" role="img" aria-labelledby="title desc">
-<title id="title">Echidna capability atlas</title>
-<desc id="desc">Conceptual diagrams of a shared task graph, independent model choices, editable instructions and visible requests.</desc>
-<defs>
-<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-<circle cx="1" cy="1" r=".65" fill="#11151b" opacity=".08"/>
-</pattern>
-<marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-<path d="m1 1 5 3-5 3" stroke="#c3b0ee" fill="none"/>
-</marker>
-</defs>
-<style>text{font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif}.serif{font-family:Georgia,'Times New Roman',serif}.mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.5px}@media(prefers-reduced-motion:reduce){.motion{display:none}}</style>
-<rect width="640" height="710" rx="24" fill="#f4efe6"/>
-<rect width="640" height="710" rx="24" fill="url(#grid)"/>
-<rect x=".5" y=".5" width="639" height="709" rx="23.5" stroke="#d8d0c4"/>
-<text x="30" y="45" font-size="12" fill="#86798f" class="mono">01</text>
-<g transform="translate(42 68)">
-<path d="M27 61H62M85 61C106 61 101 26 127 26M85 61C106 61 101 98 127 98M160 26C184 26 181 61 207 61M160 98C184 98 181 61 207 61" fill="none" stroke="#79628e" stroke-width="1.5" />
-<circle cx="19" cy="61" r="9" fill="#b6dcb7"/>
-<rect x="62" y="45" width="24" height="32" rx="5" fill="#ddcfee" stroke="#79628e"/>
-<rect x="127" y="10" width="33" height="32" rx="5" fill="#ddcfee" stroke="#79628e"/>
-<rect x="127" y="82" width="33" height="32" rx="5" fill="#ddcfee" stroke="#79628e"/>
-<path d="m222 46 15 15-15 15-15-15z" fill="#d7bb91" stroke="#8a704d"/>
-</g>
-<text x="30" y="245" font-size="23" fill="#28232e" class="serif">Shared task graph</text>
-<text x="30" y="279" font-size="17" fill="#514959" >一张图，拆分到验收</text>
-<text x="30" y="315" font-size="8" fill="#7d6f85" class="mono">PLAN → CLAIM → REVIEW</text>
-<text x="340" y="45" font-size="12" fill="#86798f" class="mono">02</text>
-<g transform="translate(352 68)">
-<rect x="65" y="2" width="116" height="34" rx="8" fill="#e0d5ec" stroke="#8e79a2"/>
-<text x="123" y="24" font-size="11" fill="#655173" class="mono" text-anchor="middle">PROVIDERS</text>
-<path d="M123 36V61M38 63H208M38 63V86M123 63V86M208 63V86" fill="none" stroke="#82768c" stroke-width="1.5" />
-<circle cx="38" cy="108" r="23" fill="#e1d6ed" stroke="#8b7e88"/>
-<text x="38" y="113" font-size="17" fill="#403747" text-anchor="middle">M</text>
-<circle cx="123" cy="108" r="23" fill="#e0e9db" stroke="#8b7e88"/>
-<text x="123" y="113" font-size="17" fill="#403747" text-anchor="middle">A</text>
-<circle cx="208" cy="108" r="23" fill="#e8ddca" stroke="#8b7e88"/>
-<text x="208" y="113" font-size="17" fill="#403747" text-anchor="middle">B</text>
-</g>
-<text x="340" y="245" font-size="23" fill="#28232e" class="serif">Models per Session</text>
-<text x="340" y="279" font-size="17" fill="#514959" >共享配置，各自选模型</text>
-<text x="340" y="315" font-size="8" fill="#7d6f85" class="mono">YOU PICK MAIN · MAIN PICKS CHILDREN</text>
-<text x="30" y="389" font-size="12" fill="#86798f" class="mono">03</text>
-<g transform="translate(42 412)">
-<g transform="translate(48 11) rotate(-10 60 50)">
-<rect x="0" y="15" width="76" height="96" rx="5" fill="#dbe5d6" stroke="#809475"/>
-<path d="M16 41h42M16 55h37M16 69h33" fill="none" stroke="#809475" stroke-width="1.5" />
-</g>
-<g transform="translate(102 5) rotate(8 40 50)">
-<rect x="0" y="0" width="80" height="103" rx="5" fill="#dfd2eb" stroke="#927aa5"/>
-<text x="15" y="26" font-size="11" fill="#6e557e" >persona</text>
-<path d="M15 42h49M15 54h49M15 66h30" fill="none" stroke="#927aa5" stroke-width="1.5" />
-</g>
-<path d="M204 43a30 30 0 1 1-11 50M193 93l-2-15M193 93l15-2" fill="none" stroke="#8a704d" stroke-width="1.5" />
-</g>
-<text x="30" y="589" font-size="23" fill="#28232e" class="serif">An evolving Agent</text>
-<text x="30" y="623" font-size="17" fill="#514959" >人格、方法、作用域记忆</text>
-<text x="30" y="659" font-size="8" fill="#7d6f85" class="mono">EDIT → VALIDATE → RELOAD</text>
-<text x="340" y="389" font-size="12" fill="#86798f" class="mono">04</text>
-<g transform="translate(352 412)">
-<rect x="10" y="6" width="156" height="70" rx="7" fill="#e2d6ed" stroke="#947aa5"/>
-<text x="25" y="29" font-size="11" fill="#79628e" class="mono">SENT</text>
-<path d="M25 44h119M25 57h79" fill="none" stroke="#947aa5" stroke-width="1.5" />
-<rect x="88" y="55" width="155" height="76" rx="7" fill="#dce8d5" stroke="#7d9470"/>
-<text x="103" y="80" font-size="11" fill="#596f4d" class="mono">RESPONSE</text>
-<path d="M103 95h114M103 108h94" fill="none" stroke="#7d9470" stroke-width="1.5" />
-</g>
-<text x="340" y="589" font-size="23" fill="#28232e" class="serif">Visible execution</text>
-<text x="340" y="623" font-size="17" fill="#514959" >对话、请求、响应与用量</text>
-<text x="340" y="659" font-size="8" fill="#7d6f85" class="mono">MARKDOWN · REQUESTS · USAGE</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="468" viewBox="0 0 760 468" role="img" aria-labelledby="title desc">
+  <title id="title">Echidna Web</title>
+  <desc id="desc">Chat — 对话与请求. Command Map — 派工与验收. Knowledge — 证据与分歧. Terminal — 进程与回执.</desc>
+  <style>
+    :root,svg{--tint:#caebde;--white:#fffcf4;--gold:#f4c676;--line:#338671}
+    text{text-anchor:middle;fill:#0b4338;font-family:Georgia,"Times New Roman",serif}
+    .note{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#3c615b}
+    .drawing{stroke:#0b4338;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round;fill:none}
+  </style>
+  <rect width="100%" height="100%" rx="22" fill="#f1f7f1"/>
+  <path d="M380 30V438M30 234H730" stroke="#bbd4c7" stroke-width="1.6"/>
+  <g transform="translate(190 73)">
+    <ellipse transform="rotate(-18)" rx="66" ry="28" stroke="#bbd4c7" stroke-width="1.5" fill="none"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(-50 30) scale(.76)" fill="#338671"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(55 -29)" fill="#338671"/>
+    <circle cx="-60" cy="-20" r="3.7" fill="#f4c676"/>
+    <g class="drawing" transform="scale(1.13)">
+    <path d="M-12-11H28Q37-11 37-2V12Q37 21 25 21L25 32 11 21H-12Q-20 21-20 13V-2Q-20-11-12-11Z" fill="var(--tint)"/>
+    <path d="M-26-28H8Q18-28 18-17V-1Q18 9 8 9H-8L-23 21V9H-26Q-36 9-36-1V-17Q-36-28-26-28Z" fill="var(--white)"/>
+    <path d="M-25-15H6M-25-6H-9"/>
+    <path d="M29-35Q30-24 40-23Q30-22 29-11Q28-22 18-23Q28-24 29-35Z" fill="var(--gold)" stroke-width="1.6"/>
+    </g>
+    <text y="87" font-size="35" letter-spacing="-.7">Chat</text>
+    <text y="125" font-size="25" class="note" letter-spacing="2">对话与请求</text>
+  </g>
+  <g transform="translate(570 73)">
+    <ellipse transform="rotate(18)" rx="66" ry="28" stroke="#bbd4c7" stroke-width="1.5" fill="none"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(-50 -28) scale(.76)" fill="#338671"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(55 30)" fill="#338671"/>
+    <circle cx="-60" cy="23" r="3.7" fill="#f4c676"/>
+    <g class="drawing" transform="scale(1.13)">
+    <path d="M-38-20L-12-29 12-20 38-29V19L12 28-12 19-38 28Z" fill="var(--white)"/>
+    <path d="M-12-29L12-20V28L-12 19Z" fill="var(--tint)"/>
+    <path d="M-25 11C-27-9-16-15-5-2S18 12 25-9" stroke="var(--line)" stroke-dasharray="4 6"/>
+    <circle cx="-25" cy="11" r="5" fill="var(--tint)"/>
+    <path d="M25-4C21-11 12-16 12-25A13 13 0 0 1 38-25C38-16 29-11 25-4Z" fill="var(--gold)"/><circle cx="25" cy="-25" r="4" fill="var(--white)"/>
+    </g>
+    <text y="87" font-size="35" letter-spacing="-.7">Command Map</text>
+    <text y="125" font-size="25" class="note" letter-spacing="2">派工与验收</text>
+  </g>
+  <g transform="translate(190 307)">
+    <ellipse transform="rotate(-18)" rx="66" ry="28" stroke="#bbd4c7" stroke-width="1.5" fill="none"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(-50 30) scale(.76)" fill="#338671"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(55 -29)" fill="#338671"/>
+    <circle cx="-60" cy="-20" r="3.7" fill="#f4c676"/>
+    <g class="drawing" transform="scale(1.13)">
+    <path d="M-31 13L-19-21 10-7 35-20M-19-21L-3 27 29 18 10-7-31 13M-3 27L10-7"/>
+    <g fill="var(--white)"><circle cx="-31" cy="13" r="7"/><circle cx="35" cy="-20" r="6"/><circle cx="29" cy="18" r="7"/></g>
+    <g fill="var(--tint)"><circle cx="-19" cy="-21" r="9"/><circle cx="-3" cy="27" r="7"/></g>
+    <circle cx="10" cy="-7" r="13" fill="var(--gold)"/><path d="M5-7L9-3 16-11"/>
+    </g>
+    <text y="87" font-size="35" letter-spacing="-.7">Knowledge</text>
+    <text y="125" font-size="25" class="note" letter-spacing="2">证据与分歧</text>
+  </g>
+  <g transform="translate(570 307)">
+    <ellipse transform="rotate(18)" rx="66" ry="28" stroke="#bbd4c7" stroke-width="1.5" fill="none"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(-50 -28) scale(.76)" fill="#338671"/>
+    <path d="M0-8Q1-1 8 0Q1 1 0 8Q-1 1-8 0Q-1-1 0-8Z" transform="translate(55 30)" fill="#338671"/>
+    <circle cx="-60" cy="23" r="3.7" fill="#f4c676"/>
+    <g class="drawing" transform="scale(1.13)">
+    <rect x="-24" y="-29" width="63" height="46" rx="6" fill="var(--tint)"/>
+    <rect x="-37" y="-16" width="64" height="46" rx="6" fill="var(--white)"/>
+    <path d="M-37-5H27"/><path d="M-29-10.5H-28M-22-10.5H-21M-15-10.5H-14" stroke-width="3.4" stroke="var(--line)"/>
+    <path d="M-24 4L-15 12-24 20M-8 20H4" stroke-width="3"/>
+    <path d="M29 5Q31 17 42 18Q31 20 29 31Q27 20 16 18Q27 16 29 5Z" fill="var(--gold)" stroke-width="1.7"/>
+    </g>
+    <text y="87" font-size="35" letter-spacing="-.7">Terminal</text>
+    <text y="125" font-size="25" class="note" letter-spacing="2">进程与回执</text>
+  </g>
 </svg>

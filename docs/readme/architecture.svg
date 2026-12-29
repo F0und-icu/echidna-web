@@ -1,64 +1,93 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="692" viewBox="0 0 1280 692" fill="none" role="img" aria-labelledby="title desc">
-<title id="title">One workspace. Clear ownership.</title>
-<desc id="desc">Web owns shared graph coordination and display projections. Each native Session owns one AgentLoop. Shared provider resources supply independent Session model choices. Native loops execute model and tool calls.</desc>
-<defs>
-<pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
-<circle cx="1" cy="1" r=".65" fill="#f4efe6" opacity=".08"/>
-</pattern>
-<marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
-<path d="m1 1 5 3-5 3" stroke="#c3b0ee" fill="none"/>
-</marker>
-</defs>
-<style>text{font-family:Arial,'PingFang SC','Microsoft YaHei',sans-serif}.serif{font-family:Georgia,'Times New Roman',serif}.mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.5px}@media(prefers-reduced-motion:reduce){.motion{display:none}}</style>
-<rect width="1280" height="692" rx="24" fill="#11151b"/>
-<rect width="1280" height="692" rx="24" fill="url(#grid)"/>
-<rect x=".5" y=".5" width="1279" height="691" rx="23.5" stroke="#303844"/>
-<text x="40" y="45" font-size="11" fill="#c3b0ee" class="mono">SYSTEM / OWNERSHIP</text>
-<text x="40" y="100" font-size="43" fill="#f4efe6" class="serif">One workspace. Clear ownership.</text>
-<rect x="40" y="160" width="530" height="270" rx="18" fill="#1a202a" stroke="#c3b0ee"/>
-<text x="64" y="194" font-size="12" fill="#c3b0ee" class="mono">WEB / COORDINATE</text>
-<rect x="64" y="220" width="229" height="72" rx="10" fill="#222936" stroke="#303844"/>
-<rect x="317" y="220" width="229" height="72" rx="10" fill="#222936" stroke="#303844"/>
-<text x="82" y="264" font-size="25" fill="#f4efe6" >Chat</text>
-<text x="335" y="264" font-size="25" fill="#f4efe6" >Command Map</text>
-<path d="M64 314h482" fill="none" stroke="#303844" stroke-width="1.5" />
-<ellipse cx="92" cy="343" rx="14" ry="6" stroke="#c3b0ee"/>
-<path d="M78 343v23c0 8 28 8 28 0v-23M78 354c0 8 28 8 28 0" fill="none" stroke="#c3b0ee" stroke-width="1.5" />
-<text x="126" y="351" font-size="19" fill="#f4efe6" >Shared graph · claims · reports</text>
-<text x="126" y="378" font-size="14" fill="#a3a9b4" >SQLite state + display archive</text>
-<text x="64" y="410" font-size="10" fill="#a3a9b4" class="mono">ONE GRAPH OWNER</text>
-<rect x="722" y="160" width="518" height="270" rx="18" fill="#18211f" stroke="#b6dcb7"/>
-<text x="746" y="194" font-size="12" fill="#b6dcb7" class="mono">HARNESS / EXECUTE</text>
-<rect x="746" y="217" width="470" height="51" rx="10" fill="#1e2b26" stroke="#34483d"/>
-<text x="764" y="249" font-size="21" fill="#f4efe6" >Main Session</text>
-<text x="1198" y="249" font-size="14" fill="#b6dcb7" class="mono" text-anchor="end">1 AgentLoop</text>
-<rect x="746" y="282" width="470" height="51" rx="10" fill="#1e2b26" stroke="#34483d"/>
-<text x="764" y="314" font-size="21" fill="#f4efe6" >Child A</text>
-<text x="1198" y="314" font-size="14" fill="#b6dcb7" class="mono" text-anchor="end">1 AgentLoop</text>
-<rect x="746" y="347" width="470" height="51" rx="10" fill="#1e2b26" stroke="#34483d"/>
-<text x="764" y="379" font-size="21" fill="#f4efe6" >Child B</text>
-<text x="1198" y="379" font-size="14" fill="#b6dcb7" class="mono" text-anchor="end">1 AgentLoop</text>
-<path d="M570 295H722" fill="none" stroke="#c3b0ee" stroke-width="1.5" marker-end="url(#arrow)"/>
-<g class="motion" fill="#c3b0ee">
-<circle r="8" opacity=".12"/>
-<circle r="3"/>
-<animateMotion dur="8s" repeatCount="indefinite" path="M570 295H722"/>
-</g>
-<text x="646" y="270" font-size="10" fill="#a3a9b4" class="mono" text-anchor="middle">PROCESS</text>
-<text x="646" y="290" font-size="10" fill="#a3a9b4" class="mono" text-anchor="middle">/ JSONL</text>
-<rect x="40" y="491" width="530" height="113" rx="14" fill="#1d2029" stroke="#303844"/>
-<text x="64" y="523" font-size="11" fill="#c3b0ee" class="mono">SHARED CONFIGURATION</text>
-<text x="64" y="556" font-size="21" fill="#f4efe6" >Providers · authentication · capabilities</text>
-<text x="64" y="583" font-size="15" fill="#a3a9b4" >Models and reasoning effort stay Session-specific.</text>
-<path d="M305 491V454H692V295H710" fill="none" stroke="#c3b0ee" stroke-width="1.5" stroke-dasharray="3 6"/>
-<rect x="722" y="491" width="247" height="100" rx="14" fill="#1b241f" stroke="#303844"/>
-<text x="742" y="526" font-size="27" fill="#f4efe6" class="serif">Models</text>
-<text x="742" y="560" font-size="15" fill="#b6dcb7" >Text + optional vision</text>
-<rect x="993" y="491" width="247" height="100" rx="14" fill="#24211e" stroke="#303844"/>
-<text x="1013" y="526" font-size="27" fill="#f4efe6" class="serif">Project</text>
-<text x="1013" y="560" font-size="15" fill="#ddb98b" >Files · tools · MCP</text>
-<path d="M981 430V471H845.5V491" fill="none" stroke="#b6dcb7" stroke-width="1.5" />
-<path d="M981 471H1116.5V491" fill="none" stroke="#ddb98b" stroke-width="1.5" />
-<text x="40" y="644" font-size="12" fill="#a3a9b4" class="mono">WEB ORCHESTRATES · EACH NATIVE SESSION EXECUTES ITS OWN LOOP</text>
-<text x="40" y="668" font-size="9" fill="#a3a9b4" class="mono">ARCHITECTURE ILLUSTRATION / NOT LIVE TRAFFIC</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="624" viewBox="0 0 1440 624" fill="none" role="img" aria-labelledby="title description">
+  <title id="title">Inside a Command Map</title>
+  <desc id="description">The browser connects to the local Web service over HTTP and SSE. The service coordinates separate native CLI processes for a commander and two example workers, each with one AgentLoop.</desc>
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse"><circle cx="14" cy="14" r="1" fill="#73b39c" opacity=".22"/></pattern>
+    <marker id="end" viewBox="0 0 12 12" refX="10" refY="6" markerWidth="8" markerHeight="8" orient="auto"><path d="M2 1L9 6 2 11" fill="none" stroke="#ace7ca" stroke-width="1.5"/></marker>
+  </defs>
+  <style>
+    .serif{font-family:Georgia,"Times New Roman",serif}
+    .sans{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+    .mono{font-family:Menlo,Consolas,monospace;letter-spacing:1.3px}
+    @media(prefers-reduced-motion:reduce){.motion{display:none}}
+  </style>
+  <rect width="100%" height="100%" fill="#092b27" rx="24"/>
+  <rect width="100%" height="100%" fill="url(#grid)" rx="24"/>
+  <text x="52" y="59" font-size="18" fill="#ace7ca" class="mono" text-anchor="start" >WEB  /  LOCAL WORKSPACE</text>
+  <text x="50" y="122" font-size="53" fill="#fbf4e8" class="serif" text-anchor="start" letter-spacing="-1.6">Inside a Command Map</text>
+  <g transform="translate(1347 85)">
+    <ellipse rx="60" ry="18" transform="rotate(-30)" stroke="#73b39c" stroke-width="1.2"/>
+    <ellipse rx="60" ry="18" transform="rotate(30)" stroke="#73b39c" stroke-width="1.2"/>
+    <path d="M0-14Q1-1 14 0Q1 1 0 14Q-1 1-14 0Q-1-1 0-14Z" fill="#f4ce87"/>
+    <circle cx="-37" cy="-6" r="3.6" fill="#ace7ca"/><circle cx="24" cy="-29" r="3.6" fill="#f4ce87"/>
+  </g>
+  <path d="M52 156H1388" stroke-width="1.4" stroke="#31564e" />
+  <path d="M235 303H507" stroke-width="2.3" stroke="#73b39c" marker-end="url(#end)"/>
+  <g class="motion">
+    <animateMotion path="M235 303H507" dur="4s" begin="-2.8s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.09;.91;1" dur="4s" begin="-2.8s" repeatCount="indefinite"/>
+    <circle cx="0" cy="0" r="13" fill="#f4ce87" opacity=".14"/><circle cx="0" cy="0" r="5" fill="#f4ce87"/>
+  </g>
+  <path d="M651 315H807Q833 315 833 289V257Q833 227 863 227H951" stroke-width="2.3" stroke="#73b39c" marker-end="url(#end)"/>
+  <g class="motion">
+    <animateMotion path="M651 315H807Q833 315 833 289V257Q833 227 863 227H951" dur="4s" begin="-0.3s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.09;.91;1" dur="4s" begin="-0.3s" repeatCount="indefinite"/>
+    <circle cx="0" cy="0" r="13" fill="#f4ce87" opacity=".14"/><circle cx="0" cy="0" r="5" fill="#f4ce87"/>
+  </g>
+  <path d="M651 315H951" stroke-width="2.3" stroke="#73b39c" marker-end="url(#end)"/>
+  <g class="motion">
+    <animateMotion path="M651 315H951" dur="4s" begin="-1.6s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.09;.91;1" dur="4s" begin="-1.6s" repeatCount="indefinite"/>
+    <circle cx="0" cy="0" r="13" fill="#f4ce87" opacity=".14"/><circle cx="0" cy="0" r="5" fill="#f4ce87"/>
+  </g>
+  <path d="M651 315H807Q833 315 833 341V373Q833 403 863 403H951" stroke-width="2.3" stroke="#73b39c" marker-end="url(#end)"/>
+  <g class="motion">
+    <animateMotion path="M651 315H807Q833 315 833 341V373Q833 403 863 403H951" dur="4s" begin="-3.1s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.09;.91;1" dur="4s" begin="-3.1s" repeatCount="indefinite"/>
+    <circle cx="0" cy="0" r="13" fill="#f4ce87" opacity=".14"/><circle cx="0" cy="0" r="5" fill="#f4ce87"/>
+  </g>
+  <path d="M507 327H235" stroke-width="2.3" stroke="#73b39c" marker-end="url(#end)"/>
+  <g class="motion">
+    <animateMotion path="M507 327H235" dur="4s" begin="-1.2s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;1;1;0" keyTimes="0;.09;.91;1" dur="4s" begin="-1.2s" repeatCount="indefinite"/>
+    <circle cx="0" cy="0" r="13" fill="#ace7ca" opacity=".14"/><circle cx="0" cy="0" r="5" fill="#ace7ca"/>
+  </g>
+  <g transform="translate(162 315)">
+    <circle r="65" stroke="#ace7ca" stroke-width="1.5" opacity=".65" stroke-dasharray="1 8"/>
+    <circle r="55" stroke="#ace7ca" stroke-width="1.7" fill="#133c36"/>
+    <circle r="48" fill="#ace7ca" opacity=".08"/>
+    <path d="M-22-19H22Q26-19 26-15V15Q26 19 22 19H-22Q-26 19-26 15V-15Q-26-19-22-19ZM-25-7H25M-17-13H-16M-9-13H-8M-8-6V18" stroke-width="3" stroke="#ace7ca" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <text x="162" y="437" font-size="36" fill="#fbf4e8" class="serif" text-anchor="middle" >Browser</text>
+  <text x="162" y="477" font-size="23" fill="#b9d7ca" class="sans" text-anchor="middle" >Chat + Command Map</text>
+  <g transform="translate(580 315)">
+    <circle r="65" stroke="#ace7ca" stroke-width="1.5" opacity=".65" stroke-dasharray="1 8"/>
+    <circle r="55" stroke="#ace7ca" stroke-width="1.7" fill="#133c36"/>
+    <circle r="48" fill="#ace7ca" opacity=".08"/>
+    <path d="M-20-22H20Q23-22 23-19V-7Q23-4 20-4H-20Q-23-4-23-7V-19Q-23-22-20-22ZM-13-13H-11M3-13H13M-20 4H20Q23 4 23 7V19Q23 22 20 22H-20Q-23 22-23 19V7Q-23 4-20 4ZM-13 13H-11M3 13H13" stroke-width="3" stroke="#ace7ca" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <text x="580" y="437" font-size="36" fill="#fbf4e8" class="serif" text-anchor="middle" >Web service</text>
+  <text x="580" y="477" font-size="23" fill="#b9d7ca" class="sans" text-anchor="middle" >Mission graph + reports</text>
+  <text x="371" y="275" font-size="20" fill="#ace7ca" class="mono" text-anchor="middle" >HTTP / SSE</text>
+  <text x="799" y="202" font-size="20" fill="#ace7ca" class="mono" text-anchor="middle" >CLI SESSIONS</text>
+  <g transform="translate(961 227)">
+    <rect width="427" y="-36" height="72" rx="15" stroke="#f4ce87" stroke-width="1.5" fill="#133c36"/>
+    <g transform="translate(43 0) scale(.68)"><path d="M-20-14A23 23 0 0 1 21-9M21-21V-9H9M20 14A23 23 0 0 1-21 9M-21 21V9H-9M-3-6L6 0-3 6Z" stroke-width="3.8" stroke="#f4ce87" stroke-linejoin="round" stroke-linecap="round"/></g>
+    <text x="81" y="10" font-size="29" fill="#fbf4e8" class="serif" text-anchor="start" >Commander</text>
+    <text x="402" y="8" font-size="22" fill="#f4ce87" class="mono" text-anchor="end" >1 loop</text>
+  </g>
+  <g transform="translate(961 315)">
+    <rect width="427" y="-36" height="72" rx="15" stroke="#73b39c" stroke-width="1.5" fill="#133c36"/>
+    <g transform="translate(43 0) scale(.68)"><path d="M-20-14A23 23 0 0 1 21-9M21-21V-9H9M20 14A23 23 0 0 1-21 9M-21 21V9H-9M-3-6L6 0-3 6Z" stroke-width="3.8" stroke="#ace7ca" stroke-linejoin="round" stroke-linecap="round"/></g>
+    <text x="81" y="10" font-size="29" fill="#fbf4e8" class="serif" text-anchor="start" >Worker A</text>
+    <text x="402" y="8" font-size="22" fill="#ace7ca" class="mono" text-anchor="end" >1 loop</text>
+  </g>
+  <g transform="translate(961 403)">
+    <rect width="427" y="-36" height="72" rx="15" stroke="#73b39c" stroke-width="1.5" fill="#133c36"/>
+    <g transform="translate(43 0) scale(.68)"><path d="M-20-14A23 23 0 0 1 21-9M21-21V-9H9M20 14A23 23 0 0 1-21 9M-21 21V9H-9M-3-6L6 0-3 6Z" stroke-width="3.8" stroke="#ace7ca" stroke-linejoin="round" stroke-linecap="round"/></g>
+    <text x="81" y="10" font-size="29" fill="#fbf4e8" class="serif" text-anchor="start" >Worker B</text>
+    <text x="402" y="8" font-size="22" fill="#ace7ca" class="mono" text-anchor="end" >1 loop</text>
+  </g>
+  <path d="M52 518H1388" stroke-width="1.4" stroke="#31564e" />
+  <text x="720" y="576" font-size="29" fill="#ace7ca" class="serif" text-anchor="middle" font-style="italic">Each session owns its model calls, tools and history.</text>
 </svg>
