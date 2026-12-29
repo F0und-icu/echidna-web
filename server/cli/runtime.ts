@@ -3,16 +3,18 @@ import {randomUUID} from 'node:crypto';
 import {realpathSync,statSync} from 'node:fs';
 import {basename,join} from 'node:path';
 import type {Archive} from '../storage/archive.js';
+import type {KnowledgeBrief} from '../mission/knowledge.js';
+import type {TurnCost} from '../../shared/knowledge.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
-import {childExit, deferred, jsonCommand, lines, startChat} from './process.js';
+import {childExit, deferred, jsonCommand, lines, startChat,type CommandMapDriver} from './process.js';
 import {mcpConnections,mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configTable,parseConfig} from '../config.js';
 import {HistoryCache} from './history-cache.js';
 import {TurnDisplay} from './turn-display.js';
 import {TerminalFeed} from '../terminals/observations.js';
-import {withoutModelContext} from '../settings/model-context.js';
+import {nativeCommand,withoutModelContext} from '../settings/model-context.js';
 import {deleteSession,type SessionLifecycleInput} from '../storage/session-lifecycle.js';
 import type {ProjectFiles} from '../storage/project-files.js';
 import type {AgentSource} from '../../shared/guidance.js';
@@ -62,7 +64,8 @@ export class Runtime {
   readonly terminals = new TerminalFeed();
   mcp?:ReturnType<typeof mcpConnections>;
   private display = new TurnDisplay();
-  private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object}>();
+  private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object;preparedAt?:number}>();
+  turnCost?:TurnCost;
   private responses?: {id:string;session:string;events:ModelResponse[]};
   private runId = '';
   private binding: 'needed' | 'waiting' | 'known' | 'unavailable' = 'needed';
@@ -89,9 +92,10 @@ export class Runtime {
   private releaseRequest?: {done:ReturnType<typeof deferred<void>>;result?:{status:'released'|'rejected';message:string}};
   private releaseSupported = false;
   private hostSupported = false;
+  supportsKnowledge = false;
   private mapSelectionSupported = false;
   private appliedHostText?: string;
-  private hostUpdate?: {text:string;done:ReturnType<typeof deferred<void>>;result?:{status:'applied'|'rejected';message:string}};
+  private hostUpdate?: {text?:string;done:ReturnType<typeof deferred<void>>;result?:{status:'applied'|'rejected';message:string}};
   private restoring?: {session:string;binaryVersion:string;items:unknown[]|null;complete:boolean;version?:string};
   private started = deferred<void>();
   private paste?: ReturnType<typeof deferred<boolean>>;
@@ -103,12 +107,12 @@ export class Runtime {
   private pending: Promise<void> = Promise.resolve();
 
   constructor(binary: string, project: string, config: string, private archive: Archive, private changed: () => void, history?:HistoryCache,
-      private readonly commandMapPort?:string) {
+      readonly commandMap?:CommandMapDriver) {
     this.binary = realpathSync(binary);
     this.project = realpathSync(project);
     this.config = realpathSync(config);
     this.history = history ?? new HistoryCache(this.binary,this.project,read=>read(this.archive));
-    this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project, commandMapPort!==undefined);
+    this.configurations = new SessionConfigurations(archive.directory, this.config, this.binary, this.project, commandMap!==undefined);
   }
 
   get configuration() {
@@ -132,6 +136,19 @@ export class Runtime {
   get ready() { return this.inputReady && this.acceptingCommands; }
   get supportsHostContext() { return this.hostSupported; }
   get supportsMapSelection() { return this.mapSelectionSupported; }
+  get selectingContext() {
+    return this.active&&!this.broken&&[...this.samples.values()].some(s=>s.role==='task selection'&&s.session===this.session);
+  }
+  selectionSince(start:number) {
+    let requests=0,ms=0;
+    for(const row of this.display.messages.slice(start)) {
+      if(row.role==='activity'&&row.provider_role==='task selection'&&row.time&&row.finished_at) {
+        requests++;
+        ms+=Date.parse(row.finished_at)-Date.parse(row.time);
+      }
+    }
+    return requests?{requests,ms}:undefined;
+  }
 
   async discover() {
     const list = await jsonCommand(this.binary, this.project, this.config, ['session', 'list']);
@@ -224,7 +241,7 @@ export class Runtime {
       this.runningSnapshot = snapshot;
       this.runId=randomUUID();
       try {
-        this.child = startChat(this.binary, this.project, running.config, id, this.commandMapPort);
+        this.child = startChat(this.binary, this.project, running.config, id, this.commandMap);
         this.reader = this.observe(this.child, id);
         await this.started.promise;
       } catch (error) {
@@ -275,13 +292,15 @@ export class Runtime {
     }).then(()=>result);
   }
 
-  updateHostContext(text:string) {
+  updateHostContext(text:string,knowledge?:KnowledgeBrief) {
     return this.exclusive(async()=>{
       if(!this.ready||!this.hostSupported)throw new Conflict('The running Session is not ready for Host context.');
-      if(this.appliedHostText===text)return;
+      // Grants expire on send. Only unchanged guidance with no pending
+      // grant can skip the host acknowledgement.
+      if(!knowledge&&this.appliedHostText===text)return;
       const done=deferred<void>();
-      this.hostUpdate={text,done};this.inputReady=false;this.changed();
-      try {await Promise.all([this.write('/host context '+JSON.stringify({text})+'\n'),done.promise]);}
+      this.hostUpdate={text:knowledge?undefined:text,done};this.inputReady=false;this.changed();
+      try {await Promise.all([this.write('/host context '+JSON.stringify({text,knowledge})+'\n'),done.promise]);}
       finally {this.hostUpdate=undefined;this.changed();}
     });
   }
@@ -445,7 +464,10 @@ export class Runtime {
       this.agentId = record.agent_id === null ? null : stringField(record, 'agent_id');
       this.releaseSupported = record.session_release === true;
       this.hostSupported = record.host_context === true;
+      this.supportsKnowledge = record.shared_knowledge === true;
       this.mapSelectionSupported = record.map_task_selection === true;
+      if(this.commandMap?.isolation&&record.map_isolation!==this.commandMap.isolation)
+        throw new Error('The CLI did not confirm the assigned context isolation.');
       this.effectiveScope = record.memory as 'agent' | 'project' | 'none';
       const source = object(record.source);
       if (source.kind !== 'local' && source.kind !== 'builtin') throw new Error('Unknown Agent definition source.');
@@ -613,11 +635,20 @@ export class Runtime {
       }
       case 'model_request': {
         const {sample,requestId}=this.observedSample(row);
+        if(this.turnCost) {
+          this.turnCost.requests++;
+          sample.preparedAt=performance.now();
+        }
         this.archive.observeRequest(sample.session,sample.id,modelRequest(row),this.runId,requestId);
         break;
       }
       case 'model_response': {
         const {sample}=this.observedSample(row),event=modelResponse(row);
+        if(this.turnCost&&sample.preparedAt!==undefined&&(event.kind==='text_delta'||event.kind==='reasoning_delta')&&event.text) {
+          this.turnCost.firstDeltaMs+=Math.round(performance.now()-sample.preparedAt);
+          this.turnCost.deltas++;
+          delete sample.preparedAt;
+        }
         if(this.responses?.id!==sample.id)this.flushResponses();
         this.responses??={session:sample.session,id:sample.id,events:[]};
         this.responses.events.push(event);
@@ -668,6 +699,14 @@ export class Runtime {
         this.archive.restoreMedia(this.session!,[{kind:'tool_result',result}]);break;
       }
       case 'assistant_delta': this.display.delta(stringField(row, 'text')); break;
+      case 'knowledge_selection': {
+        if(!this.turnCost)throw new Error('Unexpected knowledge selection outside a task input.');
+        const offered=numberField(row,'offered'),selected=numberField(row,'selected');
+        const offeredBytes=numberField(row,'offered_bytes'),selectedBytes=numberField(row,'selected_bytes');
+        if(selected>offered||selectedBytes>offeredBytes)throw new Error('Invalid knowledge selection counts.');
+        this.turnCost.knowledge={offered,selected,offeredBytes,selectedBytes};
+        break;
+      }
       case 'timing':
         // Startup Resume uses the same event type, before there is a user Turn.
         if(!this.turnInProgress)return;
@@ -763,23 +802,26 @@ export class Runtime {
   send(input: string, image?: {path: string; name: string;kind?:Attachment['kind']},taskSelection=false) {
     return this.exclusive(async () => {
       if (typeof input !== 'string' || !input.trim()) throw new BadRequest('Enter a message.');
-      const text = input.replaceAll('\r\n', '\n');
+      const normalized=input.replaceAll('\r\n','\n'),command=nativeCommand(normalized);
+      // The CLI compares control lines verbatim. Preserve ordinary task spacing.
+      const text=command??normalized;
       // A local read belongs in the inspector, never in the transcript archive.
       if(/^\/capabilities(?:\s|$)/.test(text.trimStart()))throw new BadRequest('Use Capabilities to inspect the local snapshot.');
       // The picker owns the saved/applied revision handshake for this command.
       if(text.trimStart().startsWith('/model reload'))throw new BadRequest('Use the model picker to apply model settings in this workbench.');
       if(text.trimStart().startsWith('/session release'))throw new BadRequest('Use Session lifecycle commands to release this connection.');
       if(text.trimStart().startsWith('/host context'))throw new BadRequest('Host context is supplied by the workbench.');
-      if (text.includes('\r') || text === '/paste' || text.trim()==='/paste --task-selection' || (text.includes('\n') && text.split('\n').includes('/end'))) {
+      if (normalized.includes('\r') || text === '/paste' || text==='/paste --task-selection' || (text.includes('\n') && text.split('\n').includes('/end'))) {
         throw new BadRequest('This message cannot be framed as one Echidna input.');
       }
-      if (image && text.trimStart().startsWith('/')) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
+      if (image && command) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
       if (!this.ready) throw new Conflict('Echidna is not ready for input.');
-      if(!text.trimStart().startsWith('/')||text.trim()==='/resume') {
+      if(!command||text==='/resume') {
+        this.turnCost={requests:0,firstDeltaMs:0,deltas:0};
         this.lastTurn=null;
         this.lastToolResult=undefined;
       }
-      if(text.trim()==='/resume')this.turnInProgress=false;
+      if(text==='/resume')this.turnInProgress=false;
       this.inputReady = false;
       this.changed();
       let mayHaveImage = !!image;
@@ -827,8 +869,10 @@ export class Runtime {
       this.agentId = this.effectiveScope = null;
     }
     this.display.user(text, imageName);
-    if(!text.trimStart().startsWith('/'))this.turnInProgress=true;
-    if (!text.startsWith('/')) this.archive.title(this.session!, withoutModelContext(text));
+    if(!nativeCommand(text)){
+      this.turnInProgress=true;
+      this.archive.title(this.session!, withoutModelContext(text));
+    }
     await this.write(data);
     this.changed();
   }

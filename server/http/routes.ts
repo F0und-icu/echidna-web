@@ -58,12 +58,12 @@ function staticFiles(app: FastifyInstance) {
   const root = fileURLToPath(new URL('../../../public/', import.meta.url));
   const types: Record<string,string> = {'.css':'text/css', '.html':'text/html', '.svg':'image/svg+xml', '.js':'text/javascript','.txt':'text/plain'};
   const assets = ['index.html', 'style.css', 'panels.css', 'request-observations.css', 'conversation.css', 'billing.css', 'capabilities.css', 'configuration.css', 'guidance.css', 'mission.css', 'mission-windows.css', 'mission-picker.css', 'mission-requests.css', 'mark.svg','terminal.css','assets/terminal/xterm.css',
-    'assets/terminal/xterm-LICENSE.txt','assets/terminal/fit-LICENSE.txt',
+    'knowledge.css','assets/terminal/xterm-LICENSE.txt','assets/terminal/fit-LICENSE.txt',
     ...readdirSync(join(root, 'assets'), {recursive:true, encoding:'utf8'}).filter(name => name.endsWith('.js')).map(name => 'assets/' + name)];
   for (const file of assets) {
     app.get('/' + file, (request, reply) => reply.type(types[extname(file)]).send(createReadStream(join(root, file))));
   }
-  for (const page of ['/', '/billing', '/capabilities', '/configuration', '/guidance', '/missions','/terminal',
+  for (const page of ['/', '/billing', '/capabilities', '/knowledge', '/configuration', '/guidance', '/missions','/terminal',
     ...['conversation','sessions','requests','capabilities','terminal','configuration','instructions','memory','billing','experience'].map(view=>'/missions/'+view)]) {
     app.get(page, (request, reply) => reply.type('text/html').send(createReadStream(join(root, 'index.html'))));
   }
@@ -232,14 +232,15 @@ export function application(initial:Workbench,chats=new ChatSessions(initial),co
   });
   app.post('/api/session/stop',request=>chats.current.stopTurn(payload(request.body).session));
   app.post('/api/message', async request => {
+    const chatKnowledge=(text:string)=>({knowledge:(enabled:boolean)=>enabled?missions.knowledge().brief(text):undefined});
     if (request.isMultipart()) {
-      await withImage(request, data => chats.current.send(data.session, data.text, data.image));
+      await withImage(request, data => chats.current.send(data.session,data.text,data.image,undefined,false,chatKnowledge(data.text)));
     } else {
       const {session,text} = payload(request.body);
       if (typeof text !== 'string') throw new BadRequest('Expected a text message.');
       const reload=/^\/agent reload(?: (\/[^\r\n\0]*))?$/.exec(text);
       if(reload&&reload[0]===text&&(!reload[1]||reload[1].trim()===reload[1]))await chats.current.agentReload(session,reload[1]);
-      else await chats.current.send(session, text);
+      else await chats.current.send(session,text,undefined,undefined,false,chatKnowledge(text));
     }
     return {ok:true};
   });

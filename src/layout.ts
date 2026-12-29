@@ -192,6 +192,18 @@ function view(id: string | null, origin?: HTMLElement, fromHistory = false, dest
   else if (!id) (drawer.matches || layout.sidebarHidden ? sidebarToggle : byId("overview-link")).focus();
 }
 
+export function workspaceLink(page:'knowledge'|'missions',label:string,query:Record<string,string>={}) {
+  const link=document.createElement('a'),params=new URLSearchParams(query);
+  link.href='/'+page+(params.size?'?'+params:'');
+  link.textContent=label;
+  link.onclick=event=>{
+    if(event.button||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    view(page,link,false,link.pathname+link.search);
+  };
+  return link;
+}
+
 export function showConversation() {
   if(focusView!=='conversation')view('conversation');
   else if(drawer.matches)setDrawer(false);

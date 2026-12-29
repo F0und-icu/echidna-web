@@ -5,6 +5,17 @@ const candidates = (providers: ComposerProvider[]) => providers.filter(provider 
   .map(({id, model, effort, catalog}) => ({id, model, effort, catalog:catalog === true}));
 
 export type ModelContextRole = 'chat' | 'commander' | 'worker';
+// Mirror CLI input framing. An absolute path or an unknown slash word
+// starts an ordinary model turn and must receive fresh per-input context.
+const controls=new Set(['/agent','/agent reload','/agent use','/audio','/capabilities','/compact','/exit',
+  '/host context','/image','/memory','/model reload','/paste','/paste --task-selection','/resume','/rsi reconcile','/session release','/stop']);
+const commandsWithArgs=['/agent reload ','/agent use ','/audio ','/capabilities ','/domain ','/host context ','/image ','/model reload ','/phase '];
+export function nativeCommand(text:string) {
+  // Preserve paste framing and the exact spelling of state-changing commands.
+  // The read-only context inspector accepts horizontal padding in the composer.
+  if(/^[ \t]*\/context[ \t]*$/.test(text))return '/context';
+  if(text.startsWith('/')&&(controls.has(text)||commandsWithArgs.some(prefix=>text.startsWith(prefix))))return text;
+}
 export const MODEL_CONTEXT_MARKER = '\n\n[Echidna Web model context; host-supplied configuration data and usage guidance]\n';
 
 /** Display titles and offline fixtures use the task before the explicit host suffix. */
@@ -15,7 +26,7 @@ export function withoutModelContext(text: string): string {
 
 /** Task context uses the public model projection, never configuration documents. */
 export function withModelContext(text: string, settings: ComposerSettings, role: ModelContextRole, agentInstructions=''): string {
-  if (text.trimStart().startsWith('/')) return text;
+  if (nativeCommand(text.trim())) return text;
   const context = {
     revision:settings.revision,
     resourcesRevision:settings.resourcesRevision,

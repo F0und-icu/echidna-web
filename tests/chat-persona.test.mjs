@@ -30,6 +30,8 @@ test('Chat bootstrap is isolated by owned identity and exact source state, never
   const guide=(role='chat')=>agentContext(binding,'/echidna','/project','/config',role,{url:'http://127.0.0.1/reload',session:binding.session},root);
   const first=guide(),seed=await readFile(join(dirname(manifest),'persona.md'),'utf8');
   assert.match(first,/## Establish this Chat persona from the user task/);
+  assert.match(first,/If the task is read-only or forbids file or persona changes, skip initialization, checks and reload/);
+  assert.doesNotMatch(first,/before doing substantive task work/);
   assert.match(first,/Do not assume a security, programming or writing specialty/);
   assert.equal(data(first).initialization.persona,join(dirname(manifest),'persona.md'));
   assert.deepEqual(data(first).commands.check,['/echidna','--config','/config','agent','check',manifest]);
@@ -130,6 +132,23 @@ test('HTTP new Chat binds independent neutral sources while preserving models/ru
   const restored=await open(one.session);
   assert.equal(restored.id,one.id);assert.equal(restored.source.manifest_path,one.source);
   assert.equal(await readFile(demo.config,'utf8'),startup);
+});
+
+test('a read-only first task receives the persona exception and can finish on the unchanged bootstrap',options,async t=>{
+  const {bench,wait,wires,create}=await fixture(t);
+  const chat=await create(),persona=join(dirname(chat.source),'persona.md');
+  const before=await readFile(persona),task='只读核对。不要写文件或修改自己的配置、角色定义。';
+  await bench.send(chat.session,task);
+  await wait(()=>bench.runtime.ready);
+  const primary=wires.filter(wire=>wire.tools?.length);
+  assert.ok(primary.length);
+  for(const wire of primary) {
+    assert.match(wire.instructions,/skip initialization, checks and reload/);
+    assert.ok(wire.input.some(item=>item.role==='user'&&item.content.some(part=>part.text===task)));
+  }
+  assert.deepEqual(await readFile(persona),before);
+  assert.equal(data((await bench.operatingGuide(chat.session)).text).initialization.pending,true);
+  assert.deepEqual(bench.state().messages.filter(row=>row.role==='user').map(row=>row.text),[task]);
 });
 
 test('first-task fixture authors and checks persona, queues native reload, then next explicit Turn uses its actual bytes',options,async t=>{

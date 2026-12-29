@@ -1,13 +1,31 @@
-import {mkdirSync, openSync, closeSync, chmodSync} from 'node:fs';
-import {dirname} from 'node:path';
+import {existsSync, mkdirSync, openSync, closeSync, chmodSync} from 'node:fs';
+import {dirname,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import type {MissionData, MissionEvent, Worker} from '../../shared/mission.js';
 import {Conflict} from '../errors.js';
 
 const empty = (): MissionData => ({missions:[], workers:[], items:[], attempts:[], reports:[], lessons:[], evaluations:[],inbox:[]});
+function workers(db:DatabaseSync):Worker[] {
+  return JSON.parse((db.prepare("SELECT json_extract(data,'$.workers') AS workers FROM state WHERE id=1").get() as {workers:string}).workers);
+}
 
 /** Coordinator facts only. Native Session and Receipt records stay in their projects. */
 export class MissionStore {
+  // Read-only views must not acquire the workspace lease or run recovery.
+  private static readOnly<T>(directory:string,initial:T,read:(db:DatabaseSync)=>T):T {
+    const path=join(directory,'command','missions.sqlite3');
+    if(!existsSync(path))return initial;
+    const db=new DatabaseSync(path,{readOnly:true});
+    try {return read(db);} finally {db.close();}
+  }
+  static savedWorkers(directory:string) {return this.readOnly(directory,[],workers);}
+  static snapshot(directory:string) {
+    return this.readOnly(directory,{revision:0,data:empty()},db=>{
+      const row=db.prepare('SELECT data, (SELECT coalesce(max(sequence),0) FROM events) AS revision FROM state WHERE id=1').get() as {data:string;revision:number};
+      // Polling an unchanged revision does not need to decode the project again.
+      return {revision:row.revision,get data():MissionData {return JSON.parse(row.data);}};
+    });
+  }
   private readonly db:DatabaseSync;
   private readonly lease:DatabaseSync;
   constructor(path:string) {
@@ -29,7 +47,7 @@ export class MissionStore {
     } catch(error) {database?.close();this.lease.close();throw error;}
   }
   read():MissionData { return JSON.parse((this.db.prepare('SELECT data FROM state WHERE id=1').get() as {data:string}).data); }
-  workers():Worker[] { return JSON.parse((this.db.prepare("SELECT json_extract(data,'$.workers') AS workers FROM state WHERE id=1").get() as {workers:string}).workers); }
+  workers() {return workers(this.db);}
   get revision() { return Number((this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM events').get() as {n:number}).n); }
   events(after=0,mission?:string):MissionEvent[] {
     return (this.db.prepare(`SELECT sequence,data FROM events WHERE sequence > ?

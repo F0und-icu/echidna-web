@@ -64,7 +64,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   fs.appendFileSync('received',line+'\\n');
   if(line==='/compact'){prompt();return;}
   if(line==='/agent'){
-    emit('message',{text:JSON.stringify({session_id:'one',agent_id:'writer',definition_digest:'fixture-digest',memory:'project',source:{kind:'builtin',template:'technical_writing'},research_enabled:false,...(mode==='legacy'?{}:{host_context:true})})});prompt();return;
+    emit('message',{text:JSON.stringify({session_id:'one',agent_id:'writer',definition_digest:'fixture-digest',memory:'project',source:{kind:'builtin',template:'technical_writing'},research_enabled:false,...(mode==='legacy'?{}:{host_context:true,shared_knowledge:true})})});prompt();return;
   }
   if(line.startsWith('/host context ')){
     const payload=JSON.parse(line.slice('/host context '.length));fs.appendFileSync('hosts',JSON.stringify(payload)+'\\n');
@@ -131,6 +131,23 @@ test('Host context is acknowledged once and tasks carry only original user text'
   const hosts=(await f.lines('hosts')).map(JSON.parse);
   assert.equal(hosts.length,1);assert.match(hosts[0].text,/Agent operating guide:/);assert.match(hosts[0].text,/fixture-model/);
   assert.equal(f.runtime.state().messages.filter(row=>row.role==='user').at(-1).text,'A small second task.');
+});
+
+test('an absolute path starts a task and repeated knowledge grants are per input',async t=>{
+  const f=await fixture(t,'stream');await f.open();
+  const grant={cards:[{id:'O-0123456789abcdef01234567',content:'Checked two files'}],sources:[]};
+  const names=['Check the files','/tmp/notes.md compare the two files','  /context/other.md find the missing title  '];
+  for(const text of names) {
+    await f.workbench.send('one',text,undefined,undefined,false,{knowledge:()=>text===names[2]?undefined:grant});
+    for(let i=0;i<100&&!f.runtime.ready;i++)await new Promise(resolve=>setTimeout(resolve,10));
+    assert.equal(f.runtime.ready,true);
+  }
+  assert.deepEqual((await f.lines('hosts')).map(line=>JSON.parse(line).knowledge),[grant,grant,undefined]);
+  assert.deepEqual((await f.lines('tasks')).map(JSON.parse),names);
+  await f.workbench.send('one','  /context  ');
+  for(let i=0;i<100&&!f.runtime.ready;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(JSON.parse((await f.lines('tasks')).at(-1)),'/context');
+  assert.equal((await f.lines('hosts')).length,3);
 });
 
 for(const mode of ['reject-host','no-ack','wrong-host'])test('Host '+mode+' prevents task delivery',{timeout:10000},async t=>{

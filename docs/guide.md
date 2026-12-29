@@ -183,7 +183,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 MCP updates discover tools before applying a new connection. Failed discovery retains the running connections. Project registrations and their tools default to deferred discovery through `tool_search`. Explicit Agent tool declarations take precedence. Remove obsolete declarations and reload the Agent before removing a server that supplies required tools.
 
-**New Session** creates an independent Chat definition and agent memory, then opens its conversation. The first task asks the model to design and save a relevant `persona.md`, validate it, and queue a same-Session reload while completing your task. The initial persona is a neutral bootstrap; the authored persona takes effect after that task finishes and the reload is confirmed. **Agent content → Persona** shows the saved file. A saved file alone does not confirm application. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
+**New Session** creates an independent Chat definition and agent memory. The Chat starts with a neutral persona. For a read-only task or a request that forbids file or persona changes, the guide tells the model to keep that persona and skip its setup, validation and reload. This instruction does not change filesystem permissions. On the first task that permits these steps, the guide asks the model to save a relevant `persona.md`, validate it and queue a same-Session reload while completing your task. **Agent content → Persona** shows the saved file. The new persona takes effect only after reload is confirmed. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
 
 Persona authoring covers six practical dimensions: role/scope, decision priorities,
 autonomy, observable quality, collaboration and evidence-based adaptation. Rules
@@ -208,11 +208,44 @@ If a child’s default configuration cannot be synchronized, its error remains v
 
 <a id="command-map"></a>
 
+## Knowledge · 项目知识图
+
+在 **Command Map** 里选定一个 Mission，顶部的 **Task graph**、**Knowledge graph** 和 **Reasoning map** 分别展示执行依赖、证据关系和决策经过。在任务详情点 **Related knowledge** 查看相关条目，在 **Provenance** 返回来源任务。侧栏的 **Knowledge** 提供项目总览。选择 **Reviewed project library** 可以单独看允许复用的记录。
+
+| 视图 | 用法 |
+| --- | --- |
+| **Graph** | 左侧看原件，中间看观察与事实，右侧看问题与假设。选择一张卡，沿高亮连线查看支持证据、修订和来源。窄屏下按同一顺序纵向排列。 |
+| **Index** | 按任务、状态或类型筛选，用标题、正文、作者、版本或摘要值查找。图上每列最多显示四项，索引可以继续加载结果。 |
+| **Architecture** | 查看五层职责、检索流程和已结算的 Worker 用量。点击 L0 原件、L1 索引、L2 观察、L3 事实或 L4 已审核经验，查看当前范围内的记录。 |
+| **Reasoning map** | 逐步查看问题、报告、改道、排除理由和验收。**Open decisions** 列出待处理事项，**Verified path** 仅展示正式验收所引用的任务及其实际依赖。页面只使用显式记录。 |
+
+同一 Mission 的子任务共享知识图。两个 Mission 使用同一文件、标题或 Worker 不会自动关联。主控可用 `knowledge_search` 查项目库，再把已审条目的 ID 放进任务的 `knowledge_refs`。这只指定供参考的材料。检查真实使用情况时，请核对任务报告和验收依据。单个 Mission 的图保留自己的问题、假设、目标和权限。
+
+主控逐任务指定 `context_mode`。**Shared** 沿用当前 Mission 的关联，**Evidence only** 在新 Session 中只接收原件，**Independent** 在新 Session 中独立判断，**Synthesis** 对照有争议的证据。主控可在任一模式下用 `reframe` 开辟独立路线。是否额外调用模型挑选上下文由 `task_selection` 单独决定。各模式都保留用户目标、权限和验收条件。终端由启动它的 Session 持有，需要更换 Session 时会等待该进程结束或使用其他空闲 Worker。
+
+任务详情的 **Related knowledge** 单列 **Requested project sources**，点击编号可核对原件或历史版本。跨 Mission 引用保留在来源图里。任务尚未产出本地记录时，仍可查阅主控指定的来源。**No explicit link found** 表示尚未发现显式引用、共同主题、输入或依赖。共同主题按规范化后的准确拼写匹配，保留大小写差异。词语命中只用于寻找候选。审核通过的假设仍显示 **Unverified**，待审、退回和已被修订的结论保留在历史中。
+
+在普通报告中可以附带至多八条发现。每条指向同一份报告的准确检查项。事实必须有该项引用的文件。主控接受报告时核对提交的文件和保存的原件。同一 Mission 内相同的已引用原件按内容合并，保留各自来源。使用 `supersedes` 纠正同类型、同主题和同版本的记录，只有审核时仍为当前版本的修订才会生效。旧报告按观察展示。
+
+可以用 `condition` 记录适用条件，使用 `relation` 表达支持、反驳或失效。反驳保留双方并标为 **Disputed**。综合比较时双方共同占用六张卡的额度。若指定的资料放不下，主控会收到缩小范围的提示。失效和替代经审核生效，历史仍可查阅。
+
+任务的输入连线按报告、文件路径和内容摘要核对。**L4** 只收录主控或操作者明确确认的经验。详情中分别显示确认者和写入的身份。无法确认作者的旧经验仍可查阅，标为 **Unverified**，不自动提供给模型。
+
+工作台从现有项目记录构建本地索引，对引用文件的前 8 KiB 提取最多 192 个不同词项。Chat 关闭 **Context** 时不自动查找知识。Command Map 默认按显式关联提供资料，主控可让单次工作再使用原有语义选择。每次至多 6 张卡，每卡最多引用 3 份原件。模型通过 `context_read` 读取已核对摘要的受限摘录，下一条输入重新确定可读范围。查看二进制文件或完整正文请点击 **Download original**。只查看知识图、侧栏或原件不会启动任务恢复。
+
+维护知识不单独调用模型。卡片会占用输入预算，模型主动查阅来源后也可能继续请求。**Worker activity** 汇总已经结束的子任务。首段延迟从准备请求算到首次可见文本或推理片段，卡片比例按选中与提供的 UTF-8 字节数计算。旧记录缺少的测量会标为破折号。
+
 ## Command Map
 
 主控可以直接用 `worker_create`、`model_apply`、`task_launch` 建立第一批工作。子会话用 `task_claim` 原子认领，完成后单独提交 `report_submit`。主控按验收条件审核后，可以用 `task_advance` 把已接受的证据作为下一层任务的依赖。需要检查进程或用量时，在控制 CLI 使用 `inspect --summary --worker ID --session ID`，无需读取完整对话。
 
 确认所有验收条件后，主控单独调用 `mission_finish`，将最终答复写入 `report`。服务端检查每项证据并确认完成后，本轮直接结束。任务概览显示最终报告，原生提交报告的主控会话也可在 **Results** 中查看。已有任务继续按其保存的配置运行。
+
+新建任务时可在 **Permissions and limits** 填写明确边界。展开任务标题下的 **Mission brief** 可核对原始目标、限制和逐项验收条件。这些文字记录用户要求，运行时的实际工具权限仍由原有配置控制。
+
+当原计划的前提可疑时，主控可以提出完全不同的判断。用 `task_advance` 设置 `reframe: true`，说明改换思路的原因和独立检查，任务详情标为 **Independent route**。没有引用时传 `reports: []`。此时旧报告只解释转向，原有工作和未决问题仍需处理。最终完成路径只沿正式验收引用的报告与实际依赖展开。
+
+若要结束一条已有审核结果的分支，单独调用 `task_advance`，提供报告编号、理由和 `stop`，省略 `tasks` 和 `reframe`。可标为 `excluded`、`resolved` 或 `blocked`。已排除的分支不能作为最终验收依据，仍有阻塞时不能完成任务。
 
 [Task map](readme/command-map.png) · [Main conversation](command-main-session.png) · [Child Session](command-sessions.png) · [Results](command-results.png) · [Memory](command-memory.png) · [Command output](command-output.png) · [Sent prompts](command-requests.png) · [Scoped pages](command-navigation.png) · [Mobile](command-mobile.png)
 
@@ -586,6 +619,8 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 ![实际会话中选择任务上下文时的进度提示](task-selection.gif)
 
 ### 命令历史和 Agent 终端
+
+向交互程序发送多行输入后，`bytes_written` 表示写入的字节数。还需要检查原终端的实际输出。macOS 会分段写入长文本。中断或超时后程序可能已收到部分内容，运行时不会自动重发。
 
 Chat 输入框右侧的 **Context** 开关决定是否额外请求模型选择相关历史。每个 Chat 单独保存，默认开启。忙碌时显示排队状态，当前回合结束并收到原生确认后生效。关闭后仍保留当前任务、可验证的历史和必要约束。上下文预算和压缩继续生效，运行中的终端不会关闭。
 

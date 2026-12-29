@@ -1,8 +1,10 @@
 import type {ComposerSettings} from './composer.js';
+import type {ContextMode,Contribution,TurnCost} from './knowledge.js';
 import type {InputRecovery,SessionStatus,Usage} from './workbench.js';
 
 export type WorkState = 'queued' | 'running' | 'awaiting_report' | 'review' | 'accepted' | 'failed' | 'cancelled' | 'unknown';
 export interface Mission {
+  limits?:string;
   id:string; title:string; goal:string; acceptance:string[]; state:'active' | 'paused' | 'completed';
   commander:string; parallelism:number; created:string; report:string | null; reportSession?:string; verification:{criterion:string;reports:string[]}[];
 }
@@ -10,8 +12,14 @@ export interface Worker {
   id:string; name:string; purpose:string; commander:boolean; project:string; definition:string; config:string;
   session:string | null; sessions:string[]; created:string;
   defaultsSyncSession?:string;
+  sessionScopes?:Record<string,{mission:string;isolation?:'independent'|'evidence_only'}>;
 }
 export interface WorkItem {
+  subjects?:string[];
+  context_mode?:ContextMode;
+  knowledge_refs?:string[];
+  reframe?:RouteDecision;
+  plannedBy?:'commander'|'operator';
   input_modality?:'text'|'image'; min_context?:number; task_selection?:boolean;
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
   dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
@@ -22,23 +30,27 @@ export interface WorkItem {
 export interface RouteDecision {reports:string[];reason:string;time:string}
 export interface ToolObservation {name:string;call:string;status:string;time:string}
 export interface Attempt {
+  turns?:TurnCost[];
   id:string; item:string; worker:string; session:string | null; state:WorkState; started:string; ended:string | null;
   inputStarted:boolean;
   configRevision:string | null; configPath:string|null; model:string | null; effort:string | null; vision:string | null; visionEffort:string|null;
   baselineAudits:string[]; usage:Usage[]; error:string | null; report:string | null;
   configurations:AttemptConfiguration[];
+  claimTiming?:{wakeMs:number;selection?:{requests:number;ms:number;effort:string|null}};
   checkpoint?:{due:string;notified?:string;receipt?:ToolObservation};
   sources?:{report:string;path:string;hash:string}[];
 }
 export interface AttemptConfiguration {time:string;revision:string;path:string;model:string;effort:string|null;vision:string|null;visionEffort:string|null;task_selection?:boolean}
-export interface Evidence {path:string; hash:string; bytes:number; snapshot:string}
+export interface Evidence {path:string; hash:string; bytes:number; snapshot:string; indexTerms?:string[]}
 export interface Report {
+  knowledge?:Contribution[];
   id:string; attempt:string; summary:string; checks:{criterion:string; result:string; evidence:string[]}[];
   artifacts:Evidence[]; limitations:string[]; submitted:string; decision:'pending' | 'accepted' | 'returned';
   review:string | null;
   conclusion?:'supported'|'excluded'|'inconclusive';
 }
 export interface Lesson {
+  author?:'operator'|'commander';
   id:string; worker:string; report:string; lesson:string; appliesTo:string; counterexample:string;
   created:string; memoryPath:string;
 }
@@ -63,6 +75,7 @@ export interface InboxMessage {
 export interface ReviewImpact {unlocks:string[];choices:string[]}
 export interface GraphTask {
   item:string;ready:boolean;reason:string|null;dependencies:string[];
+  selectingWorker?:string;
   waitingDecision?:string[];impact?:ReviewImpact;receipt?:ToolObservation;needsPlan?:boolean;
 }
 export interface GraphWorker {worker:string;state:'idle'|'waking'|'working'|'review'|'blocked'|'disconnected';item:string|null}

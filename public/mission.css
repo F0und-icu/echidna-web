@@ -33,7 +33,10 @@
 .mission-brief[open]>summary::after { transform:rotate(90deg); }
 .mission-brief>summary>.icon { width:14px; height:14px; flex:none; }
 .mission-brief>summary>span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.mission-brief>p { margin-top:8px; max-height:240px; overflow:auto; }
+.mission-contract { margin-top:8px; max-height:240px; overflow:auto; font:13px/1.55 var(--sans); overflow-wrap:anywhere; }
+.mission-contract p { margin:0; white-space:pre-wrap; }
+.mission-contract strong { display:block; margin-top:8px; color:var(--sage); }
+.mission-contract ol { margin:0; padding-left:1.5em; }
 .mission-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .mission-header-actions { flex:1 1 440px; min-width:0; max-width:680px; flex-wrap:nowrap; justify-content:flex-end; }
 .mission-header-actions>.mission-button,.mission-header-actions>.mission-primary { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:42px; flex:none; white-space:nowrap; }
@@ -625,6 +628,7 @@
 .mission-tree-item i { width:7px; height:7px; margin-top:6px; flex:none; border:1px solid var(--edge); border-radius:50%; }.mission-tree-item i[data-state=ready] { background:var(--sage); border-color:var(--sage); }.mission-tree-item i[data-state=working] { background:#b69a5f; border-color:#b69a5f; }
 .mission-tree-children { border-left:1px solid var(--edge); margin:0 0 12px 20px; padding-left:7px; }.mission-tree-children .mission-tree-item { position:relative; }.mission-tree-children .mission-tree-item::before { content:''; position:absolute; left:-8px; top:19px; width:8px; border-top:1px solid var(--edge); }
 #mission-sessions:not(:empty) { border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:10px; }
+#mission-sessions:not(:empty)+#recent-sessions:has(.recents-empty) { display:none; }
 @media(max-width:1100px) {
   .mission-header:has(.mission-stack-trigger[hidden]):not(:has(.mission-header-actions>.mission-button)) {
     flex-wrap:nowrap; align-items:center; gap:10px;

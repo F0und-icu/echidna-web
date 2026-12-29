@@ -84,7 +84,8 @@ test('child lifecycle preserves a real running '+start+' until its native stop c
     await assert.rejects(f.control.terminals('commander',current.session,{after:0}),/does not belong/);
     assert.equal(f.requests,requests);
   }
-  for(const input of [closeInput(worker.id),lifecycle('archive',worker.id,current.session),lifecycle('delete',worker.id,older.session)]){
+  for(const input of [{action:'worker.open',actor:'commander',worker:worker.id,new_session:true},
+    closeInput(worker.id),lifecycle('archive',worker.id,current.session),lifecycle('delete',worker.id,older.session)]){
     await assert.rejects(f.command(input),/Jobs\/PTYs/);
     assert.equal(connection.runtime.child,native);assert.equal(connection.runtime.active,true);assert.equal(connection.runtime.ready,true);
     assert.deepEqual(await readFile(events),before);assert.equal(f.requests,requests,'release guards send no model request');

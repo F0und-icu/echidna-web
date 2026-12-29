@@ -388,6 +388,7 @@ test('project reset clears Chat, Command Map, memory and usage across restart wi
   for(let n=0;n<350&&!(await board()).workers[0].ready;n++)await delay(40);
   const worker=(await board()).workers[0];
   assert.ok(worker.ready);
+  assert.equal((await (await get('/api/knowledge')).json()).missions[0].id,mission.id);
   const requests=wireRequests.length;
   const pair=await Promise.all([reset(),reset()]);
   assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
@@ -399,6 +400,8 @@ test('project reset clears Chat, Command Map, memory and usage across restart wi
     assert.equal(current.session,null);assert.equal(current.connected,false);
     for(const key of ['sessions','messages','requests','usage'])assert.deepEqual(current[key],[]);
     for(const key of ['missions','workers','items','attempts','reports','inbox'])assert.deepEqual(map[key],[]);
+    const knowledge=await (await get('/api/knowledge')).json();
+    for(const key of ['missions','tasks','nodes','edges'])assert.deepEqual(knowledge[key],[]);
     assert.equal((await send('/api/session',{id:first})).status,400);
     assert.equal((await send('/api/session',{id:second})).status,400);
     assert.equal((await get('/api/request?id='+before.requests[0].id)).status,404);
@@ -465,7 +468,7 @@ test('stop only interrupts the selected Chat and leaves its peer running',option
 });
 
 test('task bills follow native adoption, continue and return across turns and reopening', options, async t => {
-  let selecting = 0, original;
+  let selecting = 0;
   const {get,send,open,wait,state} = await fixture(t, {events(wire, number) {
     const events = demoEvents(wire, number);
     if (wire.tools?.length) return events;
@@ -473,10 +476,11 @@ test('task bills follow native adoption, continue and return across turns and re
     const candidate = wire.input.flatMap(item => item.content ?? []).find(part => part.text?.startsWith('TASK_CONTEXT_CANDIDATES_V1\n'));
     const catalog = JSON.parse(candidate.text.slice(candidate.text.indexOf('\n') + 1));
     const decision = JSON.parse(events[0].delta);
-    if (++selecting === 2) original = decision.focus.task_ref;
+    selecting++;
     if (selecting === 3) Object.assign(decision, {relation:'new',focus:{kind:'new_from_input',input_ref:catalog.input.ref},
       related_task_refs:[], required_context_refs:[]});
-    if (selecting === 4) Object.assign(decision, {relation:'return',focus:{kind:'existing',task_ref:original},
+    // Selector labels belong to this request. The bill keeps the durable ID.
+    if (selecting === 4) Object.assign(decision, {relation:'return',focus:{kind:'existing',task_ref:catalog.tasks.find(t=>t.goal===first).ref},
       related_task_refs:[], required_context_refs:[]});
     events[0].delta = JSON.stringify(decision);
     return events;
@@ -496,6 +500,7 @@ test('task bills follow native adoption, continue and return across turns and re
     return rows.map(r => r.audit_id);
   };
   const a = [...await audits(first), ...await audits('Continue the field notes.')];
+  const original=(await bills())[0].id;
   assert.equal((await state()).sessions.find(row=>row.id===session).title,first,'the Session title excludes host guidance');
   const b = await audits(second);
   assert.deepEqual((await bills()).map(t => [t.title,t.audit_ids]), [[first,a], [second,b]]);

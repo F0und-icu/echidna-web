@@ -17,16 +17,19 @@ import {WorkspaceEvents} from './http/events.js';
 import {Memory,configuredMemory,memoryPath} from './storage/memory.js';
 import {hotSettingsChanges,mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
 import {composerSettings,configuredVision,providerSelection,refreshSelectedConnections} from './settings/composer.js';
-import {withModelContext} from './settings/model-context.js';
+import {nativeCommand,withModelContext} from './settings/model-context.js';
 import {agentContext} from './settings/agent-context.js';
 import {ConfigurationFile} from './storage/configuration.js';
 import {GuidanceFiles} from './storage/guidance.js';
 import {ModelReloadRejected,needsRecovery,Runtime} from './cli/runtime.js';
+import type {CommandMapDriver} from './cli/process.js';
 import type {HistoryCache} from './cli/history-cache.js';
 import type {SessionLifecycleInput} from './storage/session-lifecycle.js';
 import type {ProjectFiles} from './storage/project-files.js';
 import {MediaFiles} from './storage/media.js';
 import {mediaSettings} from './settings/media.js';
+import type {KnowledgeBrief} from './mission/knowledge.js';
+import type {missionContract} from './mission/planning.js';
 
 const signingIn = new WeakSet<ConfigurationFile>();
 
@@ -52,7 +55,7 @@ export class Workbench {
   background:false|'idle'|'task'=false;
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
-      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory,commandMapPort?:string) {
+      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory,commandMap?:CommandMapDriver) {
     this.events=new WorkspaceEvents(onChange);
     this.runtime = new Runtime(binary, project, config, archive, () => {
       this.advanceAgentReload();
@@ -60,7 +63,7 @@ export class Workbench {
       // Background deltas stay in this transcript. A foreground tab only
       // needs updates at input, completion and disconnection boundaries.
       if(!this.background||!this.runtime.turnInProgress||!this.runtime.acceptingCommands||this.runtime.ready)this.events.changed();
-    },history,commandMapPort);
+    },history,commandMap);
     this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
     this.outputs = new CommandOutput(this.runtime.project);
     this.memory = this.configuredMemory(this.runtime.config);
@@ -546,11 +549,12 @@ export class Workbench {
     });
   }
 
-  send(id: unknown, text: string, image?: {path:string; name:string;kind?:'image'|'audio'}, beforeInput?:()=>Promise<void>,taskSelection=false) {
+  send(id: unknown, text: string, image?: {path:string; name:string;kind?:'image'|'audio'}, beforeInput?:()=>Promise<void>,taskSelection=false,
+    sources?:{contract?:ReturnType<typeof missionContract>;knowledge:(enabled:boolean)=>Promise<KnowledgeBrief|undefined>|undefined}) {
     return this.exclusive(async () => {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
-      if(!text.trimStart().startsWith('/')) {
+      if(!nativeCommand(text)) {
         const appliedReload=await this.applyAgentReload();
         const reload=this.modelRole==='chat'?this.reloadRequest?.state:appliedReload;
         if(reload?.session===session&&['rejected','failed','cancelled'].includes(reload.status)) {
@@ -577,8 +581,13 @@ export class Workbench {
         const hostSettings={...settings,media:mediaSettings(applied,profile),revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
           vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
             current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}};
-        if(this.runtime.supportsHostContext)await this.runtime.updateHostContext(withModelContext('',hostSettings,this.modelRole,this.agentInstructions()));
-        else text=withModelContext(text,hostSettings,this.modelRole,this.agentInstructions());
+        // A new focus can omit an earlier claim. Keep the original contract
+        // outside optional knowledge selection, including on continuations.
+        const guide=this.agentInstructions()+(sources?.contract?
+          '\n\nOriginal mission contract. Preserve these terms on every route. Only a claim or explicit assignment grants work.\n'+JSON.stringify(sources.contract):'');
+        if(this.runtime.supportsHostContext)await this.runtime.updateHostContext(withModelContext('',hostSettings,this.modelRole,guide),
+          this.runtime.supportsKnowledge?await sources?.knowledge(this.runtime.appliedRuntime.task_selection):undefined);
+        else text=withModelContext(text,hostSettings,this.modelRole,guide);
       }
       if(taskSelection&&!this.runtime.supportsMapSelection)throw new Conflict('This CLI does not support per-instruction context selection.');
       await beforeInput?.();

@@ -205,8 +205,9 @@ Actions and fields (strings unless indicated):
 - `mission.pause` / `mission.resume`: mission. Pause holds queued inputs and new
   dispatch; running work continues. Resume reopens the commander without replay
   and does not retry unknown attempts. A restarted workspace begins paused.
-- `lesson.record`: worker, report (accepted report ID), lesson, applies_to,
-  counterexample. Stores sourced guidance in this identity's native Core Memory.
+- `lesson.record` (commander or operator only) takes worker, report (accepted
+  report ID), lesson, applies_to and counterexample. Check the lesson against
+  the report before recording it in the target worker's native Core Memory.
 - `evaluation.record`: worker, baseline and candidate (attempt IDs), conclusion.
   Compares observed time, reports, tokens and acceptance. Explain whether inputs
   and acceptance criteria were comparable. This does not auto-adopt a method.
@@ -438,3 +439,37 @@ selects an edited source when RSI lineage conflicts. `prompt`, `snapshot`,
 export` read durable work. `auth` owns Echidna's explicit provider subscriptions
 and model catalog. Tool schemas and declared capabilities are the current
 contract; historical memory and this index do not override them.
+
+## Project knowledge and independent routes
+
+Choose context_mode for each task. The default shared mode follows local
+mission links. Use evidence_only to check originals in a fresh Session,
+independent for an unprimed interpretation or synthesis to compare findings.
+These choices are independent of task_selection. Continuations keep the
+attempt's context mode. A new Session cannot inherit another terminal.
+The commander can call knowledge_search with mission and query, then attach
+up to six knowledge_refs by ID. Evidence Only accepts original IDs. Independent
+accepts no prior references. In synthesis, opposing findings count toward
+the same six-card budget. Narrow the references if both sides cannot fit.
+Project records do not grant authority.
+
+Use up to 12 exact `subjects` on a task to declare common research objects.
+A report can optionally contribute up to eight `knowledge` entries. Each
+names a kind (observation, fact, hypothesis or question), subject, statement
+and exact check criterion. A fact requires a cited artifact. Include version
+when relevant. To correct a reviewed entry, name its ID in `supersedes` and
+keep its kind, subject and version. A change takes effect at acceptance.
+Use condition for applicability. A file-backed finding can instead carry
+one relation with kind supports, refutes or invalidates and a target ID in
+this mission. A refutation preserves both interpretations. Invalidation
+requires a fact for the same subject and version.
+A hypothesis remains unverified. Inspect available source excerpts through
+`context_read` with operation `read` and a supplied `knowledge:E-…` reference.
+Use the references offered for this input. An earlier read stays in the
+Session record and cannot authorize another read.
+
+On `task.advance`, set `reframe` to true to test a different interpretation
+without inheriting earlier dependencies. Give a reason. Only cite accepted
+reports that informed the change, or use an empty reports array. Keep the
+original goal, limits and formal criteria. Existing work still requires a
+decision. No earlier result or permission is implied by the new route.

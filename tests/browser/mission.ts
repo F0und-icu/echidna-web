@@ -28,6 +28,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   const dialog=page.locator('.mission-dialog');
   await dialog.getByLabel('Mission title',{exact:true}).fill('Offline release mission');
   await dialog.getByLabel('What should be accomplished?',{exact:true}).fill('Exercise the local commander, two native Sessions and evidence review.');
+  await dialog.getByLabel('Permissions and limits · optional',{exact:true}).fill('Use only the offline sample.');
   await dialog.getByLabel('Acceptance criteria · one per line',{exact:true}).fill('The offline execution and report path completes.');
   await dialog.getByRole('button',{name:'Commander model and reasoning',exact:true}).click();
   const initialPicker=page.locator('#mission-start-model-picker');
@@ -39,6 +40,11 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await dialog.getByRole('button',{name:'Start commander',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   await page.getByLabel('Message to main Session',{exact:true}).waitFor();
+  const brief=page.locator('.mission-brief');
+  await brief.locator('summary').click();
+  await brief.getByText('Use only the offline sample.',{exact:true}).waitFor();
+  await brief.getByText('The offline execution and report path completes.',{exact:true}).waitFor();
+  await brief.locator('summary').click();
   const thinking = page.locator('.mission-model-controls .reasoning-toggle');
   const thinkingWrites:string[]=[];
   const observeThinkingWrite=(request:import('playwright-core').Request)=>{

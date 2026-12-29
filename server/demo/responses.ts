@@ -61,7 +61,11 @@ export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
     events.push({type:'response.output_text.delta', delta});
     counts = [560, 320, 48];
   } else {
-    const latest = wire.input.findLast(item => item.type === 'function_call_output' || item.role === 'user');
+    // Source refresh can append progress alone after the tool result. A real
+    // next instruction may share a message with that progress.
+    const latest = wire.input.findLast(item => item.type === 'function_call_output' ||
+      (item.role === 'user' && !item.content?.every(part =>
+        /^Source-bound task progress for task:[^\n]+; derived navigation, not an independent fact:\n/.test(part.text ?? ''))));
     if (!latest) throw new Error('Expected user input or a tool result.');
     if (latest.type === 'function_call_output') {
       events.push({type:'response.output_text.delta', delta:toolAnswer(latest)});

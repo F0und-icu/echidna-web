@@ -185,11 +185,17 @@ test('mission dispatch, native identity reuse, report freshness, sourced memory 
   await writeFile(report.artifacts[0].snapshot,'Changed retained bytes.');
   await f.attachment(report.id,0,409);
   await writeFile(report.artifacts[0].snapshot,'Verified offline artifact.');
-  const lesson=await f.send({action:'lesson.record',worker:'writer',report:report.id,lesson:'Check the generated artifact before reporting.',
-    applies_to:'Release-note generation',counterexample:'A successful command alone does not establish content correctness.'});
+  const record={action:'lesson.record',worker:'writer',report:report.id,lesson:'Check the generated artifact before reporting.',
+    applies_to:'Release-note generation',counterexample:'A successful command alone does not establish content correctness.'};
+  await f.send({...record,actor:'writer',author:'commander',lesson:'Unreviewed child text'},409);
+  const lesson=await f.send({...record,author:'writer'});
+  assert.equal(lesson.author,'operator');
+  const reviewed=await f.send({...record,actor:'commander',lesson:'Compare the source with the retained copy.'});
+  assert.equal(reviewed.author,'commander');
   const before=await f.board(),identity=before.workers.find(w=>w.id==='writer');
   assert.match(await readFile(join(identity.project,'.echidna','memory','agents','writer','core.md'),'utf8'),new RegExp(lesson.id));
   const memory=await f.get('/api/missions/memory?worker=writer');assert.equal(memory.writable,false);
+  assert.doesNotMatch(memory.text,/Unreviewed child text/);
   await f.send({action:'worker.memory',worker:'writer',text:'Unwanted replacement',revision:memory.revision},400);
   assert.equal((await f.get('/api/missions/memory?worker=writer')).text,memory.text,'the viewer has no memory-edit command');
   const second=await f.item(mission.id,'writer',{dependencies:[first.id]});
@@ -207,7 +213,8 @@ test('mission dispatch, native identity reuse, report freshness, sourced memory 
   assert.ok(history.messages.some(m=>m.role==='user'&&m.text.includes(first.id)));
   await f.send({action:'mission.finish',mission:mission.id,report:'Both outputs were independently checked.',verification:[{criterion:mission.acceptance[0],reports:[report.id,next.report.id]}]});
   await f.restart();
-  const restored=await f.board();assert.equal(restored.missions[0].state,'completed');assert.equal(restored.lessons.length,1);
+  const restored=await f.board();assert.equal(restored.missions[0].state,'completed');
+  assert.deepEqual(restored.lessons.map(l=>l.author),['operator','commander']);
   assert.equal(await f.attachment(report.id),'Verified offline artifact.','report downloads survive a coordinator restart');
   assert.equal(restored.workers.find(w=>w.id==='writer').session,rotated.session);
   assert.ok(restored.workers.every(w=>!w.connected),'restart does not automatically run or replay Sessions');

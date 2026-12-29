@@ -7,6 +7,7 @@ import {parseArgs} from 'node:util';
 import {chromium, type Browser} from 'playwright-core';
 import {billingNavigation, billingRanges, dailyBilling, mobileBilling} from './billing.ts';
 import {budgetChecks} from './budget.ts';
+import {knowledgeChecks} from './knowledge.ts';
 import {capabilityChecks} from './capabilities.ts';
 import {composerChecks} from './composer.ts';
 import {catalogChecks} from './catalog.ts';
@@ -81,6 +82,11 @@ try {
   await page.locator('.chat-entry.assistant').first().waitFor();
   await page.locator('.prompt-message').first().waitFor();
   await waitText(page.locator('.memory-status'), 'Saved locally');
+  if(!values.suite&&mode==='workspace'||values.suite==='knowledge') {
+    await knowledgeChecks(page,values.screenshots);
+    console.log('Passed project knowledge graph, index and architecture checks.');
+    if(values.suite==='knowledge')return;
+  }
   if(values.suite==='media') {
     await mediaChecks(page,values.screenshots);await viewport(page,cdp,'mobile');await mediaChecks(page,values.screenshots);
     console.log('Passed desktop and mobile media rendering and playback checks.');return;
@@ -172,5 +178,5 @@ if(!values.suite||values.suite==='terminal'){
   console.log('Passed Agent debugger continuity, Session isolation, desktop/mobile history and project visibility checks.');
 }
 if(!values.suite||values.suite==='capabilities')await run('capabilities');
-if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','capabilities','terminal'].includes(values.suite??''))await run('lifecycle');
+if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','knowledge','capabilities','terminal'].includes(values.suite??''))await run('lifecycle');
 if(!['lifecycle','capabilities','terminal'].includes(values.suite??''))await run('workspace');

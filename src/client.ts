@@ -10,6 +10,7 @@ import {setupStatement} from './usage/statement.js';
 import {setupMemory} from './memory/editor.js';
 import {setupConfiguration} from './configuration/editor.js';
 import {setupCapabilities} from './capabilities/page.js';
+import {setupKnowledge} from './knowledge/page.js';
 import {setupTerminalPage} from './terminal/page.js';
 import {setupGuidance} from './guidance/editor.js';
 import {setupMissions} from './mission/page.js';
@@ -53,6 +54,7 @@ manageSessions.title='Manage Sessions';manageSessions.setAttribute('aria-label',
 manageSessions.append(icon('archive'));manageSessions.onclick=()=>void sessionManager.open();at('.recent-heading').append(manageSessions);
 const billingPage = at('#billing-page');
 const capabilityPage=at('#capabilities-page');
+const knowledge=setupKnowledge(at('#knowledge-page'));
 const terminals=setupTerminalPage(at('#terminal-page'));
 const capabilities=setupCapabilities(capabilityPage,history=>{
   at('.workspace-nav [data-view="terminal"]').click();
@@ -271,6 +273,7 @@ function refreshPanels(next: WorkspaceState, returning = false) {
 }
 document.addEventListener('workspace-page-change', () => {
   terminals.update(state);
+  knowledge.activate();
   void selectBillingView();
   if(capabilityPage.hidden)capabilities.hide();
   else if(state)void capabilities.show();
@@ -286,6 +289,7 @@ function applyState(next: WorkspaceState) {
   const old = state;
   state = next;
   terminals.update(next);
+  knowledge.changed();
   void missions.refresh();
   const switched = !old || old.session !== next.session;
   if(!capabilityPage.hidden && (switched || next.ready && !old.ready ||
@@ -365,4 +369,5 @@ void selectBillingView();
 if (!configurationPage.hidden) configuration.show();
 if (!guidancePage.hidden) void guidance.show();
 if (!missionPage.hidden) void missions.refresh();
+knowledge.activate();
 void refresh();

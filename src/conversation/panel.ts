@@ -161,10 +161,6 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     const image = state!.recovery ? undefined : attachment.file(id);
     let body: FormData | {text:string; session:string} = {text, session: id};
     if (image) {
-      if (text.trimStart().startsWith('/')) {
-        showError(new Error('Send the image with a task message instead of a CLI command.'));
-        return;
-      }
       body = new FormData();
       body.set('session', id);
       body.set('text', text);
