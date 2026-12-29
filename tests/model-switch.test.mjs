@@ -165,6 +165,36 @@ test('a queued model applies once at normal completion without another input or 
   assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
 });
 
+test('context selection changes at the next turn without restarting, dropping a draft or sampling on save',options,async t=>{
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),requests=[];
+  const {workbench,ready,calls,until}=await fixture(t,async(wire,n)=>{
+    requests.push(wire.tools?.length?'primary':'select');
+    if(n===1){entered.resolve();await release.promise;}
+    return demoEvents(wire,n);
+  });
+  t.after(()=>release.resolve());
+  const {session}=workbench.runtime;
+  const toggle=value=>workbench.settings(session,{revision:workbench.state().configurationUpdate.revision,
+    changes:[{path:['runtime','task_selection'],value}]});
+  assert.equal(workbench.state().taskSelection,true);
+  await assert.rejects(workbench.send(session,'/paste --task-selection'),/cannot be framed/);
+  assert.deepEqual(requests,[]);
+  await workbench.send(session,'Read notes.');await entered.promise;
+  try {
+    const saved=await toggle(false);
+    assert.equal(saved.update.status,'queued');assert.equal(saved.update.taskSelection,false);
+    assert.equal(workbench.state().taskSelection,true);
+  } finally {release.resolve();}
+  await until(()=>workbench.state().configurationUpdate.status==='applied');
+  assert.equal(workbench.state().taskSelection,false);
+  await workbench.send(session,'Read the next note.');await ready();
+  assert.deepEqual(requests,['select','primary','primary','primary','primary']);
+  assert.equal((await toggle(true)).applied.runtime.task_selection,true);
+  await workbench.send(session,'Read the last note.');await ready();
+  assert.deepEqual(requests.slice(5),['select','primary','primary']);
+  assert.equal((await calls()).filter(args=>args[2]==='chat').length,1);
+});
+
 test('all Runtime hot settings are acknowledged and zero really removes the finite request limit',options,async t=>{
   let requests=0;
   const {workbench,ready,calls}=await fixture(t,(wire,n)=>{requests++;return demoEvents(wire,n);});
@@ -173,7 +203,7 @@ test('all Runtime hot settings are acknowledged and zero really removes the fini
     changes:Object.entries(values).map(([key,value])=>({path:['runtime',key],value}))});
   const limited=await change({model_request_limit_per_turn:1,auto_compact:true,compaction_reasoning_effort:'high',task_selection_reasoning_effort:'low'});
   assert.equal(limited.update.status,'applied');assert.equal(limited.pendingReopen,false);
-  assert.deepEqual(limited.applied.runtime,{model_request_limit_per_turn:1,auto_compact:true,compaction_reasoning_effort:'high',task_selection_reasoning_effort:'low'});
+  assert.deepEqual(limited.applied.runtime,{model_request_limit_per_turn:1,auto_compact:true,task_selection:true,compaction_reasoning_effort:'high',task_selection_reasoning_effort:'low'});
   const unlimited=await change({model_request_limit_per_turn:0});
   assert.equal(unlimited.applied.runtime.model_request_limit_per_turn,0);assert.equal(requests,0);
   await workbench.send(session,'Read the field notes.');await ready();

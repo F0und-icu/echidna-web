@@ -7,6 +7,8 @@ import {parseArgs} from 'node:util';
 import {chromium, type Browser} from 'playwright-core';
 import {billingNavigation, billingRanges, dailyBilling, mobileBilling} from './billing.ts';
 import {budgetChecks} from './budget.ts';
+import {knowledgeChecks} from './knowledge.ts';
+import {capabilityChecks} from './capabilities.ts';
 import {composerChecks} from './composer.ts';
 import {catalogChecks} from './catalog.ts';
 import {configurationChecks} from './configuration.ts';
@@ -35,6 +37,7 @@ import {requestPerformanceChecks} from './request-performance.ts';
 import {mediaChecks} from './media.ts';
 import {mediaSelectionChecks} from './media-selection.ts';
 import {workspaceFlow} from './workspace-flow.ts';
+import {terminalChecks} from './terminal.ts';
 
 const {values} = parseArgs({options:{binary:{type:'string'}, chrome:{type:'string'}, screenshots:{type:'string'},suite:{type:'string'}}});
 const installed = (process.env.PATH ?? '').split(delimiter).flatMap(dir =>
@@ -43,10 +46,11 @@ installed.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const executablePath = values.chrome ?? installed.find(existsSync);
 if (!executablePath) throw new Error('Use --chrome to select an installed Chromium executable.');
 
-async function run(mode:'lifecycle'|'workspace') {
-const args = ['dist/server/main.js', '--demo', '--port', '0'];
-if (values.binary) args.push('--binary', resolve(values.binary));
-const server = spawn(process.execPath, args, {stdio:['ignore','pipe','inherit']});
+async function run(mode:'lifecycle'|'workspace'|'capabilities') {
+const args = mode==='capabilities'?['scripts/capability-demo.mjs']:['dist/server/main.js', '--demo', '--port', '0'];
+const env={...process.env};
+if (values.binary) env.ECHIDNA_BIN=resolve(values.binary);
+const server = spawn(process.execPath, args, {stdio:['ignore','pipe','inherit'],env});
 const closed = once(server, 'close');
 const lines = createInterface({input:server.stdout});
 let browser: Browser | undefined;
@@ -55,7 +59,7 @@ try {
   let origin: string | undefined;
   try {
     for await (const line of lines) {
-      origin = /^Echidna Web: (http:\/\/127\.0\.0\.1:\d+)$/.exec(line)?.[1];
+      origin = /^Echidna Web: (http:\/\/127\.0\.0\.1:\d+)(?:\/capabilities)?$/.exec(line)?.[1];
       if (origin) break;
     }
   } finally {
@@ -69,11 +73,20 @@ try {
   const page = await context.newPage();
   const cdp = await context.newCDPSession(page);
   await viewport(page, cdp, 'desktop');
+  if(mode==='capabilities'){
+    await capabilityChecks(page,cdp,values.screenshots);
+    console.log('Passed desktop and mobile capability evidence checks.');return;
+  }
   await page.goto('/', {waitUntil:'domcontentloaded'});
   await page.locator('#connection-status[data-state=connected]').waitFor();
   await page.locator('.chat-entry.assistant').first().waitFor();
   await page.locator('.prompt-message').first().waitFor();
   await waitText(page.locator('.memory-status'), 'Saved locally');
+  if(!values.suite&&mode==='workspace'||values.suite==='knowledge') {
+    await knowledgeChecks(page,values.screenshots);
+    console.log('Passed project knowledge graph, index and architecture checks.');
+    if(values.suite==='knowledge')return;
+  }
   if(values.suite==='media') {
     await mediaChecks(page,values.screenshots);await viewport(page,cdp,'mobile');await mediaChecks(page,values.screenshots);
     console.log('Passed desktop and mobile media rendering and playback checks.');return;
@@ -160,5 +173,10 @@ try {
 }
 }
 
-if(!['media','media-selection','model-selection','navigation-performance','workspace-flow'].includes(values.suite??''))await run('lifecycle');
-if(values.suite!=='lifecycle')await run('workspace');
+if(!values.suite||values.suite==='terminal'){
+  await terminalChecks(executablePath,values.binary?resolve(values.binary):process.env.ECHIDNA_BIN??'echidna',values.screenshots);
+  console.log('Passed Agent debugger continuity, Session isolation, desktop/mobile history and project visibility checks.');
+}
+if(!values.suite||values.suite==='capabilities')await run('capabilities');
+if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','knowledge','capabilities','terminal'].includes(values.suite??''))await run('lifecycle');
+if(!['lifecycle','capabilities','terminal'].includes(values.suite??''))await run('workspace');

@@ -9,6 +9,9 @@ import {setupRequests} from './requests/inspector.js';
 import {setupStatement} from './usage/statement.js';
 import {setupMemory} from './memory/editor.js';
 import {setupConfiguration} from './configuration/editor.js';
+import {setupCapabilities} from './capabilities/page.js';
+import {setupKnowledge} from './knowledge/page.js';
+import {setupTerminalPage} from './terminal/page.js';
 import {setupGuidance} from './guidance/editor.js';
 import {setupMissions} from './mission/page.js';
 import {showConversation} from './layout.js';
@@ -50,6 +53,13 @@ const manageSessions=node('button','session-manager-action session-manage-trigge
 manageSessions.title='Manage Sessions';manageSessions.setAttribute('aria-label',manageSessions.title);
 manageSessions.append(icon('archive'));manageSessions.onclick=()=>void sessionManager.open();at('.recent-heading').append(manageSessions);
 const billingPage = at('#billing-page');
+const capabilityPage=at('#capabilities-page');
+const knowledge=setupKnowledge(at('#knowledge-page'));
+const terminals=setupTerminalPage(at('#terminal-page'));
+const capabilities=setupCapabilities(capabilityPage,history=>{
+  at('.workspace-nav [data-view="terminal"]').click();
+  terminals.select(history);
+});
 const configurationPage = at('#configuration-page'), workspacePanels = at('#workspace-panels');
 const configuration = setupConfiguration(configurationPage);
 const guidancePage = at('#guidance-page');
@@ -108,7 +118,7 @@ for (const link of billingLinks) link.onclick = event => {
 window.addEventListener('popstate', () => { void selectBillingView(); });
 const renderRequests = setupRequests(at('#requests-content'), showError);
 const memory = setupMemory(at('#memory-content'), api<MemoryDoc>);
-const conversation = setupConversation(at('#conversation-content'), setBusy, refresh, showError);
+const conversation = setupConversation(at('#conversation-content'), setBusy, refresh, showError, capabilities.openCommand);
 at('#connection-status').prepend(waitMark());
 at('#conversation-content .conversation-log').append(loadingPreview('Loading conversation…'));
 
@@ -262,7 +272,11 @@ function refreshPanels(next: WorkspaceState, returning = false) {
   auxiliaryPanels(next,returning);
 }
 document.addEventListener('workspace-page-change', () => {
+  terminals.update(state);
+  knowledge.activate();
   void selectBillingView();
+  if(capabilityPage.hidden)capabilities.hide();
+  else if(state)void capabilities.show();
   if (configurationPage.hidden) configuration.hide();
   else configuration.show();
   if (!guidancePage.hidden) void guidance.show();
@@ -274,8 +288,12 @@ document.addEventListener('workspace-page-change', () => {
 function applyState(next: WorkspaceState) {
   const old = state;
   state = next;
+  terminals.update(next);
+  knowledge.changed();
   void missions.refresh();
   const switched = !old || old.session !== next.session;
+  if(!capabilityPage.hidden && (switched || next.ready && !old.ready ||
+    JSON.stringify(old.configurationUpdate)!==JSON.stringify(next.configurationUpdate)))void capabilities.show();
   at('#project-name').textContent = next.project;
   at('#session-label').textContent = at('#session-label').title = next.session || '';
   const connectionsChanged=!switched&&!configurationPage.hidden&&
@@ -351,4 +369,5 @@ void selectBillingView();
 if (!configurationPage.hidden) configuration.show();
 if (!guidancePage.hidden) void guidance.show();
 if (!missionPage.hidden) void missions.refresh();
+knowledge.activate();
 void refresh();

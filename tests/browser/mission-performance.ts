@@ -24,9 +24,16 @@ export async function missionPerformanceChecks(page:Page) {
   messages.get(workers[0].session!)!.splice(1,0,...outputKinds.map((call):Message=>({role:'tool',stage:'recorded',state:'succeeded',
     time:null,name:call.startsWith('batch')?'run_commands':'run_command',call_id:call,text:'{}',...(call.startsWith('batch')?{count:1}:{})})));
   let releaseOutput!:()=>void;const outputGate=new Promise<void>(resolve=>{releaseOutput=resolve;});
+  let outputReadable=true,accessGate:Promise<void>|undefined,releaseAccess=()=>{};
   const output=async(route:Route)=>{
     const query=new URL(route.request().url()).searchParams,call=query.get('call')!;
     outputQueries.push({worker:query.get('worker'),session:query.get('session')});
+    if(query.get('check')==='1'){
+      await accessGate;
+      if(!outputReadable)await route.fulfill({status:403,json:{error:'Worker access revoked.'}});
+      else await route.fulfill({json:{id:query.get('worker'),projectIdentity:'project',sessionIdentity:query.get('session')}});
+      return;
+    }
     const count=(outputCalls.get(call)??0)+1;outputCalls.set(call,count);await outputGate;
     if(call.endsWith('fail')&&count===1){await route.fulfill({status:503,json:{error:'Delayed saved-output read failed.'}});return;}
     await route.fulfill({json:query.get('list')==='true'?{children:[{index:0,state:'succeeded',exit_code:0}]}:
@@ -119,6 +126,17 @@ export async function missionPerformanceChecks(page:Page) {
     await tools.nth(3).getByRole('button',{name:'Retry',exact:true}).click();
     await tools.nth(3).locator('.retained-children .subcommand').waitFor();
     assert.ok(outputQueries.every(row=>row.worker===main.id&&row.session===main.session),'cached output stays bound to the original worker and Session');
+    await choose(child);
+    outputReadable=false;
+    accessGate=new Promise<void>(resolve=>{releaseAccess=resolve;});
+    await choose(main);
+    assert.ok(await tools.first().locator('.stream-text').isHidden(),'cached output stays hidden while rechecking the worker');
+    releaseAccess();
+    await waitText(tools.first().locator('.command-unavailable'),'Worker access revoked.');
+    assert.equal(await transcript.locator('.subcommand,.stream-text,.frame-source,.tool-frames').count(),0);
+    await openDetails(tools.first(),false);
+    await openDetails(tools.first(),true);
+    assert.equal(await tools.first().locator('.stream-text').count(),0);
     await page.locator('.mission-detail').getByRole('tab',{name:'Results',exact:true}).click();
     await choose(main);
     assert.equal(await page.locator('.mission-detail').getByRole('tab',{name:'Conversation',exact:true}).getAttribute('aria-selected'),'true',
@@ -194,7 +212,7 @@ export async function missionPerformanceChecks(page:Page) {
     console.log('Command navigation: long-history DOM/delta reuse, drafts, scroll, Back, freshness, coalescing, error/retry, cursor replacement, bounded eviction and deletion passed.');
   } finally {
     acceptSend();await page.unroute('**/api/missions/command',send);
-    release();releaseOutput();await page.unroute('**/api/missions/output?*',output);
+    release();releaseOutput();releaseAccess();await page.unroute('**/api/missions/output?*',output);
     await page.unroute('**/api/missions',board);await page.unroute('**/api/missions/sidebar',sidebar);await page.unroute('**/api/missions/inspect?*',inspect);
     page.off('pageerror',errors);await page.goto('/');
   }

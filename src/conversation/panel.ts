@@ -2,19 +2,22 @@ import type {WorkspaceState} from '../../shared/workbench.js';
 import type {ComposerSettings} from '../../shared/composer.js';
 import type {ChildListReply, Message, OutputReply} from '../../shared/conversation.js';
 import {createConversationRenderer, restoreTranscriptScroll, transcriptStage, updateSelectionProgress} from './timeline.js';
+import {commandAccess} from './command-output.js';
 import {turnClock} from './turn-clock.js';
 import {api} from '../api.js';
 import {at, icon, loadingPreview, node, revealPaperContent, waitMark} from '../dom.js';
 import {setupModelPicker} from './model-picker.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
+import {contextSwitch} from './context-switch.js';
 import {setupAttachment} from './attachment.js';
 import {acceptsDraft,setupRecovery} from './recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
 import type {ModelRole} from './model-options.js';
 import type {ConversationSource} from './source.js';
 
-export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>, showError: (error:unknown)=>void) {
+export function setupConversation(conversation: HTMLElement, busy: (value:boolean)=>void, refresh: ()=>Promise<void>,
+    showError: (error:unknown)=>void,openCapabilities:(command:string)=>void) {
   let state: WorkspaceState | undefined, online = false, acting = false;
   let previewSession:string|null=null;
   conversation.innerHTML = `
@@ -22,7 +25,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     <div class="selection-track" role="progressbar" aria-labelledby="selection-label"></div></div>
     <form class="composer"><div class="image-draft" hidden><img alt=""><span></span><button type="button" class="remove-image" aria-label="Remove image" title="Remove image">×</button></div>
     <input type="file" id="image-file" accept="image/png,image/jpeg" hidden>
-    <textarea id="message-text" rows="1" aria-label="Message Echidna" placeholder="Message Echidna…" disabled></textarea>
+    <div class="composer-draft"><textarea id="message-text" rows="1" aria-label="Message Echidna" placeholder="Message Echidna…" disabled></textarea></div>
     <div class="composer-row"><button type="button" class="attach-image" aria-label="Attach image" title="Attach image" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="m8 14 7.5-7.5a2.1 2.1 0 0 1 3 3L9.7 18.3a4 4 0 0 1-5.7-5.6L13 3.8a5.6 5.6 0 0 1 8 7.9l-9 9"/></svg></button>
     <div class="composer-options" hidden>
       <button type="button" class="composer-option" data-role="text" aria-label="Text model" aria-haspopup="dialog" aria-expanded="false" popovertarget="model-picker"><span class="composer-option-label">Text</span><span class="composer-option-detail"></span></button>
@@ -45,7 +48,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   at('#selection-label',selectionProgress).prepend(waitMark());
   const input = at<HTMLTextAreaElement>('#message-text', conversation), send = at<HTMLButtonElement>('[type=submit]', composer);
   const stop=node('button','stop-turn');
-  stop.type='button';stop.hidden=true;stop.title='Stop this task';stop.setAttribute('aria-label',stop.title);
+  stop.type='button';stop.hidden=true;stop.setAttribute('aria-label','Stop this task');
+  stop.title='Stop this turn only. Direct commands may be interrupted. Agent terminals, background jobs and file changes can remain.';
   send.before(stop);
   stop.onclick=async()=>{
     busy(true);
@@ -58,6 +62,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     audio:()=>!!state?.media?.transcription.provider,changed:controls,error:showError});
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
+  const selection=contextSwitch(refresh,showError);
+  input.after(selection.button);
   options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
@@ -86,20 +92,25 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   function createView(session:string|null) {
     const transcript=node('div','conversation-log'),stage=transcriptStage(transcript);
     transcript.dataset.session=session??'';
+    const access=commandAccess(transcript,'/api/command-receipts?'+new URLSearchParams({session:session!,check:'1'}));
     const render=createConversationRenderer(transcript,{
       onError:showError,
+      inspectCommand:access.inspectCommand,
       mediaSource:(source,blob)=>'/api/media?'+new URLSearchParams({session:session!,source,...(blob?{blob}:{})}),
-      onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call})),
-      onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,...(child==null?{}:{child:String(child)})})),
+      onListChildren:call=>api<ChildListReply>('/api/command-output?'+new URLSearchParams({session:session!,call,preview:'1'})),
+      onReadOutput:(call,child)=>api<OutputReply>('/api/command-output?'+new URLSearchParams({session:session!,call,preview:'1',...(child==null?{}:{child:String(child)})})),
     });
-    const saved={session,transcript,stage,render,scrollTop:0,source:undefined as ConversationSource|undefined};
+    const saved={session,transcript,stage,render,access,scrollTop:0,source:undefined as ConversationSource|undefined};
     transcript.onscroll=()=>{if(saved===view&&!conversation.closest('[hidden]'))saved.scrollTop=transcript.scrollTop;};
     return saved;
   }
   const emptyView=createView(null),views=new Map<string,ReturnType<typeof createView>>();
   conversation.prepend(emptyView.stage);
   let view=emptyView;
-  function pause() {for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();}
+  function pause() {
+    view.access.clear();
+    for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();
+  }
   function showView(next:ReturnType<typeof createView>) {
     const title=state?.sessions.find(row=>row.id===next.session)?.title??'';
     if(subject.textContent!==title)subject.textContent=subject.title=title;
@@ -150,14 +161,18 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     const image = state!.recovery ? undefined : attachment.file(id);
     let body: FormData | {text:string; session:string} = {text, session: id};
     if (image) {
-      if (text.trimStart().startsWith('/')) {
-        showError(new Error('Send the image with a task message instead of a CLI command.'));
-        return;
-      }
       body = new FormData();
       body.set('session', id);
       body.set('text', text);
       body.set(image.type.startsWith('audio/')?'audio':'image', image);
+    }
+    if(/^\/capabilities(?:\s|$)/.test(text.trim())){
+      try{openCapabilities(text.trim());}catch(error){showError(error);return;}
+      inputDrafts.delete(id);
+      input.value='';
+      resizeDraft();
+      controls();
+      return;
     }
     if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
       send.querySelector('svg')!.animate([{translate:'0 0'},{translate:'0 -8px',opacity:0,offset:.44},
@@ -197,6 +212,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     stop.hidden=!send.hidden;
     stop.disabled=input.disabled;
     model.disabled = vision.disabled = input.disabled || saving || previewSession!==null;
+    if(state)selection.update(previewSession===null?state.session:null,state.taskSelection,state.configurationUpdate,model.disabled||!!state.recovery);
     for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=model.disabled;
     options.hidden=!state?.composer;
     options.toggleAttribute('data-preview',previewSession!==null);
@@ -230,6 +246,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       view.source=source;
       timing.update(next.timings);
       options.hidden = !next.composer;
+      selection.update(next.session,next.taskSelection,next.configurationUpdate,model.disabled||!!next.recovery);
       if (next.composer) {
         renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
         mediaLabelsUpdate(options,next.media);
@@ -249,7 +266,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
         return;
       }
       const cached=views.get(session);
-      previewSession=session;picker.close();
+      previewSession=session;picker.close();selection.button.hidden=true;
       const next=cached??createView(session);
       showView(next);timing.update(undefined);
       if(!cached){

@@ -190,13 +190,16 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     await map.locator('.mission-task[data-task="'+completed.id+'"]').press('Enter');
     await detail.getByRole('button',{name:'View conversation',exact:true}).click();
     assert.equal(await transcript.evaluate(log=>log.scrollTop),readingAt,'returning from a task restores the same reading position');
-    await page.setViewportSize({width:390,height:844});
+    for(const width of [820,320,390]){
+      await page.setViewportSize({width,height:844});
+      assert.ok(await page.locator('.mission-tabs').evaluate(tabs=>tabs.scrollWidth<=tabs.clientWidth),'all Command views fit at '+width);
+      assert.ok(await page.locator('.mission-tabs button span').evaluateAll(labels=>
+        labels.every(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)),'view names stay on one line at '+width);
+    }
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     assert.ok(await map.evaluate(element=>element.scrollWidth<=element.clientWidth),'graph chips fit the mobile panel');
     assert.ok(await map.locator('.mission-map-filters').evaluate(bar=>bar.scrollWidth<=bar.clientWidth),'all status filters are visible on mobile');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'graph view does not widen the mobile page');
-    assert.ok(await page.locator('.mission-tabs').evaluate(tabs=>tabs.scrollWidth<=tabs.clientWidth),'all Command views fit on mobile');
-    assert.ok(await page.locator('.mission-tabs button span').evaluateAll(labels=>labels.every(el=>el.clientHeight<=parseFloat(getComputedStyle(el).lineHeight)+1)),'mobile view names stay on one line');
     await page.getByRole('button',{name:'Browse tasks'}).tap();
     const list=map.getByRole('group',{name:'Task list'});
     await list.waitFor();
@@ -459,6 +462,16 @@ async function largeGraphChecks(workspace:Page,source:MissionSnapshot,screenshot
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'dense graph does not widen the page');
     assert.ok(await map.locator('.mission-edges path[data-active=true]').evaluateAll(elements=>elements.every(element=>getComputedStyle(element).animationName==='none')),'reduced-motion preference suppresses moving connectors');
     await screenshot(page,screenshots,'mission-task-map-dense-mobile.png');
+    await page.setViewportSize({width:1280,height:860});
+    await page.goto('/missions?mission='+mission.id+'&task=dense-99');
+    await map.locator('.mission-task[data-task="dense-99"][aria-pressed=true]').waitFor();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const linked=(await last.locator('.mission-task-card').boundingBox())!,frame=(await map.locator('.mission-map-stage').boundingBox())!;
+    assert.ok(linked.x>=frame.x-1&&linked.x+linked.width<=frame.x+frame.width+1&&
+      linked.y>=frame.y-1&&linked.y+linked.height<=frame.y+frame.height+1,'the linked task is visible when another task is active');
+    await page.goto('/missions?mission='+mission.id+'&task=missing');
+    await active.waitFor();
+    assert.equal(await map.locator('.mission-task[aria-pressed=true]').count(),0);
     assert.deepEqual(writes,[]);assert.deepEqual(errors,[]);
   }finally{await context.close();}
 }

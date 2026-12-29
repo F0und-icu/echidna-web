@@ -35,6 +35,15 @@ test('offline provider uses actual candidate references and public sample result
   assert.throws(complete, /did not both complete/);
 });
 
+test('task progress after a tool result does not restart the offline file read', () => {
+  const tool={type:'function_call_output',call_id:'demo-read-2',output:NOTES};
+  const progress={type:'input_text',text:'Source-bound task progress for task:chat:fixture; derived navigation, not an independent fact:\n{}'};
+  const next=(...content)=>demoEvents({tools:[{}],input:[tool,{type:'message',role:'user',content}]},3)[0];
+  assert.equal(next(progress).delta,NOTES);
+  assert.equal(next(progress,{type:'input_text',text:CHECK_TASK}).text,CHECK_SUMMARY);
+  assert.equal(next({type:'input_text',text:'Source-bound task progress for this report?'}).item.name,'read_file');
+});
+
 test('offline release and mission tasks accept the explicit host suffix without broad prefix matching', () => {
   const primary=text=>demoEvents({tools:[{}],input:[{role:'user',content:[{text}]}]},7);
   assert.equal(primary(withModelContext(CHECK_TASK,modelContext,'chat'))[0].text,CHECK_SUMMARY);

@@ -68,7 +68,7 @@ test('accepted leaves ask once for a decision, merge adjacent findings and prese
   const result=await f.accept(f.rows);
   assert.equal(result.decision,'accepted');
   assert.equal(result.next.report,f.rows.id);
-  assert.match(result.next.instruction,/task\.advance/);
+  assert.match(result.next.instruction,/task_advance.*reframe=true.*stop=null.*tasks=null.*stop/);
   await f.accept(f.sort);
   assert.deepEqual(f.pending().map(r=>r.plan),[[f.rows.id,f.sort.id]]);
   assert.ok(!f.pending()[0].text.includes(f.read().missions[0].goal),'a reminder only expands when sent');
@@ -139,6 +139,20 @@ test('branch decisions retire only the matching planning reminder and blocked ev
   await assert.rejects(f.advance([f.sort.id],{tasks:[f.follow]}),/complete/);
 });
 
+test('independent work can start before a report without reusing, accepting or cancelling the first idea',async t=>{
+  const f=await acceptedIdea(t);
+  await f.command({action:'mission.pause',mission:'m'});
+  await assert.rejects(f.advance([],{tasks:[f.follow]}),/nonempty report IDs/);
+  await assert.rejects(f.advance([],{reframe:true,stop:'resolved'}),/independent tasks/);
+  const {published}=await f.advance([],{reframe:true,tasks:[f.follow]});
+  const state=f.read(),route=state.items.find(i=>i.id===published[0]);
+  assert.deepEqual(route.dependencies,[]);assert.deepEqual(route.reframe.reports,[]);
+  assert.equal(state.items[0].state,'review');assert.equal(state.reports[0].decision,'pending');
+  assert.equal(state.missions[0].goal,'Restore the missing rows');
+  assert.deepEqual(state.missions[0].acceptance,['Rows visible']);
+  await assert.rejects(f.finish([f.rows.id]),/accepted or explicitly cancelled/);
+});
+
 test('advancing requires a current same-mission finding and a synchronized assignee',async t=>{
   const f=await acceptedIdea(t);
   await f.accept(f.rows);await f.accept(f.sort);
@@ -147,7 +161,7 @@ test('advancing requires a current same-mission finding and a synchronized assig
     data.items.unshift({...data.items[0],mission:'prior',id:'prior-item'});
     for(const [id,item] of [['prior','prior-item'],['stale','rows']]){
       data.attempts.unshift({id,item,state:'accepted',report:id+'-r'});
-      data.reports.unshift({id:id+'-r',attempt:id,decision:'accepted'});
+      data.reports.unshift({id:id+'-r',attempt:id,decision:'accepted',artifacts:[]});
     }
     data.workers.find(w=>w.id==='child').defaultsSyncSession='child-session';
   });
@@ -210,6 +224,11 @@ test('a new review precedes planning, and uncertain planning inputs never change
 
 async function runningChild(t) {
   const f=await fixture(t),runtime=f.control.connections.get('child').runtime;
+  // This pump fixture has no CLI. Require the original task at the check
+  // boundary. The native graph suite exercises both approval and refusal.
+  f.control.checkExecution=async(worker,connection,item)=>{
+    assert.equal(worker.id,'child');assert.equal(connection.runtime,runtime);assert.equal(item.id,'item');
+  };
   runtime.state=()=>({usage:[]});
   f.control.store.update('fixture.running','Child received the assignment',{},data=>{
     data.missions.push({id:'mission',state:'active',commander:'commander',parallelism:1});
@@ -364,6 +383,78 @@ test('a completed tool before a blocker satisfies the checkpoint across continua
   assert.equal(data.inbox.some(row=>row.checkpoint),false);
   const reopened=await f.restart();
   assert.deepEqual(reopened.store.read().attempts[0].checkpoint.receipt,result);
+});
+
+test('a disconnect after report storage wakes an idle commander once and leaves the attempt unconfirmed',async t=>{
+  const f=await runningChild(t);
+  const report=await f.submit();
+  // Disconnect at the first serialized boundary after the report pump.
+  await Promise.resolve();await f.control.serial;
+  f.idle('commander');
+  f.runtime.active=false;f.control.observed('child');
+  await Promise.resolve();await f.control.serial;
+  const data=f.control.store.read();
+  assert.equal(f.deliveries.length,1);
+  assert.equal(f.deliveries[0].worker,'commander');
+  assert.match(f.deliveries[0].text,/Execution is unknown/);
+  assert.equal(data.inbox[0].state,'sent');
+  assert.equal(data.attempts[0].state,'unknown');
+  assert.equal(data.attempts[0].report,report.id);
+  assert.equal(data.reports[0].decision,'pending');
+  f.idle('commander');f.control.observed('commander');
+  await Promise.resolve();await f.control.serial;
+  assert.equal(f.deliveries.length,1);
+  assert.equal(f.control.store.read().attempts.length,1);
+});
+
+for(const graph of [true,false])for(const first of [true,false])test(
+  (graph?'graph wake':'direct assignment')+' notifies once when disconnect comes '+(first?'before':'after')+' send rejection',async t=>{
+  const f=await fixture(t),child=f.control.connections.get('child');
+  f.control.store.update('fixture.queued','One published task',{},data=>{
+    data.missions.push({id:'m',state:'active',commander:'commander',parallelism:1,goal:'Verify',acceptance:['Checked']});
+    data.items.push({id:'item',mission:'m',state:'queued',title:'Task',objective:'Verify',acceptance:['Checked'],
+      worker:graph?null:'child',...(graph?{eligibleWorkers:['child']}:{}),inputs:[],resources:[],dependencies:[],dispatched:true,blocker:null});
+  });
+  f.control.openTask=async()=>child;
+  f.control.checkExecution=async()=>{};
+  f.control.captureConfiguration=async()=>{};
+  child.runtime.state=()=>({usage:[],messages:[]});
+  const disconnect=()=>{child.runtime.active=false;f.control.observed('child');};
+  child.workbench.send=async(_session,_text,_image,beforeInput)=>{
+    await beforeInput();
+    child.runtime.ready=false;
+    if(first)disconnect();
+    throw Error('Paste was not confirmed.');
+  };
+  f.idle('commander','child');f.control.schedule();
+  await Promise.resolve();await f.control.serial;
+  if(!first)disconnect();
+  const data=f.control.store.read();
+  assert.equal(data.inbox.filter(row=>row.worker==='commander').length,1);
+  assert.equal(f.deliveries.length,1);
+  assert.equal(data.attempts.length,graph?0:1);
+  if(graph){
+    assert.equal(data.inbox[0].graph.outcome,'unclaimed');
+    assert.equal(data.inbox[0].state,'unknown');
+    assert.ok(data.items[0].blocker);
+  }else assert.equal(data.attempts[0].state,'unknown');
+  const events=f.control.store.events();
+  assert.equal(events.filter(e=>e.kind===(graph?'graph.unclaimed':'attempt.unknown')).length,1);
+  assert.ok(events.some(e=>e.text.includes('Paste was not confirmed.')));
+  f.idle('commander');f.control.observed('commander');
+  await Promise.resolve();await f.control.serial;
+  assert.equal(f.deliveries.length,1);
+});
+
+test('a report can omit optional knowledge with null but invalid entries still fail before storage',async t=>{
+  const f=await runningChild(t);
+  const submit=knowledge=>f.command({action:'report.submit',actor:'child',attempt:'attempt',summary:'Checked',
+    checks:[{criterion:'Checked',result:'passed',evidence:['session:child-session']}],artifacts:[],limitations:[],knowledge});
+  await assert.rejects(submit([null]),/object/);
+  assert.equal(f.control.store.read().reports.length,0);
+  const report=await submit(null);
+  assert.equal(report.decision,'pending');
+  assert.ok(!('knowledge' in report));
 });
 
 test('a disconnect during evidence capture keeps the unknown attempt and discards uncommitted snapshots',async t=>{
@@ -564,6 +655,7 @@ test('settled reports share a wake, retain evidence and drop only decisions made
   await f.command({action:'task.resolve',item:'d',outcome:'cancelled',reason:'Operator cancelled this task.'});
   assert.deepEqual(pending().map(row=>row.reviews),[[a.id,b.id,c.id]]);
   const notice=JSON.parse(pending()[0].text.split('\n')[1]);
+  assert.match(notice.instruction,/inspect --summary.*Only the owner.*task_advance.*reframe=true.*stop=null.*tasks=null/);
   assert.equal(notice.reports[0].artifactCount,2);
   assert.deepEqual(notice.reports[0].artifacts,[{path:artifact,hash:a.artifacts[0].hash,bytes:5}]);
   await writeFile(extra,'changed');

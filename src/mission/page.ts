@@ -4,6 +4,9 @@ import type {MemoryDoc,MemoryScope} from '../../shared/workbench.js';
 import type {ComposerEdit,ComposerSettings} from '../../shared/composer.js';
 import type {GuidanceCatalog,GuidanceDocument,OperatingGuide} from '../../shared/guidance.js';
 import {api} from '../api.js';
+import {workspaceLink} from '../layout.js';
+import {setupCapabilities} from '../capabilities/page.js';
+import {setupTerminalPage} from '../terminal/page.js';
 import {node,icon,at,fadeInPanels,revealPaperContent,waitMark,loadingPreview,readable} from '../dom.js';
 import {richText} from '../conversation/rich-text.js';
 import {catalogFrames,modelOptions,readModelCatalogs,renderModelLabels,type CatalogRead} from '../conversation/model-options.js';
@@ -11,7 +14,8 @@ import type {CatalogModel} from '../../shared/model-catalog.js';
 import {setupModelPicker} from '../conversation/model-picker.js';
 import {effortLabel} from '../configuration/fields.js';
 import {createConversationRenderer,restoreTranscriptScroll,transcriptStage} from '../conversation/timeline.js';
-import {turnClock} from '../conversation/turn-clock.js';
+import {commandAccess} from '../conversation/command-output.js';
+import {duration,turnClock} from '../conversation/turn-clock.js';
 import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {setupAttachment} from '../conversation/attachment.js';
@@ -32,10 +36,12 @@ import {setupMissionPicker} from './mission-picker.js';
 import {sessionManagement} from '../session-management.js';
 
 const views=[['map','Task map','grid'],['conversation','Conversation','persona'],['sessions','All sessions','phases'],
-  ['requests','Requests','requests'],['configuration','Configuration','settings'],['instructions','Instructions','guidance'],
+  ['requests','Requests','requests'],['capabilities','Capabilities','capabilities'],['terminal','Terminal','terminal'],
+  ['configuration','Configuration','settings'],['instructions','Instructions','guidance'],
   ['memory','Memory','memory'],['billing','Billing','billing'],['experience','Experience','methods']] as const;
 type MissionView=typeof views[number][0];
 const readerViews:MissionView[]=['configuration','instructions','memory','billing'];
+const sessionViews:MissionView[]=[...readerViews,'requests','capabilities','terminal'];
 
 const lines=(value:string)=>value.split('\n').map(s=>s.trim()).filter(Boolean);
 const label=(value:string)=>value.replaceAll('_',' ');
@@ -58,8 +64,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   let sidebarWorkers:SidebarWorker[]=[];
   let view:MissionView='map',selectedWorker:string|null=null,selectedSession:string|undefined;
   let locationKey='',readerKey='',lastWorkspaceView:MissionView|undefined,headerKey='';
+  let locateLinkedTask=false;
   let fetching:Promise<void>|null=null,refreshAgain=false,detailKey='',inspection=0,mapSelection:MapSelection|null=null;
-  const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;
+  const transcripts=new Map<string,{worker:string;session:string|null;element:HTMLElement;source:ConversationSource;top:number;access:ReturnType<typeof commandAccess>;
     stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
   let savingModel=false,updateComposer:((worker?:WorkerView)=>void)|undefined;
@@ -70,14 +77,18 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const overview=node('div','mission-overview'),surface=node('div','mission-surface'),detail=node('aside','mission-detail');
   const timeline=node('details','mission-timeline'),dialog=node('dialog','mission-dialog'),finalReport=node('div','mission-report-container');
   const readerPage=node('section','mission-reader-page'),requestPage=node('section','mission-requests-page');
+  const profilesPage=node('section','mission-capabilities'),terminalPage=node('section','mission-terminal');
+  terminalPage.id='mission-terminal';
+  const terminals=setupTerminalPage(terminalPage);
+  let profiles:ReturnType<typeof setupCapabilities>|undefined;
   const pageNotice=node('p','mission-empty');pageNotice.hidden=true;
   const contextBar=node('div','mission-context-bar'),windowHost=node('div'),summary=node('div');
   const loading=loadingPreview('Loading command workspace…');
-  root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,dialog);
+  root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,profilesPage,terminalPage,dialog);
   const missionChooser=setupMissionPicker(root,mission=>{
     selectedMission=mission.id;selectedTask=null;selectedReport=null;mapSelection=null;detailKey='';navigate(view,mission.commander,null);
   });
-  readerPage.hidden=requestPage.hidden=true;
+  readerPage.hidden=requestPage.hidden=profilesPage.hidden=terminalPage.hidden=true;
   const requests=createMissionRequests(requestPage,onError);
   const sessionManager=sessionManagement(root,async()=>{
     const snapshot=await api<MissionSnapshot>('/api/missions');
@@ -114,6 +125,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const path=location.pathname.split('/')[2]??'map';view=views.find(([id])=>id===path)?.[0]??'map';
     const query=new URLSearchParams(location.search);selectedWorker=query.get('worker');selectedSession=query.get('session')??undefined;
     selectedMission=query.get('mission')??selectedMission;readerKey='';
+    locateLinkedTask=view==='map'&&query.has('task');
+    if(locateLinkedTask){mapSelection={kind:'task',id:query.get('task')!};return;}
     mapSelection=view==='map'&&selectedWorker?{kind:selectedWorker==='commander'?'commander':'worker',id:selectedWorker}:null;
   }
   window.addEventListener('popstate',()=>{syncLocation();if(state&&!root.hidden){render();renderSidebar();}});
@@ -121,7 +134,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     missionChooser.close();
     sessionPicker.close();
     navigation.hidden=root.hidden;
-    if(root.hidden){for(const audio of detail.querySelectorAll('audio'))audio.pause();requests.hide();readerPage.hidden=true;return;}
+    if(root.hidden){
+      locationKey='';
+      inspection++;
+      for(const reader of transcripts.values())reader.access.clear();
+      for(const audio of detail.querySelectorAll('audio'))audio.pause();
+      requests.hide();readerPage.hidden=true;closeObservations();readerKey='';return;
+    }
     syncLocation();if(state){render();renderSidebar();}
   });
   const picker=setupModelPicker(root,value=>{savingModel=value;updateComposer?.();},refresh,onError,{
@@ -215,7 +234,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     toggle.setAttribute('aria-label',toggle.title);toggle.setAttribute('aria-expanded',String(treeExpanded));toggle.append(icon('chevron'));
     const entry=(worker:SidebarWorker,session:string|null,child=false)=>{
       const current=session===worker.session,status=current?workerStatus(worker):'history';
-      const link=button('',()=>['requests',...readerViews].includes(view)&&!root.hidden?navigate(view,worker.id,session??undefined):openSession(worker.id,session??undefined),'mission-tree-item');link.dataset.worker=worker.id;link.dataset.session=session??'';link.title=(session??'Not started')+' · '+worker.purpose;
+      const link=button('',()=>sessionViews.includes(view)&&!root.hidden?navigate(view,worker.id,session):openSession(worker.id,session??undefined),'mission-tree-item');link.dataset.worker=worker.id;link.dataset.session=session??'';link.title=(session??'Not started')+' · '+worker.purpose;
       const dot=node('i'),words=node('span');dot.dataset.state=status;
       words.append(node('strong','',child?worker.name:'Mission commander'),node('small','',status==='recovery'?'Recovery required':child?'Session '+(worker.sessions.indexOf(session!)+1)+' · '+(current?'current':'history'):'Main conversation'));
       link.append(dot,words);link.setAttribute('aria-label',(child?'Open child Session: '+worker.name+' · '+session:'Open main Session'));
@@ -282,11 +301,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const improvement=node('label','mission-improvement'),enabled=node('input');enabled.type='checkbox';enabled.name='rsi';enabled.value='true';
     improvement.append(enabled,node('span','','Enable commander persona and method self-improvement (RSI)'));
     form('Start a mission',[field('title','Mission title'),field('goal','What should be accomplished?',true),
+      field('limits','Permissions and limits · optional',false,'',false),
       field('acceptance','Acceptance criteria · one per line',true),
       model,parallel,
       ...(!commander?[improvement]:[])],async get=>{
       const provider=missionDraft.current;
       await command({action:'mission.create',title:get('title'),goal:get('goal'),acceptance:lines(get('acceptance')),parallelism:Number(get('parallelism')),
+        limits:get('limits').trim()||undefined,
         selection:{provider:missionDraft.provider,model:provider.model,effort:provider.effort,manual:manualModel,resourcesRevision:missionDraft.resourcesRevision},rsi:get('rsi')==='true'});
       selectedMission=state!.missions.at(-1)!.id;selectedTask=null;mapSelection=null;sessionTab='conversation';navigate('conversation','commander',null);
     },'Start commander');
@@ -535,7 +556,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     title.append(node('span','mission-kicker','MISSION'),node('h2','',mission?.title??(empty?'No mission yet':'Choose a mission')));
     if(mission){const brief=node('details','mission-brief'),caption=node('summary');brief.open=briefOpen;
       caption.setAttribute('aria-label','Mission brief');caption.append(icon('work'),node('span','',mission.goal));
-      brief.append(caption,node('p','',mission.goal));title.append(brief);
+      const terms=node('div','mission-contract');
+      terms.append(node('p','',mission.goal));
+      if(mission.limits)terms.append(node('strong','','Permissions and limits'),node('p','',mission.limits));
+      const criteria=node('ol');
+      for(const criterion of mission.acceptance)criteria.append(node('li','',criterion));
+      terms.append(node('strong','','Acceptance criteria'),criteria);
+      brief.append(caption,terms);title.append(brief);
     }
     const actions=node('div','mission-actions mission-header-actions');
     actions.append(missionChooser.button);
@@ -544,8 +571,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     header.append(title,actions);
     missionChooser.update(state!.missions,mission?.id??null);
     toolbar.replaceChildren();const tabs=node('nav','mission-tabs');tabs.setAttribute('aria-label','Command workspace views');
-    for(const [key,name,symbol] of views.filter(([id])=>['conversation','map','sessions','requests','experience'].includes(id))){
-      const tab=button('',()=>navigate(key,context?.worker.id,context?.session));tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);
+    for(const [key,name,symbol] of views.filter(([id])=>!readerViews.includes(id))){
+      const tab=button('',()=>navigate(key,context?.worker.id,context?.session));
+      tab.title=name;tab.append(icon(symbol),node('span','',name));tab.setAttribute('aria-pressed',String(view===key));tabs.append(tab);
     }
     const controls=node('div','mission-actions mission-toolbar-tools');
     const manage=button('',()=>sessionManager.open());
@@ -560,7 +588,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       settings.setAttribute('aria-label','Open configuration for '+worker.name);receipt.setAttribute('aria-label','Open billing for '+worker.name);receipt.disabled=session===null;
       controls.append(caption,settings,receipt);
     }
-    if((view!=='map'||mission)&&!readerViews.includes(view)&&view!=='requests'){
+    if((view!=='map'||mission)&&!sessionViews.includes(view)){
       const menu=node('details','mission-window-menu'),caption=node('summary');caption.append(icon('grid'),node('span','','Panels'),icon('chevron'));menu.append(caption);
       const choices=node('div','mission-window-choices');
       for(const [id,name,symbol] of [['map','Task map','grid'],['reader','Conversation & results','persona'],['activity','Mission activity','phases'],['overview','Mission overview','work']]){
@@ -571,7 +599,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       choices.append(reset);menu.append(choices);controls.append(menu);
     }
     toolbar.append(tabs,controls);
-    contextBar.replaceChildren();contextBar.hidden=!context||(!readerViews.includes(view)&&view!=='requests');
+    contextBar.replaceChildren();contextBar.hidden=!context||!sessionViews.includes(view);
     if(context&&!contextBar.hidden){
       const {worker,session}=context,identity=node('nav','mission-identity-switcher'),children=node('div','mission-identity-children');
       identity.setAttribute('aria-label','Session identities');
@@ -624,6 +652,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(!mission)return;
     if(surface.firstElementChild!==map.element)surface.replaceChildren(map.element);
     map.update(state!,mission,mapSelection);
+    if(locateLinkedTask){
+      locateLinkedTask=false;
+      if(mapSelection?.kind==='task')map.focusSelection();
+    }
     if(!mapSelection||mapSelection.kind==='memory'){
       const worker=state!.workers.find(w=>w.id===(selectedWorker??mission.commander))!;
       selectedWorker=worker.id;void renderSessionDetail(worker).catch(onError);return;
@@ -640,7 +672,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     picker.close();
     updateComposer=undefined;
     for(const audio of detail.querySelectorAll('audio'))audio.pause();
-    for(const cached of transcripts.values())if(detail.contains(cached.element))cached.top=cached.element.scrollTop;
+    for(const cached of transcripts.values())if(detail.contains(cached.element)){
+      cached.top=cached.element.scrollTop;
+      cached.access.suspend();
+    }
   }
   function renderTaskDetail(item:WorkItem) {
     detail.hidden=false;
@@ -704,7 +739,21 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       }
       detail.append(route);
     }
+    if(item.reframe) {
+      const route=node('section','mission-route');
+      route.append(node('strong','','Independent route'),node('p','',item.reframe.reason));
+      for(const id of item.reframe.reports) {
+        const source=state!.attempts.find(row=>row.report===id)!;
+        const prior=state!.items.find(task=>task.id===source.item)!;
+        route.append(button('Reconsidered · '+prior.title,()=>inspectTask(prior),'mission-dependency'));
+      }
+      detail.append(route);
+    }
     const actions=node('div','mission-actions');
+    const knowledge=workspaceLink('knowledge','Related knowledge',{mission:item.mission,task:item.id});
+    knowledge.className='mission-button';knowledge.prepend(icon('knowledge'));actions.append(knowledge);
+    const reasoning=workspaceLink('knowledge','Reasoning map',{mission:item.mission,view:'reasoning',step:item.id});
+    reasoning.className='mission-button';reasoning.prepend(icon('path'));actions.append(reasoning);
     const locate=button('Locate on map',()=>map.focusSelection());locate.prepend(icon('grid'));actions.append(locate);
     if(attempt?.session)actions.append(button('View conversation',()=>{
       selectedWorker=attempt.worker;selectedSession=attempt.session!;sessionTab='conversation';selectedReport=null;
@@ -730,11 +779,22 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(item.resources.length)detail.append(node('h4','','Exclusive resources'),prose(item.resources.join('\n')));
     const metadata=node('details','mission-task-metadata');metadata.append(node('summary','','Execution details'),pair('Task ID',item.id));
     if(expanded)metadata.open=true;
+    metadata.append(pair('Context mode',readable(item.context_mode??'shared')));
+    if(item.knowledge_refs?.length)metadata.append(pair('Project references',item.knowledge_refs.join(' · ')));
+    if(item.task_selection!==undefined)metadata.append(pair('Context selection',item.task_selection?'On · requested by commander':'Off · local context'));
     if(attempt){metadata.append(pair('Session',attempt.session??'Unconfirmed'),pair('Configuration',attempt.configRevision??'Unconfirmed'));
       metadata.append(pair('Attempt',attempt.id));
+      for(const [index,config] of attempt.configurations.entries())if(index>0&&config.task_selection!==undefined)
+        metadata.append(pair('Follow-up '+index,config.task_selection?'Context selection on':'Local context'));
       for(const source of attempt.sources??[])metadata.append(pair('Input',source.path),pair('Report',source.report),pair('SHA-256',source.hash));
       detail.append(node('h4','','Latest attempt'),pair('Executed model',attempt.model??'Unconfirmed'));
       if(attempt.model)detail.append(pair('Reasoning effort',attempt.effort?effortLabel(attempt.effort):'Provider default'));
+      if(attempt.claimTiming) {
+        const {wakeMs,selection}=attempt.claimTiming;
+        detail.append(pair('Wake to claim',duration(wakeMs)));
+        if(selection)detail.append(pair('History selection',duration(selection.ms)+' · '+selection.requests+
+          (selection.requests===1?' request':' requests')+' · '+(selection.effort?effortLabel(selection.effort):'Provider default')));
+      }
       if(attempt.error)detail.append(node('p','mission-form-error',attempt.error));}
     detail.append(metadata);
     if(report){detail.append(node('h4','','Task report'),pair('Report ID',report.id),prose(report.summary));
@@ -784,8 +844,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(!reader){
       detailKey='';
       const element=node('div','mission-transcript conversation-log'),source=new ConversationSource();
-      const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call});
-      reader={worker:worker.id,session,element,source,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,presentInput,
+      const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call,preview:'1'});
+      const access=commandAccess(element,'/api/missions/output?'+new URLSearchParams({worker:worker.id,session:session!,check:'1'}));
+      reader={worker:worker.id,session,element,source,access,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,presentInput,
+        inspectCommand:access.inspectCommand,
         mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
         onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
         onReadOutput:(call,index)=>{const query=outputQuery(call);if(index!==null)query.set('child',String(index));return api<OutputReply>('/api/missions/output?'+query);},
@@ -794,7 +856,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     // Keep a bounded working set of main/child readers, not every opened long history.
     transcripts.delete(draftKey);transcripts.set(draftKey,reader);
-    if(transcripts.size>4)transcripts.delete(transcripts.keys().next().value!);
+    if(transcripts.size>4){
+      const [key,older]=transcripts.entries().next().value!;
+      older.access.clear();transcripts.delete(key);
+    }
     const opening=detailKey!==key;
     if(opening){
       leaveSessionDetail();
@@ -809,6 +874,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       }
       shortcut('Memory','memory',()=>memory(state!.workers.find(w=>w.id===worker.id)!));
       shortcut('Instructions','guidance',()=>guidance(state!.workers.find(w=>w.id===worker.id)!,session));
+      shortcut('Capabilities','capabilities',()=>navigate('capabilities',worker.id,session)).disabled=session===null;
+      shortcut('Terminal','terminal',()=>navigate('terminal',worker.id,session)).disabled=session===null;
       shortcut('Configuration','settings',()=>configuration(state!.workers.find(w=>w.id===worker.id)!,session));
       shortcut('Billing','billing',()=>billing(state!.workers.find(w=>w.id===worker.id)!,session!)).disabled=session===null;
       if(worker.commander)shortcut('Main Session controls','menu',()=>mainControls(state!.workers.find(w=>w.id===worker.id)!)).classList.add('mission-worker-controls');
@@ -874,7 +941,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       revealPaperContent(reader.stage);
     }
     syncSessionView(worker,session);
-    if(opening)restoreTranscriptScroll(reader.element,reader.top);
+    if(opening){
+      void reader.access.resume();
+      restoreTranscriptScroll(reader.element,reader.top);
+    }
     if(!session)return;
     const status=worker.sessionStates[session];
     if(status==='deleted'||status==='deleting') {
@@ -883,7 +953,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       notice.setAttribute('role','alert');
       notice.textContent=status==='deleted'?'This Session’s conversation was permanently deleted. Independent task reports remain in Results.'
         :'Session deletion is incomplete. Open Manage Sessions → Archived to finish cleanup.';
-      reader.timing.update(undefined);reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
+      reader.access.clear();reader.timing.update(undefined);reader.element.replaceChildren();reader.element.setAttribute('aria-busy','false');transcripts.delete(draftKey);return;
     }
     const request=++inspection;
     reader.element.setAttribute('aria-busy','true');
@@ -930,6 +1000,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     conversation.hidden=sessionTab!=='conversation';results.hidden=sessionTab!=='results';
     if(changed)revealPaperContent(sessionTab==='conversation'?conversation:results);
     for(const tab of detail.querySelectorAll<HTMLElement>('[role=tab]'))tab.setAttribute('aria-selected',String(tab.dataset.tab===sessionTab));
+    const resultTab=detail.querySelector<HTMLElement>('[data-tab=results]')!;
+    const finished=worker.commander&&state!.missions.some(m=>m.commander===worker.id&&m.reportSession===session);
+    resultTab.toggleAttribute('data-final',finished);
+    resultTab.title=finished?'View the final answer':'View Session results';
     if(sessionTab==='results'){
       renderSessionResults(results,state!,worker.id,session);
       if(selectedReport){const report=results.querySelector<HTMLElement>(`[data-report="${selectedReport}"]`);report?.scrollIntoView({block:'nearest'});selectedReport=null;}
@@ -953,15 +1027,26 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       for(const [title,key] of [['Reported tokens','tokens'],['Usage reports','reports'],['Elapsed milliseconds','elapsedMs']] as const)card.append(pair(title,String(comparison.baselineMetrics[key])+' → '+String(comparison.candidateMetrics[key])));surface.append(card);}
     if(!state!.evaluations.length)surface.append(node('p','mission-empty','Ask the main Session to compare completed attempts and record the result.'));
   }
+  function closeObservations(){
+    profiles?.hide();profiles=undefined;
+    profilesPage.hidden=terminalPage.hidden=true;
+    terminals.update(undefined);
+  }
   function render() {
     if(!state)return;loading.hidden=true;navigation.hidden=root.hidden;
     if(activeConfiguration){const worker=state.workers.find(worker=>worker.id===activeConfiguration!.worker)!;
       activeConfiguration.editor.describe(worker.name,worker.ready&&worker.session===activeConfiguration.session,worker.settings?.update);}
     if(!selectedMission)selectedMission=state.missions.at(-1)?.id??null;
     const mission=state.missions.find(m=>m.id===selectedMission);
+    if(mapSelection?.kind==='task'&&!state.items.some(item=>item.id===mapSelection!.id&&item.mission===mission?.id))mapSelection=null;
     renderHeader(mission);renderOverview(mission);
     content.dataset.view=view;
-    const pageView=readerViews.includes(view)||view==='requests';
+    const pageView=sessionViews.includes(view);
+    if(lastWorkspaceView!==view){
+      // A pending conversation read must not move the shared Session picker back into hidden detail.
+      if(pageView)inspection++;
+      closeObservations();
+    }
     content.hidden=pageView;readerPage.hidden=!readerViews.includes(view);requestPage.hidden=view!=='requests';pageNotice.hidden=true;
     windowHost.hidden=view==='map'&&!mission;
     if(windowHost.hidden&&state.missions.length){
@@ -970,7 +1055,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     if(lastWorkspaceView!==view){
       if(lastWorkspaceView){
-        if(pageView)revealPaperContent(view==='requests'?requestPage:readerPage);
+        if(pageView)revealPaperContent(view==='requests'?requestPage:view==='capabilities'?profilesPage:view==='terminal'?terminalPage:readerPage);
         else fadeInPanels(content);
       }
       if(view==='conversation')windows.maximize('reader');
@@ -983,14 +1068,28 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(view!=='requests')requests.hide();
     if(pageView){
       const context=inspectedIdentity(mission);
-      const configurationReader=view==='configuration'&&context&&
-        !(context.worker.commander&&context.worker.connected&&context.session===context.worker.session);
-      const settings=configurationReader?context.worker.settings:null;
-      const key=JSON.stringify([view,context?.worker.id,context?.session,view==='configuration'&&context?.worker.connected,
-        settings&&[settings.revision,settings.applied?.revision,settings.update]]);
-      if(!context){requests.hide();readerPage.hidden=true;pageNotice.hidden=false;pageNotice.textContent='Start a mission to see its Sessions.';return;}
+      if(!context){requests.hide();closeObservations();readerKey='';readerPage.hidden=true;pageNotice.hidden=false;pageNotice.textContent='Select a mission Session.';return;}
       const {worker,session}=context;
-      if(view==='requests'){
+      const current=session===worker.session;
+      const settings=view==='configuration'&&!(worker.commander&&worker.connected&&current)?worker.settings:null;
+      const key=JSON.stringify([view,worker.id,session,view==='configuration'&&worker.connected,
+        settings&&[settings.revision,settings.applied?.revision,settings.update],
+        view==='capabilities'&&current&&[worker.connected,worker.connected?worker.settings?.applied?.revision:worker.settings?.revision]]);
+      if(view==='capabilities'||view==='terminal'){
+        if(!session||!['active','archived'].includes(worker.sessionStates[session])){
+          closeObservations();readerKey='';pageNotice.hidden=false;pageNotice.textContent='Select an available Session.';return;
+        }
+        const target={worker:worker.id,session};
+        if(view==='terminal'){
+          terminalPage.hidden=false;
+          terminals.update({...target,ready:current&&worker.ready,connected:current&&worker.connected});
+        }else if(readerKey!==key){
+          closeObservations();readerKey=key;
+          profilesPage.hidden=false;profilesPage.replaceChildren();
+          profiles=setupCapabilities(profilesPage,history=>{navigate('terminal',worker.id,session);terminals.select(history);},target);
+          void profiles.show();
+        }
+      }else if(view==='requests'){
         if(session)void requests.show(worker,session).catch(onError);
         else {requests.hide();pageNotice.hidden=false;pageNotice.textContent='This identity has no Session requests yet.';}
       }else if(readerKey!==key){
@@ -1024,6 +1123,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         for(const [key,reader] of transcripts){const worker=state.workers.find(worker=>worker.id===reader.worker),status=reader.session&&worker?.sessionStates[reader.session];
           if(!worker||status==='deleted'||status==='deleting'){
             if(detail.contains(reader.element))inspection++;
+            reader.access.clear();
             transcripts.delete(key);
           }
         }

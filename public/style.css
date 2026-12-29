@@ -75,13 +75,13 @@ select:disabled { opacity:.65; }
   select::picker-icon { content:""; flex:none; width:.46rem; height:.46rem; margin:0 0 .25rem;
     border:solid var(--sage); border-width:0 1.6px 1.6px 0; rotate:45deg; }
   select:open::picker-icon { rotate:225deg; margin-block:.25rem 0; }
-  :is(.config-sheet,.picker-library) select {
+  :is(.config-sheet,.picker-library,.cap-directory) select {
     display:flex; align-items:center; justify-content:center; gap:.56rem;
     background:var(--panel); border:1px solid var(--edge); border-radius:var(--control-radius); font-weight:540;
   }
-  :is(.config-sheet,.picker-library) select>button { display:contents; font:inherit; color:inherit; }
+  :is(.config-sheet,.picker-library,.cap-directory) select>button { display:contents; font:inherit; color:inherit; }
   select selectedcontent { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  :is(.config-sheet,.picker-library) select:enabled:is(:hover,:open) { border-color:var(--sage); box-shadow:0 0 0 2px var(--sage-soft); }
+  :is(.config-sheet,.picker-library,.cap-directory) select:enabled:is(:hover,:open) { border-color:var(--sage); box-shadow:0 0 0 2px var(--sage-soft); }
   select option {
     display:flex; align-items:center; justify-content:center;
     min-height:2.5rem; padding:.42rem .75rem; border-radius:var(--control-radius);

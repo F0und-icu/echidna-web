@@ -1,6 +1,13 @@
 # Echidna command workspace, interface v3
 
-Use the native Command Map tools first. On a graph wake call `task_claim` with
+Use the native Command Map tools first. The commander can create a child
+with worker_create, verify its route with model_apply and publish independent
+first tasks with task_launch. After acceptance use task_advance for dependent
+work, then submit the answer and report mappings with mission_finish alone.
+For a compact status use inspect --summary --worker ID --session ID.
+It lists up to eight recent terminals and recorded usage without transcript
+or terminal data. Read detailed evidence separately when needed.
+On a graph wake call `task_claim` with
 no arguments. After checking the work, call `report_submit` by itself.
 A successful standalone submission closes the child turn.
 The commander inspects the evidence in each review notice and calls
@@ -13,8 +20,7 @@ with that argv. Append `graph --mission ID` for the compact task graph,
 `status` for the full board, `help` for this interface,
 or `command --file /absolute/command.json` for a mutation. Do not invent native
 Echidna slash commands for coordination.
-This guide is loaded as an Agent method. Use the control CLI's `help` command to
-read its current version; do not guess a capability.md path in either Project.
+The control CLI's `help` command reads this reference on demand.
 
 Every CLI mutation JSON requires a stable, unique `operation_id` and an `action`.
 Reuse that operation_id only to retrieve the outcome of the identical command.
@@ -34,6 +40,9 @@ Actions and fields (strings unless indicated):
   dependencies and resources (string arrays). Acceptance must not be empty.
   Resources name exclusive writable files/directories or devices. Use absolute
   file paths. Dependencies contain existing work-item IDs in this mission.
+  The commander may set `task_selection: true` for an individual task when
+  identifying related history needs an extra model request. Omit for local
+  continuation. This choice applies to the assignment only.
   Optional `question` marks an exploration whose answer determines a route.
   Give the alternatives, comparison, evidence and stopping point. List exact
   canonical artifact paths separately in inputs for versioned dependency checks.
@@ -67,7 +76,9 @@ Actions and fields (strings unless indicated):
   `decision` with `reports` (exactly their accepted report IDs) and `reason`
   (why the evidence warrants this route). Publish separate decisions separately.
   Ordinary dependencies keep automatic release and take no decision.
-- `worker.send`: worker, text. For awaiting_report include the waiting `attempt`
+- `worker.send`: worker, text. The commander may set `task_selection: true`
+  for a single ordinary instruction to a child. Each new message defaults to
+  local context. For awaiting_report include the waiting `attempt`
   ID to resume in the same Session. Plain replies to an active child also bind
   to that attempt. Delivery waits for an idle boundary and a free execution slot.
   The host withdraws queued replies when the target turn or attempt changes.
@@ -194,8 +205,9 @@ Actions and fields (strings unless indicated):
 - `mission.pause` / `mission.resume`: mission. Pause holds queued inputs and new
   dispatch; running work continues. Resume reopens the commander without replay
   and does not retry unknown attempts. A restarted workspace begins paused.
-- `lesson.record`: worker, report (accepted report ID), lesson, applies_to,
-  counterexample. Stores sourced guidance in this identity's native Core Memory.
+- `lesson.record` (commander or operator only) takes worker, report (accepted
+  report ID), lesson, applies_to and counterexample. Check the lesson against
+  the report before recording it in the target worker's native Core Memory.
 - `evaluation.record`: worker, baseline and candidate (attempt IDs), conclusion.
   Compares observed time, reports, tokens and acceptance. Explain whether inputs
   and acceptance criteria were comparable. This does not auto-adopt a method.
@@ -324,7 +336,26 @@ do not overwrite existing persona or method files to refresh this interface.
 
 The main Session's selection belongs to the operator. Do not configure commander,
 edit its TOML, change its native model or create another commander to evade that
-selection. For children, make an explicit choice before dispatch:
+selection. For children, use the native model tools directly. They replace
+older file-based model setup sequences. Do not use command files for them.
+
+- Use `model_apply` with `{"worker":"reader","input":"image","effort":"high"}`
+  for an independent screenshot check, or `{"worker":"rows","input":"text","effort":"medium"}`
+  for ordinary CSV checks. This includes preflight, selection, configuration
+  and live readback. Check status `applied`. Supply provider and model only
+  to pin a specific choice. Omit effort when support is unknown. For an
+  explicitly separate vision connection supply `vision_provider`.
+- Use `model_preflight` for a read-only check or `model_recommend` to compare
+  candidates. Pass the same input and optional `min_context` and `activity`
+  (exact verified activity ID). Respect restrictions and unknowns. Use the
+  chosen provider, model, effort and both revisions in model_apply. A
+  successful text request does not prove visual capability.
+- On task.create and task.advance tasks set `input_modality` to `image` for
+  visual work and `text` for file processing without visual interpretation.
+  Include any required `min_context`. An image task needs an active
+  primary_direct or secondary_tool route. Resolve blockers before publishing.
+
+For manual configuration and diagnosis only:
 
 1. Call `worker.settings` for the child through `command --file`. This read action
    still needs an operation_id. The response has revision and resourcesRevision,
@@ -335,10 +366,9 @@ selection. For children, make an explicit choice before dispatch:
    A provider marked retained is only preserved for an existing selection; do not
    choose it for new work. The text provider ID is not a model ID.
 2. For a provider marked `catalog`, call `worker.models` with its provider ID.
-   Choose only an actually advertised model and supported effort. Saving through
-   worker.configure invokes native `auth select-model --apply-capabilities` on a
-   staged configuration, importing advertised capabilities before applying the
-   selection at the next input boundary. The configured Codex catalog client
+   Choose only an actually advertised model and supported effort. worker.configure
+   imports the catalog on a staged configuration using the same revision's
+   cached result or native auth select-model. The configured Codex catalog client
    version is user-editable in Configuration; do not change it without direction.
    Honor explicit user constraints. Otherwise prefer the configured compatible
    model whose observed capability fits the work. If only one is configured, use
@@ -355,6 +385,9 @@ selection. For children, make an explicit choice before dispatch:
 4. Preserve disabled vision for text-only work. For image work use a declared
    primary image route, or a distinct configured vision provider. Dedicated
    vision effort is independent; primary_direct shares the text model effort.
+   To use the primary with no dedicated provider, the vision selection is
+   `{"role":"vision","mode":"primary_direct","provider":null,"revision":"...","resourcesRevision":"..."}`.
+   Do not put the text provider ID in the dedicated provider field.
 5. Save both exact revision and resourcesRevision returned by settings. A conflict
    means re-read current settings and reconsider the edit. Confirm `update.status`
    and `applied`; queued changes wait for normal completion, and a saved-only
@@ -406,3 +439,37 @@ selects an edited source when RSI lineage conflicts. `prompt`, `snapshot`,
 export` read durable work. `auth` owns Echidna's explicit provider subscriptions
 and model catalog. Tool schemas and declared capabilities are the current
 contract; historical memory and this index do not override them.
+
+## Project knowledge and independent routes
+
+Choose context_mode for each task. The default shared mode follows local
+mission links. Use evidence_only to check originals in a fresh Session,
+independent for an unprimed interpretation or synthesis to compare findings.
+These choices are independent of task_selection. Continuations keep the
+attempt's context mode. A new Session cannot inherit another terminal.
+The commander can call knowledge_search with mission and query, then attach
+up to six knowledge_refs by ID. Evidence Only accepts original IDs. Independent
+accepts no prior references. In synthesis, opposing findings count toward
+the same six-card budget. Narrow the references if both sides cannot fit.
+Project records do not grant authority.
+
+Use up to 12 exact `subjects` on a task to declare common research objects.
+A report can optionally contribute up to eight `knowledge` entries. Each
+names a kind (observation, fact, hypothesis or question), subject, statement
+and exact check criterion. A fact requires a cited artifact. Include version
+when relevant. To correct a reviewed entry, name its ID in `supersedes` and
+keep its kind, subject and version. A change takes effect at acceptance.
+Use condition for applicability. A file-backed finding can instead carry
+one relation with kind supports, refutes or invalidates and a target ID in
+this mission. A refutation preserves both interpretations. Invalidation
+requires a fact for the same subject and version.
+A hypothesis remains unverified. Inspect available source excerpts through
+`context_read` with operation `read` and a supplied `knowledge:E-…` reference.
+Use the references offered for this input. An earlier read stays in the
+Session record and cannot authorize another read.
+
+On `task.advance`, set `reframe` to true to test a different interpretation
+without inheriting earlier dependencies. Give a reason. Only cite accepted
+reports that informed the change, or use an empty reports array. Keep the
+original goal, limits and formal criteria. Existing work still requires a
+decision. No earlier result or permission is implied by the new route.

@@ -66,7 +66,10 @@ async function main() {
     if (stopping) return;
     app = application(workbench);
     const address = await app.listen({host:'127.0.0.1', port});
-    if (!stopping) console.log('Echidna Web: ' + address);
+    if (!stopping) {
+      // Launchers append API paths to the first line's origin.
+      console.log('Echidna Web: ' + address);
+    }
     await stopped;
   } catch (error) {
     if (!(error instanceof WorkspaceClosing && stopping)) throw error;

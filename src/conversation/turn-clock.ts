@@ -1,7 +1,7 @@
 import type {TimingPoint} from '../../shared/conversation.js';
 import {icon,node,readable} from '../dom.js';
 
-const duration=(ms:number)=>ms<1000?ms+' ms':(ms/1000).toFixed(2)+' s';
+export const duration=(ms:number)=>ms<1000?ms+' ms':(ms/1000).toFixed(2)+' s';
 const preparation=(point:TimingPoint)=>point.phase.startsWith('task_');
 
 function timingTable(title:string,points:TimingPoint[]) {

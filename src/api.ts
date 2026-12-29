@@ -1,3 +1,5 @@
+import type {OperatorScope} from '../shared/capabilities.js';
+
 export async function request(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<Response> {
   const init: RequestInit = {method, cache:'no-store', signal};
   if (data instanceof FormData) init.body = data;
@@ -17,4 +19,24 @@ export async function request(path: string, method = 'GET', data?: unknown, sign
 export async function api<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
   const response = await request(path, method, data);
   return response.json() as Promise<T>;
+}
+
+export function requireSameScope(latest:OperatorScope,scope:OperatorScope){
+  if(latest.id!==scope.id||latest.projectIdentity!==scope.projectIdentity||latest.sessionIdentity!==scope.sessionIdentity)
+    throw new Error('Workspace access changed. Refresh the view.');
+}
+
+// Visible reports keep the original observation time. Only recheck access.
+export function watchScope(path:string,scope:OperatorScope,lost:(error:unknown)=>void){
+  const stop=new AbortController();
+  async function check(){
+    try{
+      const response=await request(path,'GET',undefined,AbortSignal.any([stop.signal,AbortSignal.timeout(5000)]));
+      const latest:OperatorScope=await response.json();
+      requireSameScope(latest,scope);
+      if(!stop.signal.aborted)timer=window.setTimeout(check,3000);
+    }catch(error){if(!stop.signal.aborted)lost(error);}
+  }
+  let timer=window.setTimeout(check,3000);
+  return ()=>{clearTimeout(timer);stop.abort();};
 }

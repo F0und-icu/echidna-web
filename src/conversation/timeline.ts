@@ -5,7 +5,7 @@ import {renderMedia,type MediaSource} from './media.js';
 import {showActivityReasoning} from './reasoning-display.js';
 import { frameState, sameEvent, updateTool } from './tool-activity.js';
 import type { Message, ChatMessage } from '../../shared/conversation.js';
-import type { Options, ListChildren, OnError, ReadOutput, Row, SessionView, Timeline, ToolElement, ToolRecord } from './types.js';
+import type { Options, OnError, Row, SessionView, Timeline, ToolElement, ToolRecord } from './types.js';
 
 function messageCopy(read:()=>string,onError:OnError) {
   const copy=el('button','message-copy');
@@ -120,7 +120,8 @@ function activityCard() {
   return box;
 }
 
-function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline | undefined, onError: OnError, onReadOutput?: ReadOutput, onListChildren?: ListChildren,mediaSource?:MediaSource) {
+function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline | undefined, options:Options) {
+  const {onError,mediaSource}=options;
   let calls = 0, samples = 0, problem = false, latest = '';
   const list = box.lastElementChild!;
   const hasReasoning = group.items.some(item => item.role === 'summary' || item.role === 'reasoning');
@@ -129,7 +130,7 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
   // current, then build the list on first open using the latest frames.
   const deferred=!box.open&&!list.childElementCount;
   box.ontoggle=deferred?()=>{
-    if(box.open)updateActivity(box,group,undefined,onError,onReadOutput,onListChildren,mediaSource);
+    if(box.open)updateActivity(box,group,undefined,options);
   }:null;
   group.items.forEach((item, i) => {
     const existing = list.children[i], previous = existing ? old?.items[i] : undefined;
@@ -141,11 +142,11 @@ function updateActivity(box: HTMLDetailsElement, group: Timeline, old: Timeline 
       if(deferred)return;
       if (existing && previous?.role === 'tool' && previous.name === item.name && previous.frames[0].call_id === item.frames[0].call_id) {
         if(previous.frames.length===item.frames.length&&item.frames.every((frame,index)=>frame===previous.frames[index]))return;
-        updateTool(existing as ToolElement, item, previous, onReadOutput, onListChildren);
+        updateTool(existing as ToolElement, item, previous, options);
         return;
       }
       const detail = el('details', 'tool-record');
-      updateTool(detail, item, undefined, onReadOutput, onListChildren);
+      updateTool(detail, item, undefined, options);
       view = detail;
     } else {
       const sample = item.role === 'activity' && item.kind === 'sample';
@@ -235,7 +236,8 @@ export function transcriptStage(log:HTMLElement) {
   return stage;
 }
 
-export function createConversationRenderer(transcript: HTMLElement, {onError, onReadOutput, onListChildren,mediaSource,presentInput}: Options) {
+export function createConversationRenderer(transcript: HTMLElement, options: Options) {
+  const {onError,mediaSource,presentInput}=options;
   let previous: Row[] = [];
   let rendered:Message[]|undefined, wasLive=false;
   let inputIndex=-1, inputRow=-1;
@@ -266,7 +268,7 @@ export function createConversationRenderer(transcript: HTMLElement, {onError, on
           item.live = live && i > inputRow;
           const reuse = old?.role === 'timeline';
           const card = reuse ? existing as HTMLDetailsElement : activityCard();
-          updateActivity(card, item, reuse ? old : undefined, onError, onReadOutput, onListChildren,mediaSource);
+          updateActivity(card, item, reuse ? old : undefined, options);
           if (!reuse) {
             if (existing) existing.replaceWith(card);
             else transcript.append(card);

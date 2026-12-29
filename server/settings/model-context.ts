@@ -5,6 +5,17 @@ const candidates = (providers: ComposerProvider[]) => providers.filter(provider 
   .map(({id, model, effort, catalog}) => ({id, model, effort, catalog:catalog === true}));
 
 export type ModelContextRole = 'chat' | 'commander' | 'worker';
+// Mirror CLI input framing. An absolute path or an unknown slash word
+// starts an ordinary model turn and must receive fresh per-input context.
+const controls=new Set(['/agent','/agent reload','/agent use','/audio','/capabilities','/compact','/exit',
+  '/host context','/image','/memory','/model reload','/paste','/paste --task-selection','/resume','/rsi reconcile','/session release','/stop']);
+const commandsWithArgs=['/agent reload ','/agent use ','/audio ','/capabilities ','/domain ','/host context ','/image ','/model reload ','/phase '];
+export function nativeCommand(text:string) {
+  // Preserve paste framing and the exact spelling of state-changing commands.
+  // The read-only context inspector accepts horizontal padding in the composer.
+  if(/^[ \t]*\/context[ \t]*$/.test(text))return '/context';
+  if(text.startsWith('/')&&(controls.has(text)||commandsWithArgs.some(prefix=>text.startsWith(prefix))))return text;
+}
 export const MODEL_CONTEXT_MARKER = '\n\n[Echidna Web model context; host-supplied configuration data and usage guidance]\n';
 
 /** Display titles and offline fixtures use the task before the explicit host suffix. */
@@ -15,7 +26,7 @@ export function withoutModelContext(text: string): string {
 
 /** Task context uses the public model projection, never configuration documents. */
 export function withModelContext(text: string, settings: ComposerSettings, role: ModelContextRole, agentInstructions=''): string {
-  if (text.trimStart().startsWith('/')) return text;
+  if (nativeCommand(text.trim())) return text;
   const context = {
     revision:settings.revision,
     resourcesRevision:settings.resourcesRevision,
@@ -32,11 +43,15 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
   };
   const authority = role === 'commander'
     ? 'The user selects your own text/vision/media models and reasoning effort. Never change them through commands or files. '
-      + 'You select child Sessions within the user\'s constraints. For model setup, read command-context.json in your execution Project and '
+      + 'You select child Sessions within the user\'s constraints. Use worker_create and native model tools directly. Only for a missing control operation, read command-context.json in your execution Project and '
       + 'append "help" to its exact argv and invoke run_command to read the current control method, even when your saved Agent methods are older. '
-      + 'Do not overwrite persona or method files to refresh this interface. Design or inspect the child\'s persona and methods, then call worker.settings; '
-      + 'use worker.models only for a catalog provider; call worker.configure with both returned revision and resourcesRevision; '
-      + 'read settings back before task.dispatch. A queued selection applies at the next input boundary, not to the running attempt.'
+      + 'Do not overwrite persona or method files to refresh this interface. Design or inspect the child\'s persona and methods. '
+      + 'Use native model_apply once per child before publishing. It checks availability and fit, selects the model, sets the image route and verifies the running configuration. '
+      + 'Choose task_selection per child instruction. Set true on an individual task or worker.send only when ambiguous history needs an extra selection request. Default off. '
+      + 'For screenshots use {"worker":"reader","input":"image"} and set input_modality="image" on the task. Require status applied and a working image route. '
+      + 'Use model_preflight to inspect a choice or model_recommend to compare alternatives. When applying a recommendation pass both returned revision and resourcesRevision. '
+      + 'These replace older worker.settings/models/configure sequences. For manual edits use worker.models only for a catalog provider and read settings back before task.dispatch. '
+      + 'A queued selection applies at the next input boundary, not to the running attempt.'
     : role === 'worker'
     ? 'The commander selects this child Session\'s models and reasoning effort within the user\'s constraints. '
       + 'Use the applied selection; do not change it through control commands, native commands or files. '

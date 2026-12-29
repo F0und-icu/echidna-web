@@ -41,12 +41,36 @@ test('mission requests preserve captured prompts and sent input across Session r
   await call('/api/missions/request?worker=commander&session='+child.session+'&id='+observed.requests[0].id,undefined,400);
   await call('/api/missions/request?'+query+'&id=missing-request',undefined,404);
   await until(()=>call('/api/missions'),state=>state.workers.find(worker=>worker.id===child.id)?.ready);
+  const profile='/api/missions/capabilities?',history='/api/missions/command-receipts?';
+  for(const route of [profile,history]){
+    await call(route+'worker=commander&session='+child.session,undefined,400);
+    await call(route+'worker=reader',undefined,400);
+  }
+  await call(profile+query+'&project=other',undefined,400);
+  const snapshot=await call(profile+query);
+  assert.equal(snapshot.command_resource.session_id,child.session);
+  assert.notEqual(snapshot.scope,(await call('/api/capabilities')).scope);
+  const active=snapshot.subjects.find(s=>s.kind==='model'&&s.data.service.attempts>0);
+  assert.ok(active);
+  const evidence=await call(profile+query+'&subject='+encodeURIComponent(active.subject_id));
+  assert.deepEqual(evidence.subjects,[active]);
+  assert.ok(Array.isArray(evidence.evidence));
+  const receipts=await call(history+query);
+  assert.equal(receipts.session,child.session);
+  assert.deepEqual(receipts.scope,snapshot.operator_scope);
+  assert.deepEqual(await call(history+query+'&check=1'),receipts.scope);
   const rotated=await command({action:'worker.open',actor:'commander',worker:child.id,new_session:true});
   assert.notEqual(rotated.session,child.session);
   await call('/api/missions/request?worker='+child.id+'&session='+rotated.session+'&id='+observed.requests[0].id,undefined,404);
   const historical=await call(list);
   assert.deepEqual(historical.requests,observed.requests);
   await stop();await start();
+  const reopened=await call(profile+query);
+  assert.equal(reopened.command_resource.session_id,child.session);
+  assert.deepEqual(reopened.operator_scope,receipts.scope);
+  assert.deepEqual(await call(history+query),receipts);
+  const newer=await call(profile+new URLSearchParams({worker:child.id,session:rotated.session}));
+  assert.notEqual(newer.operator_scope.sessionIdentity,receipts.scope.sessionIdentity);
   assert.deepEqual(await call(list),historical,'historical requests and sent input survive coordinator restart');
   assert.deepEqual(await call('/api/missions/request?'+query+'&id='+details[0].id),details[0]);
   assert.ok((await call('/api/missions')).workers.every(worker=>!worker.connected),'request reads never start native Sessions');

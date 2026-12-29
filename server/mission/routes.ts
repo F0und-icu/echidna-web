@@ -1,21 +1,44 @@
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {readFile} from 'node:fs/promises';
-import {basename} from 'node:path';
+import {basename,dirname} from 'node:path';
 import type {Workbench} from '../workbench.js';
-import {BadRequest} from '../errors.js';
-import {MissionControl} from './controller.js';
+import {BadRequest,Conflict} from '../errors.js';
+import {MissionControl,savedSidebar} from './controller.js';
+import {reportArtifact,retainedArtifact} from './reports.js';
+import {MissionStore} from './store.js';
+import {KnowledgeIndex} from './knowledge.js';
 import {optionalText,text} from './input.js';
 import {commandChild} from '../storage/command-output.js';
+import {terminalSelection} from '../terminals/observations.js';
 import {configurationRoutes,payload} from '../http/configuration-routes.js';
 import {sessionLifecycleInput} from '../storage/session-lifecycle.js';
 import {memoryPath,memoryScope} from '../storage/memory.js';
 import {catalogRefresh} from '../cli/model-catalog.js';
 import {conversationRead} from '../http/conversation-query.js';
+import {readCapabilities} from '../http/capabilities.js';
 import {mediaQuery,serveMedia} from '../http/media.js';
 import {withImage} from '../http/image-upload.js';
 
 export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdown:AbortSignal,control?:MissionControl) {
-  const service=(request:FastifyRequest)=>control??=new MissionControl(workbench(),'http://'+request.headers.host);
+  let saved:{directory:string;index:KnowledgeIndex}|undefined;
+  const service=(request:FastifyRequest)=>{
+    saved=undefined;
+    return control??=new MissionControl(workbench(),'http://'+request.headers.host);
+  };
+  const knowledge=()=>{
+    if(control)return control.knowledge();
+    const current=workbench(),directory=current.archive.directory,snapshot=MissionStore.snapshot(directory);
+    if(saved?.directory!==directory||saved.index.revision!==snapshot.revision)
+      saved={directory,index:new KnowledgeIndex(snapshot.revision,basename(current.runtime.project),snapshot.data)};
+    return saved.index;
+  };
+  app.get<{Querystring:Record<string,unknown>}>('/api/knowledge',async(request,reply)=>{
+    const graph=knowledge();
+    const view=optionalText(request.query.view,'a knowledge view');
+    if(view&&view!=='reasoning'&&view!=='library')throw new BadRequest('Unknown knowledge view.');
+    if(request.query.after===String(graph.revision))return reply.code(204).send();
+    return graph.view(optionalText(request.query.task,'a task ID'),optionalText(request.query.mission,'a mission ID'),view);
+  });
   const configuration=(request:FastifyRequest,write:boolean)=>{
     const query=request.query as Record<string,unknown>;
     return service(request).configurationWorkbench(text(query.worker,'a worker ID'),text(query.session,'a Session ID'),write);
@@ -40,7 +63,7 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
       ?? reply.code(404).send({error:'No request record belongs to this Session.'}));
   app.get('/api/missions',request=>service(request).snapshot());
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/graph',request=>service(request).graph(optionalText(request.query.mission,'a mission ID')));
-  app.get('/api/missions/sidebar',request=>service(request).sidebar());
+  app.get('/api/missions/sidebar',()=>control?control.sidebar():savedSidebar(workbench().archive.directory));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/composer',request=>service(request).settings(
     text(request.query.worker,'a worker ID'),optionalText(request.query.catalogs,'a catalog role')));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/models',request=>service(request).models(text(request.query.provider,'a provider ID'),
@@ -56,17 +79,39 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     await withImage(request,data=>service(request).sendAttachment(text(request.query.worker,'a worker ID'),data.session,data.text,data.image).then(()=>{}));
     return {ok:true};
   });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/capabilities',request=>{
+    const {worker,session,...query}=request.query;
+    const id=text(worker,'a worker ID'),selected=text(session,'a Session ID'),control=service(request);
+    return readCapabilities(query,()=>control.capabilityTarget(id,selected));
+  });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/agent-terminals',request=>{
+    const worker=text(request.query.worker,'a worker ID'),session=text(request.query.session,'a Session ID');
+    return service(request).terminals(worker,session,terminalSelection(request.query));
+  });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/command-receipts',request=>{
+    const worker=text(request.query.worker,'a worker ID'),session=text(request.query.session,'a Session ID');
+    return request.query.check==='1'?service(request).outputScope(worker,session):service(request).commandHistory(worker,session);
+  });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/output',async(request,reply)=>{
     const query=request.query;
+    const worker=text(query.worker,'a worker ID'),session=text(query.session,'a Session ID');
+    if(query.check==='1')return service(request).outputScope(worker,session);
     if(query.list!==undefined&&query.list!=='true')throw new BadRequest('Use list=true to read retained subcommands.');
-    return await service(request).output(text(query.worker,'a worker ID'),text(query.session,'a Session ID'),text(query.call,'a tool call ID'),commandChild(query.child),query.list==='true')
+    return await service(request).output(worker,session,text(query.call,'a tool call ID'),commandChild(query.child),query.list==='true',query.preview==='1')
       ?? reply.code(404).send({error:'No retained output record for this command.'});
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/artifact',async(request,reply)=>{
     const index=Number(request.query.index);
     if(!Number.isSafeInteger(index)||index<0)throw new BadRequest('Choose an artifact index.');
-    if(request.query.inline==='true')return serveMedia(request,reply,await service(request).artifactMedia(text(request.query.report,'a report ID'),index),true);
-    const artifact=await service(request).artifact(text(request.query.report,'a report ID'),index);
+    const report=text(request.query.report,'a report ID'),current=workbench();
+    const original=()=>reportArtifact(control?control.store.read():MissionStore.snapshot(current.archive.directory).data,report,index);
+    if(request.query.inline==='true') {
+      const artifact=original();
+      const file=await current.mediaFiles.read(current.runtime.binary,dirname(artifact.snapshot),current.runtime.config,'report:'+report,basename(artifact.snapshot));
+      if(file.hash!==artifact.hash||file.bytes!==artifact.bytes)throw new Conflict('The retained report artifact does not match its submitted hash.');
+      return serveMedia(request,reply,{...file,name:basename(artifact.path)},true);
+    }
+    const artifact=await (control?control.artifact(report,index):retainedArtifact(original()));
     return reply.type('application/octet-stream').header('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(basename(artifact.path))).send(artifact.bytes);
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/media',async(request,reply)=>{
@@ -75,6 +120,7 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     return serveMedia(request,reply,file,query.blob===file.hash);
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/inspect',request=>{
+    if(request.query.summary==='1')return service(request).inspectSummary(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'));
     return service(request).inspect(text(request.query.worker,'a worker ID'),optionalText(request.query.session,'a Session ID'),conversationRead(request.query));
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/wait',async(request,reply)=>{
@@ -87,5 +133,5 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
   });
   app.addHook('preClose',async()=>{control?.beginShutdown();});
   app.addHook('onClose',async()=>{await control?.close();});
-  return {service,async close(){await control?.close();control=undefined;}};
+  return {service,knowledge,async close(){await control?.close();control=undefined;saved=undefined;}};
 }

@@ -48,7 +48,7 @@ if(process.argv.includes('doctor')){
 }else{
 const read=require('node:readline').createInterface({input:process.stdin});
 const emit=(type,data)=>console.log(JSON.stringify({v:1,type,...data}));
-const prompt=()=>emit('input',{mode:'task'});
+const prompt=()=>emit('input',{mode:'task',active_processes:fs.existsSync('held')});
 let session='fixture',paste=false,pendingReload,digest='fixture-digest',source={kind:'builtin',template:'technical_writing'};
 emit('session',{session_id:session});prompt();
 process.on('SIGUSR1',()=>{if(pendingReload){const finish=pendingReload;pendingReload=null;finish();}else{emit('turn',{state:'completed'});prompt();}});
@@ -138,6 +138,27 @@ test('busy reload POST returns queued, deduplicates, then applies once after nor
   runtime.child.kill('SIGUSR1');
   await wait(()=>workbench.state().agentReload?.status==='applied');
   assert.equal((await received()).filter(line=>line==='/agent reload').length,2);
+});
+
+test('Agent reload waits for live processes without blocking the next ordinary turn',async t=>{
+  const {root,workbench,wait,post,status,received}=await fixture(t),runtime=workbench.runtime;
+  await workbench.send('fixture','Start a long-lived interpreter.');
+  await wait(()=>runtime.state().requests.length===1);
+  await writeFile(join(root,'held'),'');
+  assert.equal((await post({session:'fixture'})).body.status,'queued');
+  runtime.child.kill('SIGUSR1');
+  await wait(()=>runtime.ready&&runtime.activeProcesses);
+  assert.equal(workbench.chatStatus(),'jobs');
+  assert.match((await status()).message,/keep working/);
+  assert.equal((await post({session:'fixture'})).body.status,'queued');
+  await workbench.send('fixture','Use the same interpreter and finish.');
+  await wait(()=>runtime.state().requests.length===2);
+  assert.ok(!(await received()).includes('/agent reload'));
+  await rm(join(root,'held'));
+  runtime.child.kill('SIGUSR1');
+  await wait(()=>workbench.state().agentReload?.status==='applied');
+  assert.equal((await received()).filter(line=>line==='/agent reload').length,1);
+  assert.equal(workbench.chatStatus(),'done');
 });
 
 test('a duplicate POST returns applying without waiting for the native acknowledgement',async t=>{

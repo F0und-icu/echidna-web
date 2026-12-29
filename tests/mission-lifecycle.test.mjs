@@ -77,7 +77,15 @@ test('child lifecycle preserves a real running '+start+' until its native stop c
   await f.command({action:'worker.send',actor:'commander',worker:worker.id,text:'Start the bounded background process once.'});
   await f.until(()=>handle&&connection.runtime.ready&&connection.runtime.lastTurn==='completed');
   const events=join(worker.project,'.echidna/sessions',current.session,'events.jsonl'),before=await readFile(events),requests=f.requests;
-  for(const input of [closeInput(worker.id),lifecycle('archive',worker.id,current.session),lifecycle('delete',worker.id,older.session)]){
+  if(start==='start_pty'){
+    const live=await f.control.terminals(worker.id,current.session,{after:0});
+    assert.deepEqual(live.terminals.map(row=>[row.id,row.program,row.source,row.state]),[[handle,'/bin/sh','runtime','running']]);
+    assert.deepEqual((await f.control.terminals(worker.id,older.session,{after:0})).terminals,[]);
+    await assert.rejects(f.control.terminals('commander',current.session,{after:0}),/does not belong/);
+    assert.equal(f.requests,requests);
+  }
+  for(const input of [{action:'worker.open',actor:'commander',worker:worker.id,new_session:true},
+    closeInput(worker.id),lifecycle('archive',worker.id,current.session),lifecycle('delete',worker.id,older.session)]){
     await assert.rejects(f.command(input),/Jobs\/PTYs/);
     assert.equal(connection.runtime.child,native);assert.equal(connection.runtime.active,true);assert.equal(connection.runtime.ready,true);
     assert.deepEqual(await readFile(events),before);assert.equal(f.requests,requests,'release guards send no model request');
@@ -88,7 +96,52 @@ test('child lifecycle preserves a real running '+start+' until its native stop c
   await f.command({action:'worker.send',actor:'commander',worker:worker.id,text:'Stop the existing background handle and confirm completion.'});
   await f.until(()=>step===2&&connection.runtime.ready&&connection.runtime.lastTurn==='completed');
   await f.command(closeInput(worker.id));assert.equal(native.exitCode,0);
+  if(start==='start_pty'){
+    const history=await f.control.terminals(worker.id,current.session,{after:0});
+    assert.deepEqual(history.terminals.map(row=>[row.id,row.source,row.state]),[[handle,'history','cancelled']]);
+    assert.equal(history.terminals[0].exitCode,null);
+    assert.equal(f.control.connections.has(worker.id),false);
+  }
   assert.equal(await readFile(join(worker.project,'process-count.txt'),'utf8'),'started\n','the actual process started exactly once');
+});
+
+test('a generated map worker discovers PTYs and reports output and exit between turns',options,async t=>{
+  let step=0,handle;
+  const f=await fixture(t,async(number,wire)=>{
+    const call=(name,args)=>[{type:'response.output_item.done',item:{type:'function_call',call_id:'pty-'+name,
+      name,arguments:JSON.stringify(args)}},response(number)[1]];
+    if(step++===0)return call('tool_search',{query:'pty'});
+    if(step===2){
+      for(const name of ['start_pty','list_ptys','input_pty','poll_pty','resize_pty','stop_pty'])
+        assert.ok(wire.tools.some(tool=>tool.name===name),name);
+      return call('start_pty',{argv:['/bin/sh','-c',
+        'printf "initial"; while [ ! -f finish ]; do sleep .1; done; printf " final"; exit 7']});
+    }
+    const result=JSON.parse(wire.input.findLast(item=>item.type==='function_call_output').output);
+    assert.equal(result.status,'succeeded');
+    handle=result.output.pty_session_id;
+    return response(number);
+  });
+  const worker=await f.worker('monitor'),{session}=await f.open(worker.id);
+  const {runtime}=f.control.connections.get(worker.id);
+  await f.command({action:'worker.send',actor:'commander',worker:worker.id,text:'Inspect a long running program.'});
+  await f.until(()=>handle&&runtime.ready&&runtime.lastTurn==='completed');
+  assert.equal(runtime.activeProcesses,true);
+  const read=()=>f.control.terminals(worker.id,session,{after:0});
+  const before=f.requests;
+  await f.until(()=>runtime.terminals.get(handle)?.entry.bytes===7);
+  assert.equal(Buffer.from((await read()).preview.data,'base64').toString(),'initial');
+  await writeFile(join(worker.project,'finish'),'yes');
+  await f.until(()=>!runtime.activeProcesses);
+  const ended=await read();
+  assert.deepEqual(ended.terminals.map(t=>[t.id,t.state,t.exitCode]),[[handle,'failed',7]]);
+  assert.equal(Buffer.from(ended.preview.data,'base64').toString(),'initial final');
+  assert.equal(f.requests,before);
+  await f.command(closeInput(worker.id));
+  // The final frame was volatile. No subsequent poll or stop recorded an exit.
+  const history=await read();
+  assert.equal(history.terminals[0].state,'unconfirmed');
+  assert.equal(history.preview.data,'');
 });
 
 test('a late offline Session export cannot repopulate a closed command workspace',options,async t=>{

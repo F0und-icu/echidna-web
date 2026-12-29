@@ -41,7 +41,7 @@ for await(const line of createInterface({input:process.stdin})){
     emit('model_reload',{session_id:session,status:rejected?'rejected':'applied',message:rejected?'Offline native rejection.':'Offline configuration applied.',
       model:provider.model,reasoning_effort:config.capability_mappings[provider.capability_mapping].reasoning_effort??null,
       vision_mode:profile.vision_mode,vision_model:null,vision_reasoning_effort:null,model_request_limit_per_turn:runtime.model_request_limit_per_turn??0,
-      auto_compact:runtime.auto_compact??false,compaction_reasoning_effort:runtime.compaction_reasoning_effort??null,
+      auto_compact:runtime.auto_compact??false,task_selection:runtime.task_selection??true,compaction_reasoning_effort:runtime.compaction_reasoning_effort??null,
       task_selection_reasoning_effort:runtime.task_selection_reasoning_effort??null,mcp_servers:[],mcp_tools:[]});
   }else throw new Error('Unexpected fixture command: '+line);
   prompt();

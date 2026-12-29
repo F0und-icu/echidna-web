@@ -1,4 +1,5 @@
 export interface ComposerSelection {model: string; effort: string | null}
+export interface TaskVision {mode: VisionMode; dedicated?: ComposerSelection & {provider:string}}
 export interface ComposerProvider extends ComposerSelection {id: string; catalog?:true; manual?:true; retained?:true}
 export type MediaRole = 'image'|'speech'|'transcription';
 export interface MediaSelection {provider:string|null;model:string|null;capability_mapping:string|null}
@@ -22,6 +23,7 @@ export interface VisionSelection {
 export interface RuntimeSettings {
   model_request_limit_per_turn: number;
   auto_compact: boolean;
+  task_selection: boolean;
   compaction_reasoning_effort: string | null;
   task_selection_reasoning_effort: string | null;
 }
@@ -34,6 +36,7 @@ export interface AppliedConfiguration {
 }
 export interface ConfigurationUpdate {
   revision: string;
+  taskSelection?: boolean;
   status: 'saved' | 'queued' | 'applying' | 'applied' | 'rejected' | 'failed' | 'pending_reopen';
   message: string;
 }
@@ -54,7 +57,7 @@ export interface ComposerSettings {
   media?:MediaSettings;
 }
 export type ComposerEdit =
-  | (ComposerSelection & {role?: 'text'; provider: string; manual?:true; revision: string; resourcesRevision: string})
+  | (ComposerSelection & {role?: 'text'; provider: string; manual?:true; revision: string; resourcesRevision: string;taskVision?:TaskVision})
   | {role: 'vision'; mode: VisionMode; manual?:true; provider: string | null; model?: string; effort?: string | null; revision: string; resourcesRevision: string}
   | {[Role in MediaRole]:{role:Role;provider:string|null;model?:string;capability_mapping?:string;revision:string;resourcesRevision:string}}[MediaRole]
   | {role:'hosted_image';model:string|null;useSharedCapabilities?:boolean;revision:string;resourcesRevision:string};

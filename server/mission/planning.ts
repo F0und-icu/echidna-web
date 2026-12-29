@@ -1,8 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {isAbsolute,sep} from 'node:path';
-import type {Mission,MissionData,ReviewImpact,RouteDecision,VerificationPath,WorkItem} from '../../shared/mission.js';
+import type {Mission,MissionData,Report,ReviewImpact,RouteDecision,VerificationPath,WorkItem} from '../../shared/mission.js';
 import {BadRequest,Conflict} from '../errors.js';
 import {member,object,strings,text} from './input.js';
+import type {ReasoningStep} from '../../shared/knowledge.js';
 
 function acceptedReport(data:MissionData,item:WorkItem) {
   if(item.state!=='accepted')return;
@@ -68,18 +69,38 @@ export function advanceSources(data:MissionData,mission:Mission,reports:string[]
   });
 }
 
-export const nextInstruction='If all criteria are verified, call mission.finish. Otherwise test the next distinct idea via control CLI task.advance with mission, reports, reason and tasks (task.create fields without mission or dependencies). Merge relevant findings. For a side branch use stop (excluded, resolved or blocked) instead of tasks. Leave work running, finish, or name the blocker.';
+export function missionContract({goal,limits,acceptance}:Mission) {
+  return {goal,limits,criteria:acceptance};
+}
+
+export const nextInstruction='Use task_advance to extend a check or test a different explanation with reframe=true. For a conflict compare both sides with synthesis. For repeated or inconclusive work change the check, consider independent context, or name the blocker. Publish tasks with stop=null. To close a side branch use tasks=null and stop (excluded, resolved or blocked). Preserve the user goal, permissions and criteria. When verified, call mission_finish alone with the final answer and exact report mappings. Yield after dispatch, finish, or name the blocker.';
+
+// Prior results are observations. Only the commander chooses whether to change direction.
+export function planningSignals(data:MissionData,item:WorkItem,report:Report) {
+  const signals:{kind:string;target?:string;count?:number}[]=[];
+  for(const {relation} of report.knowledge??[]) {
+    if(relation?.kind==='refutes')signals.push({kind:'conflict',target:relation.target});
+    if(relation?.kind==='invalidates')signals.push({kind:'invalidation',target:relation.target});
+  }
+  if(report.conclusion==='inconclusive')signals.push({kind:'inconclusive'});
+  const same=new Set(data.items.filter(other=>other.mission===item.mission&&
+    (other.id===item.id||item.question&&other.question===item.question&&JSON.stringify(other.inputs)===JSON.stringify(item.inputs)))
+    .map(other=>other.id));
+  const count=data.attempts.filter(row=>same.has(row.item)&&row.inputStarted).length;
+  if(count>1)signals.push({kind:'repeated_check',count});
+  return signals;
+}
 
 export function planNotice(data:MissionData,ids:string[]) {
   const findings=ids.map(report=>{
-    const {attempt,conclusion}=member(data.reports,report,'report');
+    const finding=member(data.reports,report,'report'),{attempt,conclusion}=finding;
     const {item}=member(data.attempts,attempt,'attempt');
-    const {mission,title,question}=member(data.items,item,'task');
-    return {mission,item,report,title,question,conclusion};
+    const source=member(data.items,item,'task'),{mission,title,question}=source;
+    return {mission,item,report,title,question,conclusion,signals:planningSignals(data,source,finding)};
   });
   const mission=member(data.missions,findings[0].mission,'mission');
   return '[Echidna host event; not a new operator instruction]\n'+JSON.stringify({
-    mission:mission.id,goal:mission.goal,criteria:mission.acceptance,findings,instruction:nextInstruction
+    mission:mission.id,...missionContract(mission),findings,instruction:nextInstruction
   });
 }
 
@@ -128,6 +149,26 @@ export function verificationPaths(data:MissionData,mission?:string):Verification
     }
     return {mission:m.id,criterion:check.criterion,ends,items:[...path].sort((a,b)=>order.get(a)!-order.get(b)!)};
   }));
+}
+
+/** Only submitted explanations, review records and formal verification paths. */
+export function reasoningMap(data:MissionData,mission:string) {
+  const points=decisionPoints(data);
+  const steps=new Map<string,ReasoningStep>();
+  for(const item of data.items)if(item.mission===mission) {
+    const {id,title,objective,state,question,reframe,dependencies,decisions,stop,context_mode,blocker}=item;
+    steps.set(id,{id,title,objective,state,question,reframe,dependencies,decisions,stop,context_mode,blocker,
+      reports:[],attempts:0,needsPlan:points.has(id)});
+  }
+  const owners=new Map<string,ReasoningStep>();
+  for(const attempt of data.attempts) {
+    const step=steps.get(attempt.item);
+    if(step){step.attempts++;owners.set(attempt.id,step);}
+  }
+  for(const {id,attempt,summary,conclusion,review,decision,checks} of data.reports) {
+    owners.get(attempt)?.reports.push({id,summary,conclusion,review,decision,checks:checks.map(({criterion,result})=>({criterion,result}))});
+  }
+  return {steps:[...steps.values()],paths:verificationPaths(data,mission)};
 }
 
 /** Count dependency releases separately from drafts that still need a choice. */

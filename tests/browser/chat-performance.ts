@@ -59,6 +59,12 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
       available:false,writable:false,path:'',documents:[],text:'',revision:'empty'}}));
     await page.route(url=>url.pathname==='/api/media',route=>{audioQueries.push(new URL(route.request().url()).searchParams.get('session')!);
       return route.fulfill({contentType:'audio/wav',body:wav});});
+    await page.route(url=>url.pathname==='/api/command-receipts',route=>{
+      const query=new URL(route.request().url()).searchParams;
+      assert.equal(query.get('check'),'1');
+      assert.equal(query.get('session'),session('A'));
+      return route.fulfill({json:{id:'fixture',projectIdentity:'fixture',sessionIdentity:session('A')}});
+    });
     await page.route(url=>url.pathname==='/api/command-output',route=>{
       outputQueries.push(new URL(route.request().url()).searchParams.get('session')!);
       return route.fulfill({json:{exit_code:0,streams:[{stream:'stdout',text:'Scoped output',complete:true,retained_bytes:13,observed_bytes:13}]}});
@@ -117,6 +123,7 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     assert.equal(await warmDraft.inputValue(),'Draft A while restoring');
     await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();});
     await page.locator('.workspace-nav [data-view=requests]').click();
+    await transcript().locator('.stream-text').waitFor({state:'detached'});
     await page.waitForFunction(()=>(window as unknown as {playing:HTMLAudioElement}).playing.paused);
     await recent('A').click();await ready('A');
     await audio.evaluate(async(element:HTMLAudioElement)=>{element.muted=true;await element.play();});

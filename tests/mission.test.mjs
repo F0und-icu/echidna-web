@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {mkdir,readFile,rename,writeFile} from 'node:fs/promises';
+import {chmod,mkdir,readFile,rename,stat,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
@@ -109,6 +109,10 @@ test('mission shares available resources and keeps each Session selection with i
   const specialist=await f.send({action:'worker.create',actor:'commander',id:'specialist',name:'Specialist',purpose:'Review the assigned evidence.',persona:'Use concise source-linked reviews.',methods:'Read sources, run focused checks, then submit a sourced report.'});
   const persona=await readFile(join(specialist.definition,'..','persona.md'),'utf8');
   assert.match(persona,/You are a persistent Echidna specialist/);
+  const operations=await readFile(join(specialist.definition,'..','capability.md'),'utf8');
+  assert.match(operations,/inspect --summary/);
+  assert.doesNotMatch(operations,/Actions and fields/);
+  assert.match((await f.get('/api/missions/help')).guide,/Actions and fields/);
   assert.match(persona,/Submit the report using the native report_submit tool/);
   assert.match(persona,/## Specialist role\nUse concise source-linked reviews\./);
   let child=await f.send({action:'worker.settings',worker:specialist.id});
@@ -181,11 +185,17 @@ test('mission dispatch, native identity reuse, report freshness, sourced memory 
   await writeFile(report.artifacts[0].snapshot,'Changed retained bytes.');
   await f.attachment(report.id,0,409);
   await writeFile(report.artifacts[0].snapshot,'Verified offline artifact.');
-  const lesson=await f.send({action:'lesson.record',worker:'writer',report:report.id,lesson:'Check the generated artifact before reporting.',
-    applies_to:'Release-note generation',counterexample:'A successful command alone does not establish content correctness.'});
+  const record={action:'lesson.record',worker:'writer',report:report.id,lesson:'Check the generated artifact before reporting.',
+    applies_to:'Release-note generation',counterexample:'A successful command alone does not establish content correctness.'};
+  await f.send({...record,actor:'writer',author:'commander',lesson:'Unreviewed child text'},409);
+  const lesson=await f.send({...record,author:'writer'});
+  assert.equal(lesson.author,'operator');
+  const reviewed=await f.send({...record,actor:'commander',lesson:'Compare the source with the retained copy.'});
+  assert.equal(reviewed.author,'commander');
   const before=await f.board(),identity=before.workers.find(w=>w.id==='writer');
   assert.match(await readFile(join(identity.project,'.echidna','memory','agents','writer','core.md'),'utf8'),new RegExp(lesson.id));
   const memory=await f.get('/api/missions/memory?worker=writer');assert.equal(memory.writable,false);
+  assert.doesNotMatch(memory.text,/Unreviewed child text/);
   await f.send({action:'worker.memory',worker:'writer',text:'Unwanted replacement',revision:memory.revision},400);
   assert.equal((await f.get('/api/missions/memory?worker=writer')).text,memory.text,'the viewer has no memory-edit command');
   const second=await f.item(mission.id,'writer',{dependencies:[first.id]});
@@ -203,7 +213,8 @@ test('mission dispatch, native identity reuse, report freshness, sourced memory 
   assert.ok(history.messages.some(m=>m.role==='user'&&m.text.includes(first.id)));
   await f.send({action:'mission.finish',mission:mission.id,report:'Both outputs were independently checked.',verification:[{criterion:mission.acceptance[0],reports:[report.id,next.report.id]}]});
   await f.restart();
-  const restored=await f.board();assert.equal(restored.missions[0].state,'completed');assert.equal(restored.lessons.length,1);
+  const restored=await f.board();assert.equal(restored.missions[0].state,'completed');
+  assert.deepEqual(restored.lessons.map(l=>l.author),['operator','commander']);
   assert.equal(await f.attachment(report.id),'Verified offline artifact.','report downloads survive a coordinator restart');
   assert.equal(restored.workers.find(w=>w.id==='writer').session,rotated.session);
   assert.ok(restored.workers.every(w=>!w.connected),'restart does not automatically run or replay Sessions');
@@ -304,6 +315,18 @@ command({action:'worker.close',worker:'native-writer',reason:'The report is acce
   const query=new URLSearchParams({worker:'native-writer',session:writer.session,call});
   const output=await f.get('/api/missions/output?'+query);
   assert.equal(output.exit_code,0);assert.match(output.streams.find(s=>s.stream==='stdout').text,/Wrote the note/);
+  const check='/api/missions/output?'+new URLSearchParams({worker:'native-writer',session:writer.session,check:'1'});
+  const scope=await f.get(check);
+  const preview=await f.get('/api/missions/output?'+query+'&preview=1');
+  assert.equal(preview.receipt.scope_ref,scope.id);
+  assert.equal(preview.receipt.direct_process,'exited');
+  assert.ok(scope.sessionIdentity);
+  const control=join(board.workers.find(w=>w.id==='native-writer').project,'.echidna'),mode=(await stat(control)).mode;
+  await chmod(control,0o777);
+  try{
+    await f.get(check,403);
+    await f.get('/api/missions/output?'+query+'&preview=1',403);
+  }finally{await chmod(control,mode);}
   await f.get('/api/missions/output?'+query+'&child=-1',400);
   query.set('worker','commander');await f.get('/api/missions/output?'+query,400);query.set('worker','native-writer');
   await f.send({action:'worker.open',actor:'commander',worker:'native-writer',new_session:true});

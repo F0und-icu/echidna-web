@@ -17,6 +17,11 @@
 
 <p align="right"><sub>原创流程示意 · <a href="docs/readme/banner-still.png">静态封面</a> · <a href="docs/readme/README.md">图片来源</a></sub></p>
 
+**试用分支 · [能力画像与离线演示](docs/guide.md#capability-profiles)**
+
+点开 **Capabilities** 查看模型配置与目录声明、当前渠道的最近观测、文档核验和结论变化。
+试用需配套同一分支的原生程序。下方默认安装入口使用主分支。
+
 <a id="start"></a>
 
 ## 一条命令，安装完整工作台

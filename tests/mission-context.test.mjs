@@ -65,6 +65,10 @@ test('map configuration targets its commander and historical bills never open a 
   const main=current.workers.find(worker=>worker.commander),query='?worker=commander&session='+main.session;
   const settings=await call('/api/missions/configuration/settings'+query);
   assert.equal(settings.session,main.session);assert.notEqual(settings.path,before.path);
+  assert.ok(before.groups.find(g=>g.id==='runtime').fields.some(f=>f.path[1]==='task_selection'));
+  assert.ok(!settings.groups.find(g=>g.id==='runtime').fields.some(f=>f.path[1]==='task_selection'));
+  await call('/api/missions/configuration/settings'+query,{session:main.session,revision:settings.revision,changes:[
+    {path:['runtime','context_budget','pressure_bps'],value:8100},{path:['runtime','task_selection'],value:true}]},'PUT',400);
   const next=await call('/api/missions/configuration/settings'+query,{session:main.session,revision:settings.revision,changes:[{path:['runtime','context_budget','pressure_bps'],value:8100}]},'PUT');
   assert.equal(next.pendingReopen,true);
   assert.equal(await readFile(before.path,'utf8'),bytes,'the Overview configuration is unchanged');

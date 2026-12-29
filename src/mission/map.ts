@@ -2,6 +2,7 @@ import type {GraphTask,Mission,MissionSnapshot,Report,WorkerView,WorkItem} from 
 import {icon,node,readable as label,fadeInPanels} from '../dom.js';
 import {workerStatus} from './session-picker.js';
 import {createProgressPath,type PathStep} from './progress.js';
+import {missionGraphs} from '../knowledge/navigation.js';
 
 export type MapSelection={kind:'commander'|'worker'|'task'|'report'|'memory';id:string};
 type Point={x:number;y:number};
@@ -33,6 +34,7 @@ export function taskSignal(task:WorkItem,ready?:GraphTask,report?:Report) {
   if(task.state==='unknown')return {status:'Verify outcome',detail:'Inspect the Session and effects before continuing.'};
   if(task.state==='awaiting_report')return {status:'Needs reply',detail:task.blocker??'Resume this attempt to finish the report.'};
   if(task.blocker&&['queued','running'].includes(task.state))return {status:'Blocked',detail:task.blocker};
+  if(ready?.selectingWorker)return {status:'Selecting context',detail:ready.selectingWorker+' · reviewing history before claim'};
   if(ready?.waitingDecision)return {status:'Awaiting decision',detail:'Choose a route from accepted findings.'};
   if(task.state==='review'&&ready?.impact) {
     const {unlocks,choices}=ready.impact;
@@ -183,7 +185,8 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     ??graph.find(item=>item.phase==='attention')??graph.find(item=>endpoints.has(item.id))??graph.find(item=>item.kind==='task')??graph.find(item=>item.kind==='commander');}
   function initialView(){
     if(!graph.length||!stage.clientWidth||!stage.clientHeight)return;
-    if(overviewScale()>=.8){fit();viewMode='auto';}else center(activeNode()!,false);
+    if(overviewScale()>=.8){fit();viewMode='auto';}
+    else center(selection?.kind==='task'?selectionNode()!:activeNode()!,false);
   }
   function focusActive(){const target=activeNode();if(target){filter='all';search.value='';matchIndex=-1;highlight();onSelect({kind:target.kind,id:target.id});center(target);}}
   function selectionNode(){return selection?.kind==='worker'?graph.find(item=>item.kind==='task'&&relations.get(item.id)==='owned')??graph.find(item=>item.kind==='task'&&relations.get(item.id)==='eligible')
@@ -511,7 +514,12 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
 
   let graphRevision='',poolRevision='',selectionRevision='';
   function update(data:MissionSnapshot,mission:Mission,selected:MapSelection|null){
-    if(missionId!==mission.id){missionId=mission.id;drag=miniDrag=null;touches.clear();toggleList(false);positions.clear();needsView=true;viewMode='auto';search.value='';matchIndex=-1;filter='all';}
+    if(missionId!==mission.id) {
+      element.querySelector('.mission-graphs')?.remove();
+      element.prepend(missionGraphs(mission.id,'tasks'));
+      missionId=mission.id;drag=miniDrag=null;touches.clear();toggleList(false);positions.clear();
+      needsView=true;viewMode='auto';search.value='';matchIndex=-1;filter='all';
+    }
     selection=selected;graph=[];links=[];lanes=[];tasks=data.items.filter(task=>task.mission===mission.id);
     selectedTaskId=selection?.kind==='task'?selection.id:selection?.kind==='report'?data.attempts.find(attempt=>attempt.report===selection!.id)?.item:undefined;
     taskLookup=new Map(tasks.map(task=>[task.id,task]));

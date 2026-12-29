@@ -5,7 +5,7 @@ import type {SessionSettingsDoc} from '../../shared/settings.js';
 import type {ComposerSettings} from '../../shared/composer.js';
 import {resourceFixture,screenshot,state as workspaceState} from './support.ts';
 
-const sections=['requests','configuration','instructions','memory','billing'] as const;
+const sections=['requests','capabilities','terminal','configuration','instructions','memory','billing'] as const;
 type Section=typeof sections[number];
 
 export async function missionNavigationChecks(page:Page,screenshots?:string) {
@@ -31,6 +31,8 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
     await identities.locator(`button[data-worker="${worker.id}"][aria-pressed=true]`).waitFor();
     await page.locator(`.mission-context-bar [aria-label="Session history"][data-worker="${worker.id}"][data-session="${session}"]`).waitFor();
     if(section==='requests')await page.locator('.mission-requests-identity').filter({hasText:session}).waitFor();
+    else if(section==='capabilities')await page.locator('.mission-capabilities .cap-profile').waitFor();
+    else if(section==='terminal')await page.locator('.mission-terminal .term-source').filter({hasText:session}).waitFor();
     else {
       await reader.locator('h2').first().filter({hasText:worker.name}).waitFor();
       if(section==='configuration')await reader.locator(worker.commander&&session===worker.session?'.config-sheet .config-section h2':'.mission-configuration-content').waitFor();
@@ -55,6 +57,53 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
   await page.goto('/missions/requests?'+new URLSearchParams({worker:child.id,session:previous,mission:mission.id}));
   await ready('requests',child,previous);
   for(const section of sections)assert.equal(await nav.locator(`[data-mission-view=${section}] .icon`).count(),1);
+  // A coalesced conversation read must not reclaim the picker from the next Session.
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/api/missions/inspect?*',async route=>{
+    const response=await route.fetch();await gate;await route.fulfill({response});
+  },{times:1});
+  const reading=page.waitForRequest('**/api/missions/inspect?*');
+  await nav.locator('[data-mission-view=conversation]').click();await reading;
+  await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+  await navigate('capabilities',child,previous);
+  await tree(commander,commander.session).click();await ready('capabilities',commander,commander.session);
+  const late=page.waitForResponse('**/api/missions/inspect?*');
+  release();await(await late).finished();
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  assert.equal(await sessionPicker.getAttribute('data-session'),commander.session);
+  await tree(child,previous).click();await ready('capabilities',child,previous);
+  const profiles=page.locator('.mission-capabilities');
+  const read=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/capabilities'&&new URL(r.url()).searchParams.has('subject'));
+  await profiles.getByRole('button',{name:'Evidence',exact:true}).click();
+  const detail=await read;
+  assert.ok(detail.ok());
+  assert.equal((await detail.json()).command_resource.session_id,previous);
+  await screenshot(page,screenshots,'mission-capabilities.png');
+  await profiles.getByRole('button',{name:'Receipts',exact:true}).click();
+  await ready('terminal',child,previous);
+  const output=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions/output'&&new URL(r.url()).searchParams.get('preview')==='1');
+  await page.locator('.mission-terminal .term-preview summary').first().click();
+  const response=await output;
+  assert.ok(response.ok());
+  assert.equal(new URL(response.url()).searchParams.get('session'),previous);
+  assert.equal(new URL(response.url()).searchParams.get('worker'),child.id);
+  await tree(commander,commander.session).click();await ready('terminal',commander,commander.session);
+  await tree(child,previous).click();await ready('terminal',child,previous);
+  assert.equal(await page.locator('.mission-terminal .xterm').count(),0,'history never controls a PTY');
+  await screenshot(page,screenshots,'mission-terminal.png');
+  const monitor=page.locator('.mission-terminal');
+  await monitor.getByRole('button',{name:'Agent terminals',exact:true}).click();
+  await monitor.locator('.term-head').filter({hasText:previous}).waitFor();
+  assert.equal(await monitor.locator('.term-card').count(),0);
+  await screenshot(page,screenshots,'mission-agent-terminals.png');
+  await tree(commander,commander.session).click();
+  await monitor.locator('.term-head').filter({hasText:commander.session}).waitFor();
+  assert.equal(await monitor.locator('.term-head').filter({hasText:previous}).count(),0);
+  await tree(child,previous).click();
+  await monitor.locator('.term-head').filter({hasText:previous}).waitFor();
+  await monitor.getByRole('button',{name:'View command history',exact:true}).click();
+  await ready('terminal',child,previous);
   await navigate('configuration',child,previous);
   assert.match(await reader.locator('.mission-source-caption').innerText(),/not a historical Session snapshot/);
   assert.equal(await reader.locator('input,textarea,select,form').count(),0);
@@ -152,7 +201,16 @@ export async function missionNavigationChecks(page:Page,screenshots?:string) {
       await page.locator('.sidebar').evaluate(panel=>Promise.all(panel.getAnimations().map(animation=>animation.finished)));
       const link=nav.locator(`[data-mission-view=${section}]`);await link.scrollIntoViewIfNeeded();
       const box=(await link.boundingBox())!;assert.ok(box.x>=0&&box.x+box.width<=390,'the mobile Command subpage link is reachable');
-      await link.click();await ready(section,commander,commander.session!,true);
+      await link.click();
+      if(section==='terminal'){
+        // After the reload, direct navigation opens the Agent view. The
+        // Receipts shortcut above is the route that selects history itself.
+        await monitor.getByRole('button',{name:'Agent terminals',exact:true,pressed:true}).waitFor();
+        await monitor.locator('.term-head').filter({hasText:commander.session!}).waitFor();
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await monitor.getByRole('button',{name:'Command history',exact:true}).click();
+      }
+      await ready(section,commander,commander.session!,true);
       await nav.waitFor({state:'hidden'});
       assert.equal(await page.getByRole('button',{name:'Open sidebar',exact:true}).getAttribute('aria-expanded'),'false');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'the Command subpage fits the mobile viewport');

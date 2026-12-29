@@ -7,10 +7,17 @@ import {renderMarkdown} from '../guidance/markdown.js';
 export function renderSessionResults(target:HTMLElement,state:MissionSnapshot,worker:string,session:string|null) {
   const attempts=state.attempts.filter(a=>a.worker===worker&&a.session===session);
   const reports=state.reports.filter(r=>attempts.some(a=>a.id===r.attempt));
-  const revision=JSON.stringify([worker,session,reports]);
+  const completed=state.missions.filter(m=>m.commander===worker&&m.reportSession===session);
+  const revision=JSON.stringify([worker,session,reports,completed.map(m=>m.id)]);
   if(target.dataset.revision===revision)return;
   target.dataset.revision=revision;target.replaceChildren();
-  if(!reports.length){target.append(node('p','mission-empty','No task reports in this Session yet. Replies and command output are available in Conversation.'));return;}
+  if(!reports.length&&!completed.length){target.append(node('p','mission-empty','No task reports in this Session yet. Replies and command output are available in Conversation.'));return;}
+  for(const mission of completed.reverse()){
+    const card=node('article','mission-result'),head=node('header'),body=node('div','mission-prose markdown-body');
+    head.append(node('h3','',mission.title),node('span','mission-badge','Final answer'));
+    renderMarkdown(body,mission.report!);
+    card.append(head,body);target.append(card);
+  }
   for(const report of [...reports].reverse()){
     const attempt=attempts.find(a=>a.id===report.attempt)!,task=state.items.find(t=>t.id===attempt.item)!;
     const card=node('article','mission-result');card.dataset.report=report.id;

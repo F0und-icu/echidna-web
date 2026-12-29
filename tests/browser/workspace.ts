@@ -182,7 +182,11 @@ export async function memoryChecks(page: Page) {
   assert.equal(await editor.isEditable(), true);
   assert.equal(await page.locator('.chat-entry.user .chat-image-name').textContent(),'pasted.png','a warm return preserves the original upload name');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
-  assert.equal(await page.locator('.subcommand').count(), 2);
+  const restored=await releaseCheckTool(page);
+  assert.equal(await restored.locator('.subcommand').count(),0,'warm return drops command details until access is rechecked');
+  await openDetails(restored,true);
+  await restored.locator('.subcommand').nth(1).waitFor({state:'attached'});
+  assert.equal(await restored.locator('.subcommand').count(), 2);
   await page.locator('#overview-link').click();
   await editor.fill(draft);
   await mode.click();
@@ -196,6 +200,8 @@ export async function memoryChecks(page: Page) {
   await waitText(page.locator('.chat-entry.user .chat-image-name'), 'Image attachment');
   await page.locator('.chat-code-block').first().waitFor({state:'attached'});
   const tool=await releaseCheckTool(page);
+  await openDetails(tool,true);
+  await tool.locator('.subcommand').nth(1).waitFor({state:'attached'});
   assert.equal(await tool.locator('.subcommand').count(),2);
   await page.locator('#overview-link').click();
 }

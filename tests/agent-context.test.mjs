@@ -94,13 +94,15 @@ fixed_rules_file="fixed.md"
 
 test('operating guide distinguishes Chat, commander and child instruction ownership',()=>{
   const chat=render(),commander=render(binding,'commander'),worker=render(binding,'worker');
-  assert.match(chat,/The user owns this Chat identity and has authorized proactive improvement/);
+  assert.match(chat,/The user owns this Chat identity/);
   assert.doesNotMatch(chat,/worker.guidance.read|You manage child identities/);
   assert.match(commander,/worker.guidance.read/);
   assert.match(commander,/worker.send with text "\/agent reload"/);
   assert.match(commander,/inspect its actual reply/);
-  assert.match(commander,/The user owns your mission identity and has authorized proactive improvement/);
+  assert.match(commander,/The user owns your mission identity/);
   for(const text of [chat,commander]) {
+    assert.match(text,/Within the user's permissions, act on supported improvements/);
+    assert.doesNotMatch(text,/has authorized proactive improvement/);
     assert.match(text,/without waiting for a separate request each time/);
     assert.doesNotMatch(text,/edit them only when explicitly asked|When asked to revise instructions/);
   }
@@ -119,6 +121,9 @@ test('self reload guide uses the live Chat endpoint or commander queue without w
   assert.match(chat,/endpoint returns immediately/);
   assert.match(chat,/queued or applying is not applied/);
   assert.match(chat,/never poll or wait for your own turn to finish/);
+  assert.match(chat,/forbids network requests.*including localhost/);
+  assert.match(chat,/supplied reload.status and reload.message.*without a status request/);
+  assert.doesNotMatch(chat,/GET the same URL/);
   assert.match(chat,/absolute agent\.toml path/);
   assert.match(chat,/Keep native RSI disabled/);
   assert.match(render(),/No active workbench reload endpoint/);
@@ -164,11 +169,15 @@ test('current graph guidance reaches retained mission identities without changin
   assert.match(commander,/task.create with workers.*task.publish with items/);
   assert.match(commander,/Acceptance unlocks published dependents automatically/);
   assert.match(commander,/inspect the cited evidence and call report_review immediately/);
+  assert.match(commander,/inspect --summary --worker ID --session ID.*Never poll or send input to a child handle/);
+  assert.match(commander,/inspect --worker ID --session ID.*context_read cannot open another Session/);
   assert.match(commander,/Your own model and effort remain user-owned/);
   assert.match(commander,/direct question dependencies.*decision .*accepted direct question report IDs/);
-  assert.match(commander,/testable questions.*task\.advance.*reports, reason and tasks.*until verified/);
+  assert.match(commander,/testable questions.*task_advance.*reports, reason and either tasks or stop.*reframe=true.*until verified/);
+  for(const role of ['chat','commander','worker'])
+    assert.match(render(binding,role),/explicit user goals, permissions and formal acceptance criteria.*different explanation/);
   assert.match(worker,/distinguish it.*summary.*commander/);
-  for(const role of ['chat','worker'])assert.doesNotMatch(render(binding,role),/task\.advance/);
+  for(const role of ['chat','worker'])assert.doesNotMatch(render(binding,role),/task[._]advance/);
   assert.match(commander,/awaiting_report via worker.send with worker, attempt and text/);
   assert.match(worker,/\[excluded\].*task.block.*end in plain text without report_submit/);
   assert.match(worker,/Only claimed:true grants the returned task and attempt/);
@@ -200,6 +209,8 @@ test('mission handoffs preserve user constraints and choose one notification pat
 test('proactive improvement retains evidence, task and model boundaries without mandatory reflection',()=>{
   for(const role of ['chat','commander','worker']) {
     const text=render(binding,role);
+    assert.match(text,/User restrictions take precedence over initialization, self-improvement and memory writes/);
+    assert.match(text,/linked terminal shares the launch resources.*existing interpreter/);
     assert.match(text,/Diagnose actual failed approaches, operator corrections and demonstrated reusable methods/);
     assert.match(text,/With no supported durable improvement, choose no_change/);
     assert.match(text,/Do not force a reflection, rewrite or memory entry every turn/);

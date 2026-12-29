@@ -6,6 +6,7 @@ import {projectMcp} from './storage/project-mcp.js';
 import type {Archive} from './storage/archive.js';
 import {configTable, parseConfig} from './config.js';
 import {CommandOutput} from './storage/command-output.js';
+import type {TerminalSelection} from './terminals/observations.js';
 import {TaskLedger} from './storage/task-usage.js';
 import {BadRequest, Conflict, errorMessage} from './errors.js';
 import {subscriptionCommand, subscriptionLogout} from './cli/subscription.js';
@@ -15,17 +16,20 @@ import {authorizeSubscription, prepareSubscription, type SubscriptionLogin} from
 import {WorkspaceEvents} from './http/events.js';
 import {Memory,configuredMemory,memoryPath} from './storage/memory.js';
 import {hotSettingsChanges,mcpTestConfig, readSettings, savePatchedConfig, saveSettings} from './settings/index.js';
-import {composerSettings,configuredVision,providerSelection,refreshSelectedConnections,runtimeSettings} from './settings/composer.js';
-import {withModelContext} from './settings/model-context.js';
+import {composerSettings,configuredVision,providerSelection,refreshSelectedConnections} from './settings/composer.js';
+import {nativeCommand,withModelContext} from './settings/model-context.js';
 import {agentContext} from './settings/agent-context.js';
 import {ConfigurationFile} from './storage/configuration.js';
 import {GuidanceFiles} from './storage/guidance.js';
 import {ModelReloadRejected,needsRecovery,Runtime} from './cli/runtime.js';
+import type {CommandMapDriver} from './cli/process.js';
 import type {HistoryCache} from './cli/history-cache.js';
 import type {SessionLifecycleInput} from './storage/session-lifecycle.js';
 import type {ProjectFiles} from './storage/project-files.js';
 import {MediaFiles} from './storage/media.js';
 import {mediaSettings} from './settings/media.js';
+import type {KnowledgeBrief} from './mission/knowledge.js';
+import type {missionContract} from './mission/planning.js';
 
 const signingIn = new WeakSet<ConfigurationFile>();
 
@@ -51,7 +55,7 @@ export class Workbench {
   background:false|'idle'|'task'=false;
 
   constructor(binary: string, project: string, config: string, readonly archive: Archive, readonly demo = false,onChange?:()=>void,history?:HistoryCache,
-      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory,commandMapPort?:string) {
+      sharedResources?:ConfigurationFile,private readonly modelRole:'chat'|'commander'|'worker'='chat',readonly resourceArchive=archive.directory,commandMap?:CommandMapDriver) {
     this.events=new WorkspaceEvents(onChange);
     this.runtime = new Runtime(binary, project, config, archive, () => {
       this.advanceAgentReload();
@@ -59,7 +63,7 @@ export class Workbench {
       // Background deltas stay in this transcript. A foreground tab only
       // needs updates at input, completion and disconnection boundaries.
       if(!this.background||!this.runtime.turnInProgress||!this.runtime.acceptingCommands||this.runtime.ready)this.events.changed();
-    },history,commandMapPort);
+    },history,commandMap);
     this.sharedResources=sharedResources??new ConfigurationFile(this.runtime.config,this.runtime.binary,this.runtime.project);
     this.outputs = new CommandOutput(this.runtime.project);
     this.memory = this.configuredMemory(this.runtime.config);
@@ -72,8 +76,9 @@ export class Workbench {
     if(runtime.lastTurn==='cancelled'&&!runtime.recovery)return 'cancelled';
     if(needsRecovery(runtime))return 'attention';
     // Saved reopen-only settings survive an ordinary switch without a live process.
+    const reload=this.reloadRequest?.state;
     if(this.configurationRequest?.session===runtime.session&&!['applied','pending_reopen'].includes(this.configurationRequest.state.status)||
-       this.reloadRequest?.state.session===runtime.session&&this.reloadRequest.state.status!=='applied')return 'attention';
+       reload?.session===runtime.session&&reload.status!=='applied'&&!(reload.status==='queued'&&runtime.activeProcesses))return 'attention';
     return runtime.activeProcesses?'jobs':'done';
   }
 
@@ -111,7 +116,7 @@ export class Workbench {
     if(!current)throw new Error('The applied Session provider requires a model.');
     const visionProvider=typeof profile.vision==='string'?profile.vision:null,{selection}=configuredVision(config,profile);
     const vision=visionProvider===null?null:providerSelection(config,configTable(providers[visionProvider]));
-    return {revision:this.runtime.appliedRevision,provider,current,runtime:runtimeSettings(config),
+    return {revision:this.runtime.appliedRevision,provider,current,runtime:this.runtime.appliedRuntime,
       vision:{...selection,provider:visionProvider,current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?vision:null}};
   }
 
@@ -141,8 +146,8 @@ export class Workbench {
       ['queued','applying','failed','rejected'].includes(request.state.status));
   }
 
-  private queueConfiguration(session:string,revision:string) {
-    this.configurationRequest={session,state:{revision,status:this.runtime.acceptingCommands?'queued':'saved',
+  private queueConfiguration(session:string,revision:string,taskSelection?:boolean) {
+    this.configurationRequest={session,state:{revision,taskSelection,status:this.runtime.acceptingCommands?'queued':'saved',
       message:this.runtime.acceptingCommands?'Saved; waiting for the current Turn to complete normally.':'Saved settings; this Session is disconnected.'}};
     this.events.changed();
   }
@@ -220,6 +225,12 @@ export class Workbench {
     if(request.state.session!==this.runtime.session||!this.runtime.acceptingCommands||needsRecovery(this.runtime)||
         (this.runtime.ready&&this.runtime.turnInProgress)) {
       request.state={...request.state,status:'cancelled',message:'Queued Agent reload cancelled: the Session changed, disconnected, or the Turn did not complete normally. Request a new reload after explicit recovery.'};
+      return;
+    }
+    // Native rejects Agent replacement while it owns processes. Let the same
+    // Agent service those handles in subsequent turns before changing bindings.
+    if(this.runtime.activeProcesses) {
+      request.state.message='Agent reload queued until background jobs and terminals exit. You can keep working with the current Agent.';
       return;
     }
     if(this.runtime.ready&&!this.runtime.turnInProgress)return request;
@@ -323,15 +334,19 @@ export class Workbench {
   settings(id: unknown, edit?: {revision:string; changes:unknown},scope:SettingsScope='session') {
     return this.exclusive(async () => {
       const session = this.active(id), file = scope==='resources'?this.sharedResources:this.runtime.configuration;
-      const hot=scope==='session'&&edit!==undefined&&hotSettingsChanges(edit.changes),before=file.read();
+      const hot=scope==='session'&&edit!==undefined&&hotSettingsChanges(edit.changes,this.modelRole==='chat'),before=file.read();
       const canApply=hot&&this.canApplyConfiguration(session,before.revision);
       if(hot)this.checkConfigurationEdit();
       const doc = edit ? await saveSettings(file, edit.revision, edit.changes,{binary:this.runtime.binary,project:this.runtime.project},scope,
         hot?()=>this.checkConfigurationEdit():undefined) : readSettings(file);
+      if(this.modelRole!=='chat') {
+        const runtime=doc.groups.find(group=>group.id==='runtime')!;
+        runtime.fields=runtime.fields.filter(field=>field.path[1]!=='task_selection');
+      }
       if(edit&&scope==='session') {
         this.queuedComposer=null;
         if(doc.revision!==this.runtime.appliedRevision&&canApply) {
-          this.queueConfiguration(session,doc.revision);
+          this.queueConfiguration(session,doc.revision,hot.taskSelection);
           await this.applyConfiguration();
         } else this.configurationRequest={session,state:{revision:doc.revision,status:!this.runtime.acceptingCommands?'saved':doc.revision===this.runtime.appliedRevision?'applied':'pending_reopen',
           message:!this.runtime.acceptingCommands?'Saved settings; this Session is disconnected.':doc.revision===this.runtime.appliedRevision?'The running Session uses these settings.':'Saved settings include changes that require an explicit Session reopen.'}};
@@ -534,11 +549,12 @@ export class Workbench {
     });
   }
 
-  send(id: unknown, text: string, image?: {path:string; name:string;kind?:'image'|'audio'}, beforeInput?:()=>Promise<void>) {
+  send(id: unknown, text: string, image?: {path:string; name:string;kind?:'image'|'audio'}, beforeInput?:()=>Promise<void>,taskSelection=false,
+    sources?:{contract?:ReturnType<typeof missionContract>;knowledge:(enabled:boolean)=>Promise<KnowledgeBrief|undefined>|undefined}) {
     return this.exclusive(async () => {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
-      if(!text.trimStart().startsWith('/')) {
+      if(!nativeCommand(text)) {
         const appliedReload=await this.applyAgentReload();
         const reload=this.modelRole==='chat'?this.reloadRequest?.state:appliedReload;
         if(reload?.session===session&&['rejected','failed','cancelled'].includes(reload.status)) {
@@ -565,20 +581,45 @@ export class Workbench {
         const hostSettings={...settings,media:mediaSettings(applied,profile),revision:this.runtime.appliedRevision!,provider:String(profile.primary),current,
           vision:{...settings.vision,...selection,primaryImage,provider:visionProvider,
             current:selection.route==='primary_direct'?current:selection.route==='secondary_tool'?dedicated:null}};
-        if(this.runtime.supportsHostContext)await this.runtime.updateHostContext(withModelContext('',hostSettings,this.modelRole,this.agentInstructions()));
-        else text=withModelContext(text,hostSettings,this.modelRole,this.agentInstructions());
+        // A new focus can omit an earlier claim. Keep the original contract
+        // outside optional knowledge selection, including on continuations.
+        const guide=this.agentInstructions()+(sources?.contract?
+          '\n\nOriginal mission contract. Preserve these terms on every route. Only a claim or explicit assignment grants work.\n'+JSON.stringify(sources.contract):'');
+        if(this.runtime.supportsHostContext)await this.runtime.updateHostContext(withModelContext('',hostSettings,this.modelRole,guide),
+          this.runtime.supportsKnowledge?await sources?.knowledge(this.runtime.appliedRuntime.task_selection):undefined);
+        else text=withModelContext(text,hostSettings,this.modelRole,guide);
       }
+      if(taskSelection&&!this.runtime.supportsMapSelection)throw new Conflict('This CLI does not support per-instruction context selection.');
       await beforeInput?.();
-      return this.runtime.send(text, image);
+      return this.runtime.send(text, image,taskSelection);
     });
   }
 
-  async output(id: unknown, call: string, child: number | null) {
+  async terminals(id:unknown,selection:TerminalSelection) {
+    const session=this.active(id);
+    this.archive.assertReadable(session);
+    const report=await this.outputs.terminals(session,selection,()=>this.runtime);
+    this.archive.assertReadable(this.active(id));
+    return report;
+  }
+
+  async commandHistory(id:unknown,check:boolean) {
+    const session=this.active(id);
+    this.archive.assertReadable(session);
+    const report=await this.outputs.history(this.runtime,session,check);
+    this.archive.assertReadable(this.active(id));
+    return report;
+  }
+
+  async output(id: unknown, call: string, child: number | null, preview=false) {
     const session = this.active(id);
-    const name = this.runtime.commandName(call);
-    if (name !== 'run_commands' && !(name === 'run_command' && child === null)) return null;
-    const result = await this.outputs.read(session, call, child, name === 'run_commands' && child === null);
-    this.active(id);
+    this.archive.assertReadable(session);
+    // Legacy raw reads require a display entry. A preview is authorized by
+    // the native Session projection even when a live display frame was lost.
+    const name = preview ? null : this.runtime.commandName(call);
+    if (!preview && name !== 'run_commands' && !(name === 'run_command' && child === null)) return null;
+    const result = await this.outputs.read(session, call, child, name === 'run_commands' && child === null,preview?this.runtime:undefined);
+    this.archive.assertReadable(this.active(id));
     return result;
   }
 

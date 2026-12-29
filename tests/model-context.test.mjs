@@ -69,6 +69,7 @@ test('existing commanders read current control help and use both revisions witho
   for(const instruction of ['append "help" to its exact argv','invoke run_command','even when your saved Agent methods are older',
     'Do not overwrite persona or method files to refresh this interface','both returned revision and resourcesRevision',
     'use worker.models only for a catalog provider','read settings back before task.dispatch'])assert.ok(context.includes(instruction),instruction);
+  for(const name of ['model_apply','model_preflight','model_recommend','input_modality="image"'])assert.ok(context.includes(name),name);
   assert.match(context,/The user selects your own text\/vision\/media models and reasoning effort/);
   assert.match(context,/queued selection applies at the next input boundary/);
 });

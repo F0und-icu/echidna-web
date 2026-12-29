@@ -37,6 +37,7 @@ export interface WorkspaceState {
   turnInProgress?: boolean;
   recovery?: InputRecovery;
   composer: ComposerSelection | null;
+  taskSelection: boolean | null;
   vision: VisionSelection | null;
   media?:MediaSettings;
   mediaUsage?:{id:string;time:string;capture:MediaOperationCapture}[];

@@ -167,6 +167,7 @@ test('symlinks, FIFO files, invalid UTF-8 and byte limits cannot redirect or rep
 
 function commandFixture(t) {
   const {root, control} = project(t);
+  writeFileSync(join(control,'project.toml'),'project_id = "fixture"\ncanonical_root = '+JSON.stringify(root)+'\n');
   const blobs = join(control, 'artifacts/blobs/sha256');
   const session = 'chat-synthetic', events = join(control, 'sessions', session, 'events.jsonl');
   mkdirSync(join(control, 'sessions', session), {recursive:true});
@@ -195,6 +196,10 @@ test('separate stdout and stderr, partial event line, concurrent reads, and sess
   assert.deepEqual(await outputs.read(session, 'batch', null, true), {children:[
     {index:0, state:'failed', exit_code:3}, {index:1, state:'succeeded', exit_code:0}]});
   assert.equal(await outputs.read(session, 'batch', null), null);
+  // A recreated Session path no longer owns the previous event cursor.
+  renameSync(events,events+'.old');
+  writeFileSync(events,'');
+  assert.equal(await outputs.read(session, 'batch', 0), null);
   mkdirSync(join(control, 'sessions/other'));
   writeFileSync(join(control, 'sessions/other/events.jsonl'), '');
   assert.equal(await outputs.read('other', 'batch', 0), null);

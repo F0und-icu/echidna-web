@@ -115,6 +115,114 @@ uncertain deliveries stay recorded. No timer polls the model, and pausing the
 mission suspends delivery. A visible pending decision can still need attention
 if the commander ends its turn without acting on the reminder.
 
+### Reconsider the problem
+
+The original mission goal, optional `limits` and formal criteria stay in
+the workbench context across turns. A claim also returns them in
+`missionContract`. A worker may disagree with the proposed explanation and
+report a competing interpretation within its assignment. The commander can
+keep the graph, use existing results, or test a completely different idea.
+
+For example, the missing rows might be repeated exports of the same record.
+Use `task_advance` with these arguments to check identity independently.
+
+```json
+{
+  "mission": "missing-rows",
+  "reframe": true,
+  "reports": [],
+  "reason": "Compare unique IDs before assuming that the importer lost records.",
+  "tasks": [{
+    "workers": ["reader"],
+    "title": "Reconcile unique IDs",
+    "objective": "Compare all rows with the distinct IDs in the read-only sample.",
+    "context_mode": "independent",
+    "subjects": ["export.id"],
+    "inputs": ["/project/sample.csv"],
+    "resources": [],
+    "acceptance": ["Counts and duplicate IDs recorded"]
+  }]
+}
+```
+
+The coordinator records an independent root. Optional report IDs must be
+current accepted reports from this mission and explain the decision only.
+Old work remains visible. Resolve unfinished and blocked work explicitly.
+To retire an accepted explanation, call `task_advance` with its `mission`,
+`reports`, a `reason` and `stop` set to `excluded`, `resolved` or `blocked`.
+Omit `tasks` and `reframe` for that decision. Native clients that populate
+every field can use `tasks: null` and `reframe: false` for closure, or
+`stop: null` for publication. A blocked finding still prevents mission completion.
+Verification still requires a mapping for every original criterion.
+Only final citations and their dependencies belong on the completed path.
+
+### Choose what the worker should see
+
+The commander sets `context_mode` on each task. Use a neutral brief for a
+fresh interpretation. The task's objective, named inputs, permissions and
+formal criteria still apply. `reframe` changes the dependencies. The optional
+`task_selection` switch controls a separate selection request.
+
+| Mode | Materials supplied by the workbench |
+| --- | --- |
+| `shared` | Related work in this mission and named project references. This is the default. |
+| `evidence_only` | A fresh Session with cited originals. Only original IDs can be requested. |
+| `independent` | A fresh Session with the current contract and assignment. Leave references empty. |
+| `synthesis` | Related findings, including competing claims and applicable conditions. |
+
+The two fresh modes exclude ambient memory, prior Session history and
+previous decision text. They keep their own continuations. These are context
+choices, not filesystem sandboxes. A live terminal stays in its original
+Session. Use another eligible worker when a new Session is needed.
+
+The commander's `knowledge_search` takes `mission` and a short `query`.
+Give a task up to six reviewed project IDs in `knowledge_refs`. Check each
+version and condition. Synthesis reserves room for counterclaims within
+the same six cards. Narrow an oversized comparison or use cited originals
+if a contrary hypothesis is private to a different mission. Matching a
+name or path alone never imports another mission's findings.
+
+Use `condition` to record applicability. A claim with a cited original can
+link to a current reviewed entry in this mission via `relation`, for example
+`{"kind":"refutes","target":"K-…"}`. A refutation keeps both accounts.
+`supports` links corroborating evidence. Only a fact for the same subject
+and version can mark an entry obsolete with `invalidates`. Alternatively,
+use `supersedes` for a revision of the same kind, subject and version.
+The review rechecks the target before changing retrieval. Historical
+reports and sources remain inspectable.
+
+### Share a finding with other tasks
+
+Declare common `subjects` on tasks. A worker may include this optional field
+in a normal `report_submit` alongside the checks and files.
+
+```json
+{
+  "knowledge": [{
+    "kind": "observation",
+    "subject": "export.id",
+    "version": "2.0",
+    "statement": "The sample contains two rows for the same ID.",
+    "criterion": "Counts and duplicate IDs recorded"
+  }]
+}
+```
+
+Use the check's exact criterion. A fact must cite a retained artifact
+through its check. The commander reviews the proposed findings and evidence
+together. Only reviewed, cited sources and their supported conclusions
+enter automatic retrieval, alongside published task questions.
+Check the version and open the cited `knowledge:E-…` with `context_read`
+when the source matters. Read grants last for one input, including tool
+continuations. Input links use the original report, path and hash even if
+another report cites identical bytes. Search matches do not change task
+dependencies.
+
+Only the commander or operator can confirm a sourced lesson for a worker.
+The inspector shows who confirmed it and which identity received it.
+Historical lessons without an author remain visible as unverified and
+stay outside automatic retrieval.
+
 ### Publish an existing draft
 
 Keep conditional work in drafts or create it when needed. List every question

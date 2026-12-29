@@ -2,11 +2,40 @@
 
 [← 返回项目首页](../README.md)
 
-[启动](#startup) · [工作区](#workspace) · [Command Map](#command-map) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
+[启动](#startup) · [工作区](#workspace) · [能力画像](#capability-profiles) · [Command Map](#command-map) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
 
 Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请求、查看 token 用量和编辑 Core Memory。Web 端独立维护，通过已安装的 Echidna CLI 接入项目。
 
 ![离线工作台中的对话、任务活动和请求响应](readme/workspace.png)
+
+<a id="capability-profiles"></a>
+
+## 能力画像与离线演示
+
+先将两个同名分支的仓库并排放置。在 Node.js 22.16+ 环境中，从 Web 仓库运行以下命令。首次下载构建依赖需要网络，演示使用本地合成数据和回环服务。
+
+```sh
+cargo build --locked --manifest-path ../echidna-agent/Cargo.toml
+npm ci
+ECHIDNA_BIN="$PWD/../echidna-agent/target/debug/echidna" npm run demo:capabilities
+```
+
+打开终端打印的本机地址。演示使用随机空闲端口和独立临时项目，按 Ctrl+C 退出并移除该项目。合成样例只用于检查界面与计算规则，不能据此评价真实模型。
+
+1. 在 **Profiles → Invoice total** 查看 98/100 格式通过、15/20 已核对正确、20/100 核对覆盖。展开 **By model** 查看输入、授权和同条件样本。未核对的 80 项没有真值。
+2. 比较同名的 **paper**。primary 和 archive 分别保留各自的时间、状态和配置。archive 的上次成功已过期。**paper-light** 只登记了 ID。
+3. 在 **Invoice A-018 → Evidence** 展开两份原件核对，金额分别为 268.00 与 286.00。**A-019** 仅有模型输出，仍待核实。
+4. 在 **Changes** 输入快照号 `2` 后点 **Compare**，查看 A-017 从 180.00 更正为 108.00 的来源和受影响的业务。点记录标题返回画像。
+
+日常使用时从工作区、快捷搜索或普通对话框进入。可输入 `/capabilities`、`/capabilities document:A-017` 或 `/capabilities --since 2`。这些操作在本地打开只读视图，不把证据副本放进对话。刷新只读取本地状态，服务观测会按时间失效。
+
+真实项目直接从普通工作台打开 **Capabilities** 或 **Terminal**。本机工作台面向单人使用，能访问该本机地址的进程也能使用这些功能。合成演示也可以查阅画像和回执。
+
+在 **Command Map** 选中主控或子会话后，打开 **Capabilities** 查看该会话的配置及所属工作项目的目录与渠道观测。运行中的会话使用已生效的配置，离线会话读取保存的配置。相同工作项目下多次轮换的会话共享项目统计。目录中的模型 ID 与经过核实的服务端修订号分开显示。只有两边都提供的字段才并排比较，其余能力按目录声明和本地配置分组。实际可用性仍以有时效的服务观测为准。
+
+**Terminal → Agent terminals** 只展示当前会话中的 Agent 终端。在会话树中切换即可分别查看主控、子会话与历史记录。**Command history** 展示同一会话里的一次性命令。查看 Command Map 不会切换普通 Chat，也不会连接或操作其他会话的进程。
+
+`GET /api/capabilities` 仅接受可选的 `subject` 与 `since`，项目和配置由当前工作台确定。原生端统一生成总览、证据和差异。单独的原件核验与质量样本来自可信本地导出，没有导出时仍可查看模型与服务观测。详见[原生查询与来源格式](https://github.com/F0und-icu/echidna-agent/blob/feature/capability-ledger-v2/guides/capabilities.md)。
 
 <a id="startup"></a>
 
@@ -154,7 +183,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 MCP updates discover tools before applying a new connection. Failed discovery retains the running connections. Project registrations and their tools default to deferred discovery through `tool_search`. Explicit Agent tool declarations take precedence. Remove obsolete declarations and reload the Agent before removing a server that supplies required tools.
 
-**New Session** creates an independent Chat definition and agent memory, then opens its conversation. The first task asks the model to design and save a relevant `persona.md`, validate it, and queue a same-Session reload while completing your task. The initial persona is a neutral bootstrap; the authored persona takes effect after that task finishes and the reload is confirmed. **Agent content → Persona** shows the saved file. A saved file alone does not confirm application. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
+**New Session** creates an independent Chat definition and agent memory. The Chat starts with a neutral persona. For a read-only task or a request that forbids file or persona changes, the guide tells the model to keep that persona and skip its setup, validation and reload. This instruction does not change filesystem permissions. On the first task that permits these steps, the guide asks the model to save a relevant `persona.md`, validate it and queue a same-Session reload while completing your task. **Agent content → Persona** shows the saved file. The new persona takes effect only after reload is confirmed. If reload fails, fix the reported problem and use `/agent reload` before sending the next task. Existing Sessions and Command Map roles keep their bound definitions.
 
 Persona authoring covers six practical dimensions: role/scope, decision priorities,
 autonomy, observable quality, collaboration and evidence-based adaptation. Rules
@@ -179,7 +208,44 @@ If a child’s default configuration cannot be synchronized, its error remains v
 
 <a id="command-map"></a>
 
+## Knowledge · 项目知识图
+
+在 **Command Map** 里选定一个 Mission，顶部的 **Task graph**、**Knowledge graph** 和 **Reasoning map** 分别展示执行依赖、证据关系和决策经过。在任务详情点 **Related knowledge** 查看相关条目，在 **Provenance** 返回来源任务。侧栏的 **Knowledge** 提供项目总览。选择 **Reviewed project library** 可以单独看允许复用的记录。
+
+| 视图 | 用法 |
+| --- | --- |
+| **Graph** | 左侧看原件，中间看观察与事实，右侧看问题与假设。选择一张卡，沿高亮连线查看支持证据、修订和来源。窄屏下按同一顺序纵向排列。 |
+| **Index** | 按任务、状态或类型筛选，用标题、正文、作者、版本或摘要值查找。图上每列最多显示四项，索引可以继续加载结果。 |
+| **Architecture** | 查看五层职责、检索流程和已结算的 Worker 用量。点击 L0 原件、L1 索引、L2 观察、L3 事实或 L4 已审核经验，查看当前范围内的记录。 |
+| **Reasoning map** | 逐步查看问题、报告、改道、排除理由和验收。**Open decisions** 列出待处理事项，**Verified path** 仅展示正式验收所引用的任务及其实际依赖。页面只使用显式记录。 |
+
+同一 Mission 的子任务共享知识图。两个 Mission 使用同一文件、标题或 Worker 不会自动关联。主控可用 `knowledge_search` 查项目库，再把已审条目的 ID 放进任务的 `knowledge_refs`。这只指定供参考的材料。检查真实使用情况时，请核对任务报告和验收依据。单个 Mission 的图保留自己的问题、假设、目标和权限。
+
+主控逐任务指定 `context_mode`。**Shared** 沿用当前 Mission 的关联，**Evidence only** 在新 Session 中只接收原件，**Independent** 在新 Session 中独立判断，**Synthesis** 对照有争议的证据。主控可在任一模式下用 `reframe` 开辟独立路线。是否额外调用模型挑选上下文由 `task_selection` 单独决定。各模式都保留用户目标、权限和验收条件。终端由启动它的 Session 持有，需要更换 Session 时会等待该进程结束或使用其他空闲 Worker。
+
+任务详情的 **Related knowledge** 单列 **Requested project sources**，点击编号可核对原件或历史版本。跨 Mission 引用保留在来源图里。任务尚未产出本地记录时，仍可查阅主控指定的来源。**No explicit link found** 表示尚未发现显式引用、共同主题、输入或依赖。共同主题按规范化后的准确拼写匹配，保留大小写差异。词语命中只用于寻找候选。审核通过的假设仍显示 **Unverified**，待审、退回和已被修订的结论保留在历史中。
+
+在普通报告中可以附带至多八条发现。每条指向同一份报告的准确检查项。事实必须有该项引用的文件。主控接受报告时核对提交的文件和保存的原件。同一 Mission 内相同的已引用原件按内容合并，保留各自来源。使用 `supersedes` 纠正同类型、同主题和同版本的记录，只有审核时仍为当前版本的修订才会生效。旧报告按观察展示。
+
+可以用 `condition` 记录适用条件，使用 `relation` 表达支持、反驳或失效。反驳保留双方并标为 **Disputed**。综合比较时双方共同占用六张卡的额度。若指定的资料放不下，主控会收到缩小范围的提示。失效和替代经审核生效，历史仍可查阅。
+
+任务的输入连线按报告、文件路径和内容摘要核对。**L4** 只收录主控或操作者明确确认的经验。详情中分别显示确认者和写入的身份。无法确认作者的旧经验仍可查阅，标为 **Unverified**，不自动提供给模型。
+
+工作台从现有项目记录构建本地索引，对引用文件的前 8 KiB 提取最多 192 个不同词项。Chat 关闭 **Context** 时不自动查找知识。Command Map 默认按显式关联提供资料，主控可让单次工作再使用原有语义选择。每次至多 6 张卡，每卡最多引用 3 份原件。模型通过 `context_read` 读取已核对摘要的受限摘录，下一条输入重新确定可读范围。查看二进制文件或完整正文请点击 **Download original**。只查看知识图、侧栏或原件不会启动任务恢复。
+
+维护知识不单独调用模型。卡片会占用输入预算，模型主动查阅来源后也可能继续请求。**Worker activity** 汇总已经结束的子任务。首段延迟从准备请求算到首次可见文本或推理片段，卡片比例按选中与提供的 UTF-8 字节数计算。旧记录缺少的测量会标为破折号。
+
 ## Command Map
+
+主控可以直接用 `worker_create`、`model_apply`、`task_launch` 建立第一批工作。子会话用 `task_claim` 原子认领，完成后单独提交 `report_submit`。主控按验收条件审核后，可以用 `task_advance` 把已接受的证据作为下一层任务的依赖。需要检查进程或用量时，在控制 CLI 使用 `inspect --summary --worker ID --session ID`，无需读取完整对话。
+
+确认所有验收条件后，主控单独调用 `mission_finish`，将最终答复写入 `report`。服务端检查每项证据并确认完成后，本轮直接结束。任务概览显示最终报告，原生提交报告的主控会话也可在 **Results** 中查看。已有任务继续按其保存的配置运行。
+
+新建任务时可在 **Permissions and limits** 填写明确边界。展开任务标题下的 **Mission brief** 可核对原始目标、限制和逐项验收条件。这些文字记录用户要求，运行时的实际工具权限仍由原有配置控制。
+
+当原计划的前提可疑时，主控可以提出完全不同的判断。用 `task_advance` 设置 `reframe: true`，说明改换思路的原因和独立检查，任务详情标为 **Independent route**。没有引用时传 `reports: []`。此时旧报告只解释转向，原有工作和未决问题仍需处理。最终完成路径只沿正式验收引用的报告与实际依赖展开。
+
+若要结束一条已有审核结果的分支，单独调用 `task_advance`，提供报告编号、理由和 `stop`，省略 `tasks` 和 `reframe`。可标为 `excluded`、`resolved` 或 `blocked`。已排除的分支不能作为最终验收依据，仍有阻塞时不能完成任务。
 
 [Task map](readme/command-map.png) · [Main conversation](command-main-session.png) · [Child Session](command-sessions.png) · [Results](command-results.png) · [Memory](command-memory.png) · [Command output](command-output.png) · [Sent prompts](command-requests.png) · [Scoped pages](command-navigation.png) · [Mobile](command-mobile.png)
 
@@ -191,6 +257,32 @@ reports together, verifies the cited evidence and uses `report_review` for each
 decision. Acceptance unlocks dependent nodes. Children reuse their Sessions and memory without
 idle model polling or one manual dispatch message per node. The main model and
 effort remain your selection. [Protocol and diagrams →](task-graph.md)
+
+On the capability branch the commander can call `model_apply` with
+`{"worker":"reader","input":"image"}` before publishing a screenshot task.
+It checks the current or named child model, configures the image route in
+the same edit and confirms the running selection. Use `input:"text"` for
+ordinary file work. An applied selection confirms configuration. The actual
+task still has to demonstrate that the service works and the answer is correct.
+
+`model_preflight` inspects a choice without editing it. `model_recommend`
+compares up to five results, taking account of current restrictions, service
+observations, verified results for an exact optional `activity` and latency.
+Unknown authorization and missing measurements stay visible. Catalogs may
+be queried through saved connections. No inference probe is sent. Pass the
+chosen provider, model, effort and both returned revisions to `model_apply`.
+Only an idle child can be changed. The main Session remains under your control.
+
+Set `input_modality` to `image` for visual interpretation, or `text` for file
+operations such as renaming a PNG. A PNG or JPEG input path implies image
+work when the field is omitted. Use `min_context` for a required token window.
+The coordinator checks these requirements at publication and rechecks the
+running configuration and local service evidence immediately before delivery.
+The latest complete catalog can rule out a delisted model, a withdrawn reasoning
+effort or a reduced context window. If a queued task loses its route, the
+commander receives the reason and can correct the selection before publishing
+again. A blocked follow-up
+leaves the original attempt waiting for an explicit reply.
 
 The **Session pool** strip opens each child's conversation or memory. It scrolls
 independently of the map so more identities do not shrink the task graph. Task
@@ -518,13 +610,41 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 
 进入 **Edit layout** 后，拖住卡片标题即可跨行移动，放在空白处或叠在另一张卡片上。其余卡片保持原位。拖动中按 Esc 可取消，从任意边缘或角落拖动可调整大小。键盘用户可在标题手柄上用方向键移动，在右下角手柄上用方向键缩放。桌面和窄屏分别记住位置与尺寸。要找回移出视野的卡片，可滚动画布，或在 **Add panel → Restore default layout** 恢复默认布局。
 
-在 **Activity → run_commands** 中，展开某一条命令即可查看退出码和返回内容。stdout 与 stderr 分开展示，完整的空流会收起；部分输出标明实际保留的字节数。**Original record** 可查看原始记录，**Batch details** 保留整批入参和结果。普通 `run_command` 也支持展开查看。在离线演示输入 `Run the two release checks and show the JSON result.` 即可试用。
+在 **Activity → run_commands** 中，展开某一条命令即可查看直接进程结果和输出预览。stdout 与 stderr 分开展示，完整的空流会收起，部分输出标明实际保留的字节数。**Original record** 显示记录预览，**Batch details** 提供批次入参和结果预览。普通 `run_command` 也支持展开查看。在离线演示输入 `Run the two release checks and show the JSON result.` 即可试用。
 
 输入框支持选择、粘贴或拖入单张 PNG / JPEG（最多 32 MiB），可在发送前预览和移除。提交时 CLI 会检查当前配置能否接收图片。若 Provider 在可观察的 Responses 事件流中提供公开推理摘要，**Activity** 会随当前会话展示；其他连接仍可查看 CLI 报告的采样阶段。
 
 选择任务上下文时，顶栏显示 **Selecting context**，对话输入框上方会显示流动进度条。选择结束后可在 **Activity** 查看结果。开启系统“减少动态效果”时，工作台使用静态指示条。
 
 ![实际会话中选择任务上下文时的进度提示](task-selection.gif)
+
+### 命令历史和 Agent 终端
+
+向交互程序发送多行输入后，`bytes_written` 表示写入的字节数。还需要检查原终端的实际输出。macOS 会分段写入长文本。中断或超时后程序可能已收到部分内容，运行时不会自动重发。
+
+Chat 输入框右侧的 **Context** 开关决定是否额外请求模型选择相关历史。每个 Chat 单独保存，默认开启。忙碌时显示排队状态，当前回合结束并收到原生确认后生效。关闭后仍保留当前任务、可验证的历史和必要约束。上下文预算和压缩继续生效，运行中的终端不会关闭。
+
+Command Map 由主控逐条决定。任务目标清晰或延续当前工作时默认用本地上下文。需要从多段历史中辨别相关工作时，主控可以在 `task_launch`、`task_advance` 的单个任务、`task.create` 或给子会话的普通 `worker.send` 指令上指定 `task_selection: true`。每条新指令独立选择，无需改写子会话配置。任务的 **Execution details** 显示派工和后续指令的选择。主控的审核通知和规划提醒默认使用本地上下文。
+
+**Capabilities → Runtime** 显示该会话最近上报的终端、MCP 连接、工具数量和上下文选择方式。此页不探测服务器或保存终端原始输出。打开 **View terminals** 可查看输出。Profiles 另外列出有记录的模型、文档和活动。
+
+Unix 上，Agent 可用 `start_pty({"argv":["sh","debug.sh"],"script_terminal":true})` 启动脚本。脚本内可执行一次 `"$ECHIDNA_BIN" terminal -- python3 -m pdb example.py`，相关文件应包含在启动时声明的资源中。调试器在原启动目录获得独立终端，仍由同一会话的 Agent 控制。工作台收到观测后自动分屏，窄屏上下排列。**Split view** 可收起或并排查看两个窗口。启动入口不能接管外部 Terminal。
+
+如果 Chat 已排队更新 Agent 指令，仍有活动的终端或后台作业时可以继续发消息。进程结束后，工作台在下一个正常的空闲边界应用更新。失败或被拒绝的更新保留原有提示。
+
+请配套使用两个仓库的 `feature/command-receipts-terminals` 分支。打开 **Terminal → Command history**，或在有当前会话时从 **Capabilities → Receipts** 进入。命令历史与 `echidna session commands SESSION_ID --json` 共用版本 2 的原生查询。展开记录可查看证据范围、来源、保存时间和每个流最多 16 KiB 的预览。刷新会重查当前会话的权限，旧画像不提供访问权。
+
+**Call returned** 只表示调用已返回。退出码 0、信号终止、等待超时、未启动和没有结果各有独立标记。成功退出和输出截断可以同时出现。缺少回执或保存失败时不根据输出文字补全结果。切回历史记录和 **Resume** 都不会再次执行命令。
+
+调试时，可以在对话中要求 Agent “在同一个 Python 调试器里暂停，保留断点和变量，等下一个回合继续”。打开 **Terminal → Agent terminals** 查看当前会话的程序、PID、终端标识、启动目录、输出和最近观测时间。没有交互程序时，点 **View command history** 查阅普通命令。
+
+Agent 通过 `tool_search` 搜索 `pty`，用 `list_ptys` 找到本会话仍在运行的进程，再用原来的 `pty_session_id` 读取和输入。只有需要新进程时才使用 `start_pty`。输入、调整终端尺寸和停止程序都由 Agent 的原生工具完成。浏览器只读，可以滚动、回到最新输出、展开查看。切换标签、缩放页面或暂时切到另一个会话都不会改变调试现场。
+
+**Running** 表示原生进程仍在运行，不能据此判断它是否正在等输入。Chat 的 **Stop** 只停止当次回合，后台程序和文件改动可能保留。直接进程退出后，Agent 可用 `poll_pty` 取得最终结果。工作台失去连接后只展示已有记录，缺少最终结果时标注 **Unconfirmed**。历史和 **Resume** 无法恢复已经结束的进程内存。
+
+Command Map 的同一工作会话可以保留调试进程，提交当前结果后再认领下一项任务。调试器的断点和变量留在原进程里，接续任务需要交给同一会话。其他节点只能使用自己的终端。
+
+实时预览最多取最近 32 KiB。历史预览来自已保存的轮询内容或校验过的输出前缀，截断会标注。原生运行时结束后，未保存的输出可能不再可见。界面使用本地打包的 xterm.js 6.0.0 和 FitAddon 0.11.0，随资源提供 MIT 许可。
 
 <a id="recovery"></a>
 
@@ -563,6 +683,8 @@ npm run typecheck
 npm test
 npm run test:browser -- --binary "$ECHIDNA_BIN"
 ```
+
+仅验收终端和回执时，使用 `npm run test:browser -- --suite terminal --binary "$ECHIDNA_BIN"`。该用例使用本地回环服务模拟模型请求，原生 Agent 工具启动真实的 Python 3 调试器，跨回合核对 PID、变量、断点和会话隔离。
 
 仅运行媒体展示、下载错误状态、桌面/手机布局与音频持续播放专项：
 
