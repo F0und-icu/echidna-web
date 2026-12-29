@@ -2,7 +2,7 @@
 
 [← 返回项目首页](../README.md)
 
-[启动](#startup) · [工作区](#workspace) · [能力画像](#capability-profiles) · [Command Map](#command-map) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
+[启动](#startup) · [工作区](#workspace) · [能力画像](#capability-profiles) · [知识图](#knowledge) · [Command Map](#command-map) · [终端](#agent-terminals) · [配置与模型](#configuration) · [会话恢复](#recovery) · [数据与接口](#data) · [本地验证](#development)
 
 Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请求、查看 token 用量和编辑 Core Memory。Web 端独立维护，通过已安装的 Echidna CLI 接入项目。
 
@@ -12,7 +12,7 @@ Echidna 的本地会话工作台。在同一个窗口中对话、检查模型请
 
 ## 能力画像与离线演示
 
-先将两个同名分支的仓库并排放置。在 Node.js 22.16+ 环境中，从 Web 仓库运行以下命令。首次下载构建依赖需要网络，演示使用本地合成数据和回环服务。
+将两个仓库的 `main` 分别检出到同一父目录的 `echidna-agent` 与 `echidna-web`。在 Node.js 22.16+ 环境中，从 Web 仓库运行以下命令。首次下载构建依赖需要网络，演示使用本地合成数据和回环服务。
 
 ```sh
 cargo build --locked --manifest-path ../echidna-agent/Cargo.toml
@@ -35,7 +35,7 @@ ECHIDNA_BIN="$PWD/../echidna-agent/target/debug/echidna" npm run demo:capabiliti
 
 **Terminal → Agent terminals** 只展示当前会话中的 Agent 终端。在会话树中切换即可分别查看主控、子会话与历史记录。**Command history** 展示同一会话里的一次性命令。查看 Command Map 不会切换普通 Chat，也不会连接或操作其他会话的进程。
 
-`GET /api/capabilities` 仅接受可选的 `subject` 与 `since`，项目和配置由当前工作台确定。原生端统一生成总览、证据和差异。单独的原件核验与质量样本来自可信本地导出，没有导出时仍可查看模型与服务观测。详见[原生查询与来源格式](https://github.com/F0und-icu/echidna-agent/blob/feature/capability-ledger-v2/guides/capabilities.md)。
+`GET /api/capabilities` 仅接受可选的 `subject` 与 `since`，项目和配置由当前工作台确定。原生端统一生成总览、证据和差异。单独的原件核验与质量样本来自可信本地导出，没有导出时仍可查看模型与服务观测。详见[原生查询与来源格式](https://github.com/F0und-icu/echidna-agent/blob/main/guides/capabilities.md)。
 
 <a id="startup"></a>
 
@@ -206,7 +206,7 @@ New Chats inherit shared provider configuration and the configured model, reason
 
 If a child’s default configuration cannot be synchronized, its error remains visible after a service restart. Correct the reported file error, then have the commander repeat `worker.configure` with the saved selection before opening or dispatching that child.
 
-<a id="command-map"></a>
+<a id="knowledge"></a>
 
 ## Knowledge · 项目知识图
 
@@ -234,6 +234,8 @@ If a child’s default configuration cannot be synchronized, its error remains v
 工作台从现有项目记录构建本地索引，对引用文件的前 8 KiB 提取最多 192 个不同词项。Chat 关闭 **Context** 时不自动查找知识。Command Map 默认按显式关联提供资料，主控可让单次工作再使用原有语义选择。每次至多 6 张卡，每卡最多引用 3 份原件。模型通过 `context_read` 读取已核对摘要的受限摘录，下一条输入重新确定可读范围。查看二进制文件或完整正文请点击 **Download original**。只查看知识图、侧栏或原件不会启动任务恢复。
 
 维护知识不单独调用模型。卡片会占用输入预算，模型主动查阅来源后也可能继续请求。**Worker activity** 汇总已经结束的子任务。首段延迟从准备请求算到首次可见文本或推理片段，卡片比例按选中与提供的 UTF-8 字节数计算。旧记录缺少的测量会标为破折号。
+
+<a id="command-map"></a>
 
 ## Command Map
 
@@ -618,6 +620,8 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 
 ![实际会话中选择任务上下文时的进度提示](task-selection.gif)
 
+<a id="agent-terminals"></a>
+
 ### 命令历史和 Agent 终端
 
 向交互程序发送多行输入后，`bytes_written` 表示写入的字节数。还需要检查原终端的实际输出。macOS 会分段写入长文本。中断或超时后程序可能已收到部分内容，运行时不会自动重发。
@@ -632,7 +636,7 @@ Unix 上，Agent 可用 `start_pty({"argv":["sh","debug.sh"],"script_terminal":t
 
 如果 Chat 已排队更新 Agent 指令，仍有活动的终端或后台作业时可以继续发消息。进程结束后，工作台在下一个正常的空闲边界应用更新。失败或被拒绝的更新保留原有提示。
 
-请配套使用两个仓库的 `feature/command-receipts-terminals` 分支。打开 **Terminal → Command history**，或在有当前会话时从 **Capabilities → Receipts** 进入。命令历史与 `echidna session commands SESSION_ID --json` 共用版本 2 的原生查询。展开记录可查看证据范围、来源、保存时间和每个流最多 16 KiB 的预览。刷新会重查当前会话的权限，旧画像不提供访问权。
+配套更新 CLI 和 Web 后，打开 **Terminal → Command history**，或在有当前会话时从 **Capabilities → Receipts** 进入。命令历史与 `echidna session commands SESSION_ID --json` 共用版本 2 的原生查询。展开记录可查看证据范围、来源、保存时间和每个流最多 16 KiB 的预览。刷新时按当前会话重新读取，历史回执无法为已结束的终端恢复输入权。
 
 **Call returned** 只表示调用已返回。退出码 0、信号终止、等待超时、未启动和没有结果各有独立标记。成功退出和输出截断可以同时出现。缺少回执或保存失败时不根据输出文字补全结果。切回历史记录和 **Resume** 都不会再次执行命令。
 
