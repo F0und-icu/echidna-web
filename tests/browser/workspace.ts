@@ -190,8 +190,8 @@ export async function memoryChecks(page: Page) {
   await page.locator('#overview-link').click();
   await editor.fill(draft);
   await mode.click();
-  // A fresh native restore has artifact references instead of browser file names.
-  for(let i=0;i<4;i++){
+  // Evict all eight warm Chats. Native history carries artifact references only.
+  for(let i=0;i<8;i++){
     await page.locator('#new-session').click();
     await ready(page);
   }

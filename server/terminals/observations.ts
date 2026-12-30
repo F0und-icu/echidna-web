@@ -70,6 +70,7 @@ export class TerminalRecords {
 
   record(name:string,result:unknown,captures:Capture[],time:string){
     const value=object(result),id=stringField(value,'pty_session_id');
+    if(name==='input_pty'&&value.output===undefined)return; // v1 writes carried no observation.
     const observedAt=eventTime(time);
     if(name==='start_pty'){
       // Older start results carry the directory and handle only.
@@ -108,7 +109,7 @@ export class TerminalRecords {
       entry.readError=nullableText(capture.read_error);
       entry.truncated=!capture.complete||capture.observed_bytes>capture.retained_bytes||entry.bytes>limit;
       record.bytes=Buffer.alloc(0);
-    }else if(name==='poll_pty'){
+    }else if(name==='poll_pty'||name==='input_pty'){
       const output=object(value.output);
       const data=Buffer.from(stringField(output,'data'));
       entry.readError=nullableText(output.read_error);

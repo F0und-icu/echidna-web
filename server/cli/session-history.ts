@@ -12,7 +12,7 @@ export function historyFromExport(data: Record<string, unknown>): Message[] {
       case 'image_artifact': {
         const role = item.role;
         if (role !== 'user' && role !== 'assistant') throw new Error('Invalid CLI transcript role.');
-        const entry: ChatMessage = {role, text:'', time:null, state:null};
+        const entry: ChatMessage = {role, text:'', time:null, state:null,restored:true};
         if (item.kind === 'text') entry.text = stringField(item, 'text');
         else {
           const artifact = stringField(item, 'artifact_id'), previous = messages.at(-1);
@@ -29,7 +29,7 @@ export function historyFromExport(data: Record<string, unknown>): Message[] {
         const role=item.role;if(role!=='user'&&role!=='assistant')throw new Error('Invalid CLI transcript role.');
         const artifact=stringField(item,'artifact_id'),previous=messages.at(-1);
         if(previous?.role===role&&!previous.audio_artifact)previous.audio_artifact=artifact;
-        else messages.push({role,text:'',time:null,state:null,audio_artifact:artifact});
+        else messages.push({role,text:'',time:null,state:null,restored:true,audio_artifact:artifact});
         break;
       }
       case 'tool_call': {

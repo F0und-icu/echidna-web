@@ -31,9 +31,11 @@ export interface TurnCost {
   requests:number;
   firstDeltaMs:number;
   deltas:number;
+  firstOutput?:{ms:number;count:number};
   knowledge?:{offered:number;selected:number;offeredBytes:number;selectedBytes:number};
 }
 export interface KnowledgeCost {
+  firstOutputMs:number;outputs:number;
   requests:number;usageReports:number;input:number;output:number;
   firstDeltaMs:number;deltas:number;offered:number;selected:number;offeredBytes:number;selectedBytes:number;
 }

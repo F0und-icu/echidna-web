@@ -149,6 +149,7 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
   }
   const longList=candidates.length>5;
   candidates.sort((a,b)=>Number(b.active)-Number(a.active)||Number(b.compatible)-Number(a.compatible)||
+    Number(b.item.id===selected)-Number(a.item.id===selected)||
     Number(b.item.model===b.model.slug)-Number(a.item.model===a.model.slug));
   function render() {
     filter.title=filter.selectedOptions[0].text;

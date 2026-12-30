@@ -28,6 +28,11 @@ function chatRow(item: ChatMessage, onError: OnError, mediaSource?:MediaSource) 
   const row = el('article', 'chat-entry ' + item.role), head = el('header', '');
   head.append(el('strong', '', {user:'You', assistant:'Echidna', system:'CLI'}[item.role]));
   if (item.time) head.append(stamp(item.time));
+  if(item.role==='user'&&item.restored){
+    const saved=el('small','message-history','History');
+    saved.title='Saved turn. Live progress is omitted. See Requests for recorded model activity.';
+    head.append(saved);
+  }
   if (item.role === 'assistant') {
     const state = el('small', 'message-state', label(item.state));
     state.hidden = !item.state;

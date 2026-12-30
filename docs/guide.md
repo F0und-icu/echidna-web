@@ -145,7 +145,7 @@ npm start -- --project /path/to/project --config /path/to/config.toml
 
 **[快速切换](quick-switch.png)**　点击顶栏的放大镜，或按 ⌘K / Ctrl+K。选择 **Pages** 查找页面，选择 **Chats** 查找对话，选择 **Map** 直达任务地图下的页面和主、子会话。可以输入多个词匹配标题或 Session ID。按 ↑ / ↓ 选择、Enter 打开、Esc 取消。用键盘打开 Conversation 后可以直接续写草稿，打开 Requests 后可以直接筛选。
 
-工作台保留前台和最近三个空闲 Chat 的连接。回到最近阅读的对话时，先显示上次的阅读位置，再补上后台新增的内容。较久没看的会话会从本地历史恢复，若已有与当前数据和 CLI 版本匹配的历史，工作台会先展示它。正在运行、需要恢复或有后台进程的会话会保留连接。修改了要求重新打开的配置后，下一次进入该空闲会话会加载新配置。
+工作台保留前台和最近七个空闲 Chat 的连接。回到最近阅读的对话时，先显示上次的阅读位置，再补上后台新增的内容。较久没看的会话会从本地历史恢复。**History** 标出从记录还原的消息，临时活动和进度提示不会重放。正在运行、需要恢复或有后台进程的会话会保留连接。修改了要求重新打开的配置后，下一次进入该空闲会话会加载新配置。
 
 在对话页切换时，可以立即续写目标会话的草稿。标题栏的 **Preview** 表示正在核对内容，确认后才能发送。等待期间还可以继续点选其他对话。每条对话的草稿各自保留，当前恢复完成后只打开最后选中的会话。从账单等页面首次打开未缓存的会话时，恢复成功后才会离开原页面。
 
@@ -233,13 +233,17 @@ If a child’s default configuration cannot be synchronized, its error remains v
 
 工作台从现有项目记录构建本地索引，对引用文件的前 8 KiB 提取最多 192 个不同词项。Chat 关闭 **Context** 时不自动查找知识。Command Map 默认按显式关联提供资料，主控可让单次工作再使用原有语义选择。每次至多 6 张卡，每卡最多引用 3 份原件。模型通过 `context_read` 读取已核对摘要的受限摘录，下一条输入重新确定可读范围。查看二进制文件或完整正文请点击 **Download original**。只查看知识图、侧栏或原件不会启动任务恢复。
 
-维护知识不单独调用模型。卡片会占用输入预算，模型主动查阅来源后也可能继续请求。**Worker activity** 汇总已经结束的子任务。首段延迟从准备请求算到首次可见文本或推理片段，卡片比例按选中与提供的 UTF-8 字节数计算。旧记录缺少的测量会标为破折号。
+维护知识不单独调用模型。卡片会占用输入预算，模型主动查阅来源后也可能继续请求。**Worker activity** 汇总已经结束的子任务。**First output** 包含首次可见的工具调用、摘要、图片或文字，**First delta** 只计算文本或推理增量。两项都从准备请求开始计时，各自只对有观测的请求取平均。卡片比例按选中与提供的 UTF-8 字节数计算。旧记录缺少的测量会标为破折号。
 
 <a id="command-map"></a>
 
 ## Command Map
 
+在任务图中使用 **Fit** 查看全图。画布获得焦点后按 **M** 可放大或还原，按 **Esc** 退出放大。缩小时先保留每项任务的标题和状态。点选节点可阅读任务要求与证据。
+
 主控可以直接用 `worker_create`、`model_apply`、`task_launch` 建立第一批工作。子会话用 `task_claim` 原子认领，完成后单独提交 `report_submit`。主控按验收条件审核后，可以用 `task_advance` 把已接受的证据作为下一层任务的依赖。需要检查进程或用量时，在控制 CLI 使用 `inspect --summary --worker ID --session ID`，无需读取完整对话。
+
+审核通知可直接附上报告引用的完整文本副本，限执行者项目内的 Markdown、TXT 或 CSV 文件，每份最多 4 KiB，单次合计最多 8 KiB。副本与提交时的摘要校验一致。主控仍需逐份审核，接受时会再次检查当前文件。
 
 确认所有验收条件后，主控单独调用 `mission_finish`，将最终答复写入 `report`。服务端检查每项证据并确认完成后，本轮直接结束。任务概览显示最终报告，原生提交报告的主控会话也可在 **Results** 中查看。已有任务继续按其保存的配置运行。
 
@@ -260,7 +264,7 @@ decision. Acceptance unlocks dependent nodes. Children reuse their Sessions and 
 idle model polling or one manual dispatch message per node. The main model and
 effort remain your selection. [Protocol and diagrams →](task-graph.md)
 
-On the capability branch the commander can call `model_apply` with
+The commander can call `model_apply` with
 `{"worker":"reader","input":"image"}` before publishing a screenshot task.
 It checks the current or named child model, configures the image route in
 the same edit and confirms the running selection. Use `input:"text"` for
@@ -624,9 +628,11 @@ Markdown 图片支持普通 HTTP/HTTPS 地址、当前项目内的本地路径�
 
 ### 命令历史和 Agent 终端
 
-向交互程序发送多行输入后，`bytes_written` 表示写入的字节数。还需要检查原终端的实际输出。macOS 会分段写入长文本。中断或超时后程序可能已收到部分内容，运行时不会自动重发。
+Agent 向交互程序发送输入后，`input_pty` 回执显示写入字节数、观察期间的新输出和进程状态。默认观察 200 毫秒。写入确认后停止等待会保留回执，后续可继续使用原终端。写入途中中断或超时后，程序可能已收到部分内容，运行时不会自动重发。
 
-Chat 输入框右侧的 **Context** 开关决定是否额外请求模型选择相关历史。每个 Chat 单独保存，默认开启。忙碌时显示排队状态，当前回合结束并收到原生确认后生效。关闭后仍保留当前任务、可验证的历史和必要约束。上下文预算和压缩继续生效，运行中的终端不会关闭。
+Chat 输入框右侧的 **Context** 开关决定是否请求模型选择相关历史。每个 Chat 单独保存，默认开启。首条任务没有可选资料或缺失来源时，工作台直接请求主模型。先查看 `/context` 不影响这条规则。有历史、记忆或相关知识时仍会进行选择。忙碌时改动会排队，当前回合结束并收到原生确认后生效。关闭后仍保留当前任务、可验证的历史和必要约束。上下文预算和压缩继续生效，运行中的终端不会关闭。
+
+发送图片前，输入区会检查视觉模型。Command Map 主会话忙碌时，下一条输入将使用排队生效的设置。仅重开生效的更改会等到重开后再采用。若图片暂时无法发送，可直接点 **Choose vision model**，已有文字和附件会保留。
 
 Command Map 由主控逐条决定。任务目标清晰或延续当前工作时默认用本地上下文。需要从多段历史中辨别相关工作时，主控可以在 `task_launch`、`task_advance` 的单个任务、`task.create` 或给子会话的普通 `worker.send` 指令上指定 `task_selection: true`。每条新指令独立选择，无需改写子会话配置。任务的 **Execution details** 显示派工和后续指令的选择。主控的审核通知和规划提醒默认使用本地上下文。
 

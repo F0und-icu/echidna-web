@@ -904,13 +904,16 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         row.append(input,send);composer.append(row,options,note,error);
         let sending=false,current=worker;
         const attachment=setupAttachment(composer,{key:()=>session,disabled:()=>sending,
-          audio:()=>!!state!.workers.find(row=>row.id===worker.id)?.settings?.media?.transcription.provider,changed:()=>{},error:onError});
+          audio:()=>!!current.settings?.media?.transcription.provider,changed:()=>updateSend(),error:onError});
         const recovery=setupRecovery(composer,text=>{
           reader.element.scrollTop=reader.element.scrollHeight;
           return command({action:'worker.send',worker:worker.id,text});
         },onError);
         const updateSend=()=>{
-          send.disabled=sending||savingModel||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
+          const {settings}=current;
+          const route=(settings?.queued?settings:settings?.applied??settings)?.vision.route;
+          const blocked=attachment.needsVision(current.recovery?undefined:route,sending||savingModel);
+          send.disabled=sending||savingModel||blocked||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
         };
         input.oninput=()=>{drafts.set(draftKey,input.value);updateSend();};
         updateComposer=(next=current)=>{

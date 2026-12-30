@@ -18,10 +18,11 @@ function terms(s:string) {
   return words;
 }
 const prefixBytes=8192;
-function preview(bytes:Buffer) {
+export function preview(bytes:Buffer) {
   const prefix=bytes.subarray(0,prefixBytes);
   if(prefix.includes(0))return;
-  try {return new TextDecoder('utf-8',{fatal:true}).decode(prefix,{stream:bytes.length>prefixBytes});}
+  // A complete review copy must encode back to the submitted bytes, including a UTF-8 BOM.
+  try {return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(prefix,{stream:bytes.length>prefixBytes});}
   catch(error) {
     if(error instanceof TypeError)return; // Binary or non-UTF-8 artifact. Keep its metadata searchable.
     throw error;
@@ -111,7 +112,7 @@ const reusable=(n:KnowledgeNode)=>shareable(n)&&(n.artifact?.indexed||n.status==
   !!n.criterion&&(n.kind==='fact'||n.kind==='observation'));
 const clip=(s:string,bytes:number)=>Buffer.byteLength(s)<=bytes?s:Buffer.from(s).subarray(0,bytes-3).toString('utf8').replace(/\uFFFD$/,'')+'…';
 function emptyCost():KnowledgeCost {
-  return {requests:0,usageReports:0,input:0,output:0,firstDeltaMs:0,deltas:0,offered:0,selected:0,offeredBytes:0,selectedBytes:0};
+  return {requests:0,usageReports:0,input:0,output:0,firstOutputMs:0,outputs:0,firstDeltaMs:0,deltas:0,offered:0,selected:0,offeredBytes:0,selectedBytes:0};
 }
 
 /** Rebuildable project view. Report snapshots remain the only artifact store. */
@@ -138,8 +139,9 @@ export class KnowledgeIndex {
       for(const usage of attempt.usage) {
         cost.usageReports++;cost.input+=usage.input_tokens;cost.output+=usage.output_tokens;
       }
-      for(const {requests,firstDeltaMs,deltas,knowledge} of attempt.turns??[]) {
+      for(const {requests,firstDeltaMs,deltas,firstOutput,knowledge} of attempt.turns??[]) {
         cost.requests+=requests;cost.firstDeltaMs+=firstDeltaMs;cost.deltas+=deltas;
+        if(firstOutput){cost.firstOutputMs+=firstOutput.ms;cost.outputs+=firstOutput.count;}
         if(knowledge) {
           cost.offered+=knowledge.offered;cost.selected+=knowledge.selected;
           cost.offeredBytes+=knowledge.offeredBytes;cost.selectedBytes+=knowledge.selectedBytes;
@@ -347,15 +349,25 @@ export class KnowledgeIndex {
     for(const node of this.nodes.values())if(node.origins.some(o=>o.report&&reports.includes(o.report)))ids.add(node.id);
     if(ids.size)return this.brief('',this.nodes.get([...ids][0])!.origins[0].mission,ids,'synthesis');
   }
-  private ranked(query:string,mission?:string,explicit=new Set<string>()) {
+  private ranked(query:string,mission?:string,explicit=new Set<string>(),automatic=false) {
     const matches=new Map<string,number>();
     for(const id of explicit.keys())matches.set(id,0);
-    for(const term of terms(query)) {
-      if(['and','are','for','from','of','on','in','is','to','the','this','that','with'].includes(term))continue;
-      for(const id of this.postings.get(term)??[])matches.set(id,(matches.get(id)??0)+1);
+    const words=[...terms(query)].filter(term=>!['and','are','for','from','of','on','in','is','to','the','this','that','with'].includes(term));
+    const automaticChat=automatic&&!mission;
+    const minimum=Math.ceil(words.length/3);
+    const normalized=key(query).toLowerCase();
+    for(const term of words) {
+      // A number in a long question can name a subject, but shared amounts
+      // in the body of two reports do not establish relevance.
+      const weight=automaticChat&&words.length>3&&/^\p{N}+$/u.test(term)?0:1;
+      for(const id of this.postings.get(term)??[])matches.set(id,(matches.get(id)??0)+weight);
     }
     return [...matches].map(([id,score])=>({node:this.nodes.get(id)!,score,direct:explicit.has(id)}))
       .filter(({node})=>mission?node.origins[0].mission===mission&&shareable(node):reusable(node))
+      // One incidental word from a full document (e.g. "confirm") is too
+      // little for a multi-word Chat query. Keep explicit and named sources.
+      .filter(({node,score,direct})=>!automaticChat||direct||
+        score>=(node.artifact&&words.length>1?Math.max(2,minimum):minimum)||normalized.includes(node.subject.toLowerCase()))
       .sort((a,b)=>Number(b.direct)-Number(a.direct)||b.score-a.score||
         Number(!!a.node.artifact)-Number(!!b.node.artifact)||b.node.origins[0]!.time.localeCompare(a.node.origins[0]!.time))
       .map(row=>row.node);
@@ -369,7 +381,7 @@ export class KnowledgeIndex {
   }
   async brief(query:string,mission?:string,explicit=new Set<string>(),mode:ContextMode='shared',pins:string[]=[]):Promise<KnowledgeBrief|undefined> {
     const choices=mode==='synthesis'?this.comparison(pins,mission)!:new Set(pins);
-    const ranked=this.ranked(query,mission,explicit);
+    const ranked=this.ranked(query,mission,explicit,true);
     if(mode==='synthesis')for(const node of ranked) {
       if(!node.disputed||choices.has(node.id)||choices.size===6)continue;
       const group=this.comparison([...choices,node.id],mission);

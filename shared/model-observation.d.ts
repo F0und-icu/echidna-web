@@ -13,7 +13,7 @@ export interface RequestCapture extends Omit<ModelRequest,'content'> {run_id:str
 export type ModelResponse =
   | {kind:'response_status';status:number}
   | {kind:'hosted_image';item_id:string;media_type:string;size_bytes:number;state:'observed'}
-  | {kind:'response_error';category:'http_error'|'protocol_rejected'|'provider_rejected'|'omitted';text:string}
+  | {kind:'response_error';category:'http_error'|'transport_error'|'protocol_rejected'|'provider_rejected'|'omitted';text:string}
   | {kind:'text_delta'|'reasoning_delta';text:string}
   | {kind:'reasoning_item';text:string;matches_deltas:boolean}
   | {kind:'reasoning_summary';text:string;starts_part:boolean}

@@ -208,7 +208,7 @@ export async function composerSettings(file: ConfigurationFile, session: string,
     const importedName=String(provider.capability_mapping);
     if(useCatalog) {
       if(!native)throw new Error('Catalog selection requires the native configuration runtime.');
-      const choice=await listedModel(native,resources,resourceDocument.revision,selected.id,model,nextEffort);
+      const choice=await listedModel(native,resources,resourceDocument.revision,selected.id,model,nextEffort,provider.codex_subscription!==undefined);
       if(choice) {
         // Mirror the native capability import on the newly forked mapping.
         // Doctor validates the complete candidate before it is published.

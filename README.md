@@ -97,7 +97,7 @@ npm start -- --demo
 <summary>选模型、切换 Context、查看耗时和用量</summary>
 
 - **模型**　输入框下方可选模型和思考强度。在 [Capabilities](docs/guide.md#capability-profiles) 对照配置、服务目录和最近的可用性记录。`Unknown` 表示证据不足。
-- **上下文**　关闭当前 Chat 的 **Context** 可少发一次历史选择请求。本地仍保留相关历史、当前任务和必要约束。忙碌时改动会排队，等本轮结束后生效。
+- **上下文**　开启 **Context** 时，新 Chat 首轮没有可选资料就直接开始，有历史时再调用模型选择。关闭后由本地逻辑保留相关历史、当前任务和必要约束。忙碌时改动会排队，等本轮结束后生效。
 - **用量**　点标题旁的秒表看各阶段耗时。**Billing** 展示服务返回的用量，缺失值保留为未知。
 
 [模型与思考档位](docs/guide.md#models) · [订阅登录](docs/guide.md#subscription) · [图片与音频](docs/guide.md#图片与音频) · [项目与会话 MCP](docs/guide.md#configuration)

@@ -8,6 +8,7 @@ interface MessageBase {
 
 export interface ChatMessage extends MessageBase {
   role: 'assistant' | 'user' | 'system';
+  restored?:true;
   image_name?: string;
   image_artifact?: string;
   audio_artifact?: string;

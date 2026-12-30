@@ -8,7 +8,7 @@ export type ModelContextRole = 'chat' | 'commander' | 'worker';
 // Mirror CLI input framing. An absolute path or an unknown slash word
 // starts an ordinary model turn and must receive fresh per-input context.
 const controls=new Set(['/agent','/agent reload','/agent use','/audio','/capabilities','/compact','/exit',
-  '/host context','/image','/memory','/model reload','/paste','/paste --task-selection','/resume','/rsi reconcile','/session release','/stop']);
+  '/host context','/image','/memory','/model reload','/paste','/paste --task-selection','/paste --auto-context','/resume','/rsi reconcile','/session release','/stop']);
 const commandsWithArgs=['/agent reload ','/agent use ','/audio ','/capabilities ','/domain ','/host context ','/image ','/model reload ','/phase '];
 export function nativeCommand(text:string) {
   // Preserve paste framing and the exact spelling of state-changing commands.
@@ -49,7 +49,7 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
       + 'Use native model_apply once per child before publishing. It checks availability and fit, selects the model, sets the image route and verifies the running configuration. '
       + 'Choose task_selection per child instruction. Set true on an individual task or worker.send only when ambiguous history needs an extra selection request. Default off. '
       + 'For screenshots use {"worker":"reader","input":"image"} and set input_modality="image" on the task. Require status applied and a working image route. '
-      + 'Use model_preflight to inspect a choice or model_recommend to compare alternatives. When applying a recommendation pass both returned revision and resourcesRevision. '
+      + 'For a specified model go straight to model_apply. Do not repeat its checks with model_preflight. Reserve model_preflight for inspection alone or model_recommend for alternatives. When applying a recommendation pass both returned revision and resourcesRevision. '
       + 'These replace older worker.settings/models/configure sequences. For manual edits use worker.models only for a catalog provider and read settings back before task.dispatch. '
       + 'A queued selection applies at the next input boundary, not to the running attempt.'
     : role === 'worker'

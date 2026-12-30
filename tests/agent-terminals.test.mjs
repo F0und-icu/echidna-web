@@ -31,6 +31,18 @@ function fixture(t){
   return {control,append,read,driver,file};
 }
 
+test('input observations include new output without exposing keystrokes or fabricating liveness for old writes',async t=>{
+  const {append,read}=fixture(t);
+  append('start_pty',start);
+  append('input_pty',{pty_session_id:start.pty_session_id,bytes_written:3});
+  assert.equal((await read()).terminals[0].state,'unconfirmed');
+  append('input_pty',{...start,bytes_written:3,completion:null,output:{data:'result',offset:23,read_error:null,truncated:false}});
+  const report=await read();
+  assert.equal(decode(report),'result');
+  assert.equal(report.terminals[0].truncated,true);
+  assert.equal(report.terminals[0].state,'unconfirmed');
+});
+
 test('a PTY event stream never follows its file identity to a different Session',async t=>{
   const {append,read,file}=fixture(t);
   append('start_pty',start);

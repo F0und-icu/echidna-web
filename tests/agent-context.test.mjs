@@ -210,7 +210,9 @@ test('proactive improvement retains evidence, task and model boundaries without 
   for(const role of ['chat','commander','worker']) {
     const text=render(binding,role);
     assert.match(text,/User restrictions take precedence over initialization, self-improvement and memory writes/);
-    assert.match(text,/linked terminal shares the launch resources.*existing interpreter/);
+    assert.match(text,/linked terminal shares launch resources.*existing interpreter/);
+    assert.match(text,/input_pty.*wait_ms.*next_offset.*Never resend/);
+    assert.match(text,/language of the user’s request/);
     assert.match(text,/Diagnose actual failed approaches, operator corrections and demonstrated reusable methods/);
     assert.match(text,/With no supported durable improvement, choose no_change/);
     assert.match(text,/Do not force a reflection, rewrite or memory entry every turn/);

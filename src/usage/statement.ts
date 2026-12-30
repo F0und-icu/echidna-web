@@ -21,7 +21,7 @@ function subset(value: number, reported: number, total: number) {
   return reported === total ? count(value) : count(value) + ' in ' + reportCount(reported);
 }
 
-function line(report: Usage, ordinal: number, requestNumber: number | undefined, open: boolean) {
+function line(report: Usage, ordinal: number, request: {number:number;role:string} | undefined, open: boolean) {
   const row = node('tr');
   row.dataset.auditId = report.audit_id;
   const entry = node('th', 'statement-entry');
@@ -33,15 +33,16 @@ function line(report: Usage, ordinal: number, requestNumber: number | undefined,
   const time = node('time', '', timestamp(report.time, stamp));
   time.dateTime = report.time;
   time.title = report.time;
-  caption.append(node('strong', '', readable(report.role)), time);
+  caption.append(node('strong', '', readable(request?.role??report.role)), time);
   summary.append(node('span', 'statement-ordinal', 'U' + String(ordinal).padStart(3, '0')), caption);
   details.append(summary);
   const references = node('dl', 'statement-references');
   const ref = (key: string, value: string) => references.append(node('dt', '', key), node('dd', '', value));
   ref('Audit ID', report.audit_id);
   if (report.request_id != null) {
-    const label = requestNumber ? 'Request #' + String(requestNumber).padStart(3, '0') : 'Request ID';
+    const label = request ? 'Request #' + String(request.number).padStart(3, '0') : 'Request ID';
     ref(label, report.request_id);
+    if(request&&request.role!==report.role)ref('Provider role',readable(report.role));
   } else ref('Request link', 'Unavailable');
   ref('Cached input', report.cached_input_tokens == null ? 'Unreported' : count(report.cached_input_tokens));
   ref('Reasoning output', report.reasoning_output_tokens == null ? 'Unreported' : count(report.reasoning_output_tokens));
@@ -111,7 +112,7 @@ export function setupStatement(root: HTMLElement,scope='') {
   const pagination = find('.statement-pagination');
   const previous = find<HTMLButtonElement>('[data-page=previous]'), next = find<HTMLButtonElement>('[data-page=next]');
   let state: StatementState | undefined, task: ReceiptTask | undefined, limit = 0, page = 0;
-  let rows: Usage[] = [], requestNumbers = new Map<string, number>(), ordinals = new Map<string, number>();
+  let rows: Usage[] = [], requestNumbers = new Map<string, {number:number;role:string}>(), ordinals = new Map<string, number>();
   for (const [size, text] of ranges) {
     const label = node('label');
     const radio = node('input');
@@ -207,7 +208,7 @@ export function setupStatement(root: HTMLElement,scope='') {
     }
     state = nextState;
     task = nextTask;
-    requestNumbers = new Map(state.requests.map((request, i) => [request.id, i + 1]));
+    requestNumbers = new Map(state.requests.map((request, i) => [request.id, {number:i+1,role:request.role}]));
     ordinals = new Map(state.usage.map((report, i) => [report.audit_id, i + 1]));
     render();
     workspace.hidden = false;

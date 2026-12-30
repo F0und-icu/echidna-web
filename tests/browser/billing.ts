@@ -93,9 +93,11 @@ export async function billingNavigation(page: Page, folder?: string) {
     const newSession = (await state(direct)).session;
     const sent = await direct.request.post('/api/message',{data:{session:newSession,text:'Summarize the field notes.'}});
     assert.ok(sent.ok());
-    await direct.locator('#statement-count').filter({hasText:/^3 reports$/}).waitFor();
+    await direct.locator('#statement-count').filter({hasText:/^2 reports$/}).waitFor();
     await direct.locator('#connection-status[data-state=connected]').waitFor();
-    const short = (await state(direct)).usage;
+    const fresh = await state(direct), short = fresh.usage;
+    assert.deepEqual(fresh.requests.map(request=>request.role),['primary','primary'],'a fresh Chat needs only the tool call and its follow-up');
+    assert.deepEqual(short.map(report=>report.request_id),fresh.requests.map(request=>request.id));
     await checkStatement(direct, short, 'Task receipt');
     await direct.getByRole('link', {name:'Session receipt',exact:true}).click();
     await checkStatement(direct, short);

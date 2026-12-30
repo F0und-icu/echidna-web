@@ -58,8 +58,10 @@ export function architecture(graph:KnowledgeGraph,mission:boolean,explore:(level
   stat('Model requests',cost.requests?cost.requests.toLocaleString():'—','Prepared for send');
   stat('Input tokens',usage?cost.input.toLocaleString():'—','Usage reports · '+cost.usageReports.toLocaleString());
   stat('Output tokens',usage?cost.output.toLocaleString():'—','Including reported reasoning');
+  const {firstOutputMs:ms,outputs:count}=cost;
+  stat('First output',count?Math.round(ms/count).toLocaleString()+' ms':'—','Measured · '+count.toLocaleString()+' of '+cost.requests.toLocaleString());
   stat('First delta',cost.deltas?Math.round(cost.firstDeltaMs/cost.deltas).toLocaleString()+' ms':'—','Measured · '+cost.deltas.toLocaleString()+' of '+cost.requests.toLocaleString());
   stat('Card bytes selected',cost.offeredBytes?Math.round(100*cost.selectedBytes/cost.offeredBytes)+'%':'—','Cards · '+cost.selected.toLocaleString()+' of '+cost.offered.toLocaleString());
-  metrics.append(title,strip,node('p','kg-note','First delta averages the time from request preparation to the first visible text or reasoning chunk. Requests without a visible chunk are excluded. Card share compares selected and offered UTF-8 bytes.'));
+  metrics.append(title,strip,node('p','kg-note','From request preparation, First output includes tool calls, summaries and images. First delta counts only text or reasoning chunks. Each average excludes requests with no matching observation. Card share compares selected and offered UTF-8 bytes.'));
   flow.append(blueprint,metrics);return flow;
 }

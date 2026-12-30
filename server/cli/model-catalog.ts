@@ -104,10 +104,13 @@ export async function withCachedCatalogs(runtime:CatalogRuntime,file:Configurati
   return {...settings,catalogs};
 }
 
-/** Reuse only the server's completed native catalog for this exact shared
- * revision. No browser-provided metadata enters the configuration. */
-export async function listedModel(runtime:CatalogRuntime,file:ConfigurationFile,revision:string,provider:string,model:string,effort:string|null) {
-  const choice=(await cachedModels(runtime,file,revision,provider))?.find(row=>row.slug===model);
+/** Selection can join discovery for the requested connection. Cold Codex
+ * selections also populate the same directory for following Sessions. */
+export async function listedModel(runtime:CatalogRuntime,file:ConfigurationFile,revision:string,provider:string,model:string,effort:string|null,codex:boolean) {
+  const entry=catalogs.get(catalogKey(runtime,file,revision,provider));
+  const list=entry&&(entry.expires===null||entry.expires>Date.now())?entry.result:
+    codex?providerModels(runtime,file,provider):undefined;
+  const choice=(await list)?.find(row=>row.slug===model);
   // The CLI distinguishes omitted effort support from an explicitly empty
   // list. Leave unadvertised choices to that authoritative check.
   if(effort!==null&&!choice?.supported_reasoning_levels?.some(level=>level.effort===effort))return;

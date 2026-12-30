@@ -108,7 +108,9 @@ test('Chat Completions uses an explicit deployment ID, full messages, paired too
   assert.ok(selected.ok,await selected.text());
   assert.equal((await send('/api/message',{session,text:'Summarize the field notes.'})).status,200);
   const first=await wait();
-  assert.equal(first.usage.length,3,JSON.stringify(first.messages.slice(-4)));
+  assert.equal(first.usage.length,2,JSON.stringify(first.messages.slice(-4)));
+  assert.ok(first.requests.every(r=>r.role==='primary'));
+  assert.ok(first.usage.every(u=>first.requests.some(r=>r.id===u.request_id)));
   assert.ok(first.usage.every(row=>row.cached_input_tokens===70&&row.output_tokens===15));
   assert.ok(first.messages.some(row=>row.text==='The notes are ready.'));
   const follow=requests.at(-1).messages;
@@ -159,7 +161,7 @@ test('returning Chats acknowledge the retained display in one response and evict
   const first=await snapshot();
   assert.ok(first.conversation.stable>0);
   await open();const second=await snapshot();
-  await open();await open();
+  for(let i=0;i<6;i++)await open();
   const selected=(await state()).session;
   assert.equal((await send('/api/session',{id:a,messages:'delta',cursor:first.conversation.id,after:String(first.messages.length+1)})).status,400);
   assert.equal((await send('/api/session',{id:a,revision:'stale'})).status,409);
@@ -269,15 +271,16 @@ test('two running Chats switch without replay and keep separate messages, config
   release.resolve();
   const bDone=await wait();
   assert.equal(bDone.session,b);assert.equal(bDone.composer.model,'fixture-text');
-  assert.equal(bDone.usage.length,3);
+  assert.equal(bDone.usage.length,2);
   for(let i=0;i<150&&(await state()).sessions.find(row=>row.id===a).background==='running';i++)await delay(50);
   assert.equal((await state()).sessions.find(row=>row.id===a).background,'done');
   await open(a);
   const aDone=await wait();
-  assert.equal(aDone.composer.model,'next-text');assert.equal(aDone.usage.length,3);
-  assert.equal(aDone.requests.length,3);assert.equal(bDone.requests.length,3);
+  assert.equal(aDone.composer.model,'next-text');assert.equal(aDone.usage.length,2);
+  assert.equal(aDone.requests.length,2);assert.equal(bDone.requests.length,2);
+  for(const chat of [aDone,bDone])assert.deepEqual(chat.usage.map(u=>u.request_id).sort(),chat.requests.map(r=>r.id).sort());
   assert.ok(aDone.requests.every(request=>!bDone.requests.some(other=>other.id===request.id)));
-  assert.equal(wireRequests.length,6);
+  assert.equal(wireRequests.length,4);
 });
 
 test('switching back to a running Chat releases an idle peer with saved reopen-only settings',options,async t=>{
@@ -461,10 +464,10 @@ test('stop only interrupts the selected Chat and leaves its peer running',option
   await open(a);
   assert.equal((await state()).sessions.find(row=>row.id===b).background,'cancelled');
   release.resolve();
-  assert.equal((await wait()).usage.length,3);
+  assert.equal((await wait()).usage.length,2);
   await open(b);
   assert.equal((await state()).usage.length,0);
-  assert.equal(wireRequests.length,4,'switching never retries the cancelled task');
+  assert.equal(wireRequests.length,3,'switching never retries the cancelled task');
 });
 
 test('task bills follow native adoption, continue and return across turns and reopening', options, async t => {
@@ -477,10 +480,10 @@ test('task bills follow native adoption, continue and return across turns and re
     const catalog = JSON.parse(candidate.text.slice(candidate.text.indexOf('\n') + 1));
     const decision = JSON.parse(events[0].delta);
     selecting++;
-    if (selecting === 3) Object.assign(decision, {relation:'new',focus:{kind:'new_from_input',input_ref:catalog.input.ref},
+    if (selecting === 2) Object.assign(decision, {relation:'new',focus:{kind:'new_from_input',input_ref:catalog.input.ref},
       related_task_refs:[], required_context_refs:[]});
     // Selector labels belong to this request. The bill keeps the durable ID.
-    if (selecting === 4) Object.assign(decision, {relation:'return',focus:{kind:'existing',task_ref:catalog.tasks.find(t=>t.goal===first).ref},
+    if (selecting === 3) Object.assign(decision, {relation:'return',focus:{kind:'existing',task_ref:catalog.tasks.find(t=>t.goal===first).ref},
       related_task_refs:[], required_context_refs:[]});
     events[0].delta = JSON.stringify(decision);
     return events;
@@ -496,7 +499,7 @@ test('task bills follow native adoption, continue and return across turns and re
     const before = (await state()).usage.length;
     assert.equal((await send('/api/message',{session,text})).status,200);
     const rows = (await wait()).usage.slice(before);
-    assert.equal(rows.length,3);
+    assert.equal(rows.length,before===0?2:3);
     return rows.map(r => r.audit_id);
   };
   const a = [...await audits(first), ...await audits('Continue the field notes.')];
@@ -683,7 +686,7 @@ test('model and effort changes during a task wait for the next message and never
   assert.equal((await send('/api/message',{session,text:'Do not send while busy.'})).status,409);
   release();
   const first = await wait();
-  assert.equal(first.requests.length,3, 'the original selector, tool call and reply each ran once');
+  assert.equal(first.requests.length,2, 'the original tool call and reply each ran once with no empty selection');
   for (const row of first.requests) {
     const detail = await (await get('/api/request?id=' + row.id)).json();
     assert.equal(JSON.parse(detail.body).model,'fixture-text');

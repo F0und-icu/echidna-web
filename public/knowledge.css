@@ -229,7 +229,8 @@ body:not(.sidebar-collapsed) .workspace-nav>[data-view=terminal] { grid-column:1
 .kg-shelf::after { top:100%; }
 .kg-shelf .kg-line :is(svg,small) { color:#b6dfce; }
 .kg-shelf p { font:.83rem/1.5 var(--sans); color:#c4e0d5; }
-.kg-layers,.kg-metrics { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.kg-layers { grid-template-columns:repeat(5,minmax(0,1fr)); }
+.kg-metrics { grid-template-columns:repeat(6,minmax(0,1fr)); }
 .kg-layers { margin:1.1rem 0 .96rem; gap:.7rem; }
 .kg-stage .kg-layer { display:grid; justify-items:start; align-content:start; gap:.32rem; padding:.93rem .85rem;
   border-radius:.75rem; border:1px solid #a4e2ca3b; background:#c6fce50a; text-align:left; color:inherit; }

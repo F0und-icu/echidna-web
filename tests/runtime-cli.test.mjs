@@ -63,7 +63,10 @@ test('real CLI handles multiline input, correlated usage, independent sessions a
   const responses=requests.flatMap(row=>archive.request(id,row.id).responses);
   assert.ok(responses.some(event=>event.kind==='tool_call'&&event.call.name==='read_file'));
   assert.ok(responses.some(event=>event.kind==='text_delta'&&event.text===NOTES));
-  assert.deepEqual(usage.map(u => [u.request_id,u.cached_input_tokens]), [[null,320],[null,820],[null,1110]]);
+  assert.deepEqual(usage.map(u=>u.cached_input_tokens),[320,820,1110]);
+  assert.deepEqual(usage.map(u=>u.request_id),requests.map(r=>r.id));
+  assert.equal(requests[0].role,'task selection');
+  assert.equal(usage[0].role,'primary');
   const models = archive.dailyUsage(2, 'UTC').models;
   assert.deepEqual(models.map(row => [row.model, row.days.reduce((n,d) => n + d.requests,0),
     row.days.reduce((n,d) => n + d.reports,0)]), [['fixture-text',3,3]]);
@@ -78,6 +81,8 @@ test('real CLI handles multiline input, correlated usage, independent sessions a
   const user = runtime.state().messages.find(m => m.role === 'user');
   assert.equal(user.text, text.replace('\r\n','\n'));
   assert.equal(user.time, null);
+  assert.equal(user.restored,true);
+  assert.equal(messages.find(m=>m.role==='user').restored,undefined);
   assert.deepEqual(runtime.state().requests, requests);
   await runtime.send('/exit');
   await wait(() => !runtime.active);

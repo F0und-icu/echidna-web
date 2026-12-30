@@ -74,7 +74,7 @@ export function responseMessages(events:readonly ModelResponse[]):PromptMessage[
     else if(event.kind==='hosted_image')messages.push(block('response:'+i,'Hosted image · observed, persistence unconfirmed',
       json({item_id:event.item_id,media_type:event.media_type,size_bytes:event.size_bytes,state:event.state}),'json'));
     else if(event.kind==='response_error'){
-      const labels={http_error:'HTTP error body',protocol_rejected:'Protocol rejection',provider_rejected:'Provider rejection',omitted:'Response content omitted'};
+      const labels={http_error:'HTTP error body',transport_error:'Transport interruption',protocol_rejected:'Protocol rejection',provider_rejected:'Provider rejection',omitted:'Response content omitted'};
       messages.push(block('response:'+i,labels[event.category],event.text,'text'));
     }
     else if(event.kind==='tool_call')messages.push(block('response:'+i,'Tool call · '+event.call.name,json(event.call),'json',true));

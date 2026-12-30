@@ -26,7 +26,6 @@ function lines(value:string,width=32,count=3) {
   if(line)result.push(line.trim());
   return result.slice(0,count).map((line,index)=>index===count-1&&result.length>count?Array.from(line).slice(0,-1).join('')+'…':line);
 }
-const short=(value:string,width=36)=>lines(value,width,1)[0]??'';
 const countLabel=(count:number,one:string,many=one+'s')=>count+' '+(count===1?one:many);
 
 export function taskSignal(task:WorkItem,ready?:GraphTask,report?:Report) {
@@ -47,9 +46,10 @@ export function taskSignal(task:WorkItem,ready?:GraphTask,report?:Report) {
   if(task.question&&task.state==='running')return {status:'Exploring',detail:task.question};
 }
 
-export function activityLabel(worker:WorkerView) {
-  return (worker.activityTime?new Date(worker.activityTime).toLocaleTimeString([], {hour12:false})+' · ':'')+worker.activity;
+function activityTime(worker:WorkerView) {
+  return worker.activityTime?new Date(worker.activityTime).toLocaleTimeString([], {hour12:false})+' · ':'';
 }
+export function activityLabel(worker:WorkerView) {return activityTime(worker)+worker.activity;}
 
 export function mapContours(id:string) {
   // Stationary contour lines frame the moving paper grid without competing with routes.
@@ -109,7 +109,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   world.append(grid,territories,targets,edges,nodes);canvas.append(defs,mapContours('mission-contour'),world);
   const mini=svg('svg',{class:'mission-minimap','aria-label':'Map overview. Click or drag to pan.',role:'img'}),miniNodes=svg('g'),viewport=svg('rect',{class:'mission-map-window'});
   mini.append(svg('use',{href:'#mission-routes'}),miniNodes,viewport);stage.append(canvas,mini,taskList);
-  const footer=node('div','mission-map-footer'),context=node('span','mission-map-context'),help=node('span','mission-map-help','Drag to pan · 0 fit · F active');
+  const footer=node('div','mission-map-footer'),context=node('span','mission-map-context'),help=node('span','mission-map-help','M toggle size · 0 fit · F active');
   const pathFocus=action('Fit selected task path','Fit path',()=>fitPath()),showDetails=action('Inspect selection','Inspect',inspect);
   pathFocus.prepend(icon('path'));showDetails.prepend(icon('requests'));
   const trail=createProgressPath(element,id=>{
@@ -133,7 +133,9 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     world.setAttribute('transform',`translate(${pan.x} ${pan.y}) scale(${scale})`);
     lastWidth=stage.clientWidth;lastHeight=stage.clientHeight;
     const zoomText=Math.round(scale*100)+'%';
-    canvas.classList.toggle('is-distant',scale<.64);
+    canvas.classList.toggle('is-distant',scale<.68);
+    canvas.classList.toggle('is-small',scale<.51);
+    canvas.classList.toggle('is-index',scale<.295);
     mini.classList.toggle('is-covered',pan.x+bounds.x*scale>=0&&pan.y+bounds.y*scale>=0&&
       pan.x+(bounds.x+bounds.width)*scale<=stage.clientWidth&&pan.y+(bounds.y+bounds.height)*scale<=stage.clientHeight);
     if(zoomLabel.textContent!==zoomText)zoomLabel.textContent=zoomText;
@@ -157,7 +159,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     viewMode='manual';next=Math.max(.04,Math.min(2.5,next));
     pan={x:anchor.x-(anchor.x-pan.x)*next/scale,y:anchor.y-(anchor.y-pan.y)*next/scale};scale=next;transform(!origin);
   }
-  function overviewScale(area=bounds){return Math.min(1.05,(stage.clientWidth-32)/area.width,(stage.clientHeight-32)/area.height);}
+  function overviewScale(area=bounds){return Math.min(1.05,(stage.clientWidth-16)/area.width,(stage.clientHeight-12)/area.height);}
   function fit(animate=false,area=bounds){
     if(animate&&!taskList.hidden)toggleList(false);
     if(!stage.clientWidth||!stage.clientHeight)return;
@@ -185,7 +187,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     ??graph.find(item=>item.phase==='attention')??graph.find(item=>endpoints.has(item.id))??graph.find(item=>item.kind==='task')??graph.find(item=>item.kind==='commander');}
   function initialView(){
     if(!graph.length||!stage.clientWidth||!stage.clientHeight)return;
-    if(overviewScale()>=.8){fit();viewMode='auto';}
+    if(overviewScale()>=.32){fit();viewMode='auto';}
     else center(selection?.kind==='task'?selectionNode()!:activeNode()!,false);
   }
   function focusActive(){const target=activeNode();if(target){filter='all';search.value='';matchIndex=-1;highlight();onSelect({kind:target.kind,id:target.id});center(target);}}
@@ -245,14 +247,16 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       svg('circle',{cx:-115,cy:-69,r:11,class:'mission-task-status-dot'}),
       svg('path',{d:glyph[item.phase!],transform:'translate(-115 -69)',class:'mission-task-icon'}),
       caption(-96,-64,item.subtitle,'mission-task-status'),caption(123,-64,'','mission-task-relation'));
-    const titleBox=svg('foreignObject',{x:-124,y:-48,width:248,height:65});
+    const titleBox=svg('foreignObject',{class:'mission-task-heading',x:-124,y:-48,width:248,height:65});
     titleBox.append(node('div','mission-task-title',item.label));group.append(titleBox);
     const owner=svg('foreignObject',{x:-124,y:18,width:248,height:42}),info=node('div','mission-task-info');
     const person=node('div','mission-task-owner',item.owner);person.prepend(icon('persona'));
     info.append(person,node('div','mission-task-reason',item.reason));owner.append(info);group.append(owner);
+    const foot=svg('foreignObject',{class:'mission-task-foot',x:-105,y:68,width:230,height:23});
+    foot.append(node('div','mission-task-evidence',item.evidence));
     group.append(svg('path',{d:'M -124 62 H 124',class:'mission-task-rule'}),
       svg('path',{d:item.state==='accepted'?'M-124 73h11v11h-11z M-121 78l2 2 4-5':'M-124 74h11 M-124 78h11 M-124 82h7',class:'mission-check-icon'}),
-      caption(-105,82,short(item.evidence!,38),'mission-task-evidence'));
+      foot);
   }
   function toggleList(open:boolean){
     const wasOpen=!taskList.hidden;
@@ -270,11 +274,11 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   const emptyList=node('p','panel-hint');
   function buildTaskList(){
     const focus=taskList.contains(document.activeElement)?(document.activeElement as HTMLElement).dataset.task:undefined;
-    const rows=graph.filter(item=>item.kind==='task').map(item=>{
-      const row=node('button','mission-task-row'),words=node('span');
+    const rows=graph.filter(item=>item.kind==='task').map((item,index)=>{
+      const row=node('button','mission-task-row'),words=node('span','mission-row-label');
       row.type='button';row.dataset.task=item.id;row.dataset.phase=item.phase;
       words.append(node('strong','',item.label),node('small','',item.owner));
-      row.append(words,node('span','mission-row-state',item.subtitle),icon('locate'));
+      row.append(node('span','mission-row-index',String(index+1)),words,node('span','mission-row-state',item.subtitle),icon('locate'));
       row.onclick=()=>{
         onSelect({kind:'task',id:item.id});center(item);
         nodes.querySelector<SVGGElement>(`[data-task="${CSS.escape(item.id)}"]`)!.focus({preventScroll:true});
@@ -383,6 +387,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       }
       edges.append(path);
     }
+    let ordinal=0;
     for(const item of graph){
       const p=point(item),group=svg('g',{transform:`translate(${p.x} ${p.y})`,class:'mission-map-node'+(item.kind==='task'?' mission-task':''),tabindex:0,role:'button',
         'aria-label':[item.kind+': '+item.label,item.subtitle,item.owner,item.reason,item.evidence].filter(Boolean).join(' · '),'data-kind':item.kind,'data-state':item.state,'data-key':item.key});
@@ -390,7 +395,10 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       if(verified.has(item.id))group.dataset.verified=endpoints.has(item.id)?'direct':'upstream';
       if(entering?.has(item.id)&&item.kind==='task')group.classList.add('is-new');
       const title=svg('title');title.textContent=[item.label,item.subtitle,item.owner,item.reason,item.evidence].filter(Boolean).join('\n');group.append(title);
-      if(item.kind==='task')drawTask(item,group);
+      if(item.kind==='task'){
+        drawTask(item,group);
+        group.append(caption(0,30,String(++ordinal),'mission-task-index'));
+      }
       else{
         group.append(svg('circle',{r:item.width/2+10,fill:'transparent',class:'mission-node-hit'}));
         if(item.kind==='commander'){
@@ -588,8 +596,9 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     graph.forEach((item,index)=>{
       if(item.kind!=='task'||item.state!=='running')return;
       const worker=workers.get(taskLookup.get(item.id)!.worker!)!;
-      const current=activityLabel(worker),line=nodes.children[index].querySelector('.mission-task-evidence')!;
-      line.textContent=short(current,32);line.setAttribute('aria-label',current);
+      const line=nodes.children[index].querySelector<HTMLElement>('.mission-task-evidence')!,time=activityTime(worker);
+      if(line.dataset.time===time&&line.textContent===worker.activity)return;
+      line.dataset.time=time;line.textContent=worker.activity;line.title=time+worker.activity;
     });
     if(needsView)requestAnimationFrame(initialView);
 

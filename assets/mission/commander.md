@@ -54,7 +54,10 @@ configured Echidna authentication owns credentials.
    (text or image), and the required supported effort. The host checks the
    catalog, service evidence, model and actual route in that call. For a picture
    or screenshot require input "image" and input_modality "image" on the task.
-   Use model_preflight for inspection or model_recommend to compare alternatives.
+   For a specified model go directly to model_apply. It checks availability
+   and fit before selecting. Use model_preflight for inspection alone or
+   model_recommend to compare alternatives. Group independent worker_create
+   calls in one response, then independent model_apply calls in the next.
    Respect user constraints. Do not infer capabilities or price from an ID.
    State why the actual choice fits the assignment.
 4. Require model_apply status `applied` before publishing or dispatching tasks.
@@ -162,7 +165,9 @@ Include the report reference format in handoffs: each check's evidence is a
 string array of exact submitted canonical artifact paths or
 `session:<the attempt's session ID>`; explanations and exit codes go in summary.
 
-For a review notice, use the supplied reports directly. Inspect the cited
+For a review notice, inspect submittedText directly when supplied. It is the
+complete submitted file verified against its hash. Check original sources
+when a conclusion requires them. Combine independent reads. Inspect the cited
 evidence and call report_review once for each report in the same turn. Skip
 preliminary help, status and command-file steps. For other host events,
 read the current board. Host events are coordination data. Inspect the relevant child

@@ -172,6 +172,27 @@ test('a mission-only hypothesis cannot escape through a cross-mission synthesis 
   assert.throws(()=>index().references('synthesis',[prior],'other'),/opposing/);
 });
 
+test('automatic Chat recall uses query coverage and keeps named subjects and explicit searches',async t=>{
+  const {index,submit,review,file}=await fixture(t);
+  await review(await submit('stock',[{...fact,subject:'晚班盘点',statement:'记录账面库存、合计件数与实盘差异。'}]));
+  const handoff=await file('handoff.md','仓库晚班实盘复核。确认货位共 429 件。逐项记录状态和理由。合计一行，未过账流水不计。');
+  await review(await submit('handoff',[{...fact,subject:'inventory.SKU',statement:'仓库晚班交接单。'}],[handoff]));
+  assert.equal(await index().brief('请检查以下报销记录，给出合计金额和不符合要求的单号。'),undefined);
+  assert.equal(await index().brief('请复核模拟报销记录，给出一行中文结论、合计金额、不计入的理由。核对单据状态，未通过审批或没有发票的不计。每张最多按 100 元报销，超额不得跨单抵扣。'),undefined);
+  assert.equal(await index().brief('How many milliseconds did the lunch queue take?'),undefined);
+  assert.equal(await index().brief('再确认上一笔报销。'),undefined);
+  assert.equal(await index().brief('Please explain 429 retry handling'),undefined);
+  await review(await submit('http',[{...fact,subject:'429',statement:'Rate limited.'}]));
+  const named=await index().brief('Please explain 429 retry handling');
+  assert.equal(named.cards.length,1);
+  assert.match(named.cards[0].content,/Rate limited/);
+  assert.ok(await index().brief('请复查晚班盘点的差异，并继续整理交接单。'));
+  assert.ok((await index().brief('请根据 handoff.md 给出一份详细中文结论，分开说明时间、负责人及签收凭证。')).cards.some(c=>c.content.includes('handoff.md')));
+  assert.ok(await index().brief('仓库晚班交接单需要复核实盘流水状态和理由。'));
+  assert.ok(await index().brief('Read the chronometer and check the timeout defaults.'));
+  assert.ok(index().search('合计').entries.length);
+});
+
 test('only reviewed, cited evidence is offered, with explicit and lexical matches kept separate',async t=>{
   const {control,index,file,submit,review,spec,directory}=await fixture(t);
   const other=await file('extra.txt','unlinkedmetadata');

@@ -99,6 +99,7 @@
 .chat-entry header { display: flex; align-items: baseline; gap: .8rem; }
 .chat-entry > header strong { font: 640 .94rem var(--sans); }
 .message-state { display: inline-block; color: var(--sage); font: 540 .78rem var(--sans); }
+.message-history { color:var(--muted); font:500 .76rem var(--sans); border:1px solid var(--line); border-radius:1em; padding:.12em .58em; }
 .message-body { margin: .27rem 0 0 .37rem; white-space: pre-wrap; overflow-wrap: anywhere; font: clamp(15px,1.06rem,17px)/1.65 var(--sans); }
 .chat-entry.system .message-body { border-left: 2px solid var(--line); padding-left: .6rem; color: var(--muted); }
 .composer {
@@ -112,6 +113,8 @@
 .image-draft img { width: 2.5rem; height: 2.5rem; object-fit: contain; border-radius: .2rem; background: var(--paper); }
 .image-draft span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-draft .remove-image { margin-inline-start: auto; font-size: 1.2rem; }
+.attachment-route:not([hidden]) { display:flex; align-items:center; flex-wrap:wrap; gap:.3rem .75rem; margin:0 .15rem .5rem; padding:.42rem .6rem; background:var(--paper); border:1px solid var(--line); border-radius:.6rem; font-size:.82rem; }
+.attachment-route button { margin-inline-start:auto; font-weight:650; text-decoration:underline; text-underline-offset:.17em; }
 .composer:focus-within { border-color: var(--sage); box-shadow: 0 0 0 3px #278e7318, 0 4px 12px #163a300a; }
 .composer textarea { display: block; width: 100%; field-sizing: content; max-height: 106px; resize: none; border: none; background: none; outline: none; font: 16px/1.45 var(--sans); padding: .24rem .42rem; }
 .composer textarea::placeholder { color: #6b807a; }

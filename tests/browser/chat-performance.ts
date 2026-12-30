@@ -8,7 +8,7 @@ import {openDetails,screenshot,state,stateEndpoint,waitText} from './support.ts'
 export async function chatPerformanceChecks(workspace:Page,screenshots?:string) {
   const base=await state(workspace),page=await workspace.context().newPage(),errors:string[]=[],posts:string[]=[];
   page.on('pageerror',error=>errors.push(error.message));
-  const ids=['A','B','C','D','E'],session=(key:string)=>'chat-view-'+key;
+  const ids=['A','B','C','D','E','F','G','H','I'],session=(key:string)=>'chat-view-'+key;
   let active='A',revision=base.revision+100,listed=[...ids],failRead=false,interim:Partial<WorkspaceState>|undefined;
   const messages=new Map(ids.map(key=>[key,Array.from({length:key==='A'||key==='B'?1200:40},(_,index):Message=>({
     role:index%2?'assistant':'user',text:`## ${key} saved ${index}\n\nA **verified** paragraph with \`code\`.\n\n- First\n- Second`,
@@ -182,13 +182,13 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
 
     await select('A');await transcript().evaluate(log=>{(window as unknown as {oldest:Element}).oldest=log.firstElementChild!;});
     await select('B');await transcript().evaluate(log=>{(window as unknown as {retained:Element}).retained=log.firstElementChild!;});
-    await select('C');await select('D');await select('E');
+    for(const key of ids.slice(2))await select(key);
     const fourth=hold();await recent('B').click();await notice.waitFor();
     assert.equal(await transcript().evaluate(log=>log.firstElementChild===(window as unknown as {retained:Element}).retained),true);
     fourth();await ready('B');
     let showSaved!:(messages:Message[])=>void;
     savedPreview=new Promise(resolve=>{showSaved=resolve;});releases.push(()=>showSaved([]));
-    const evicted=hold();await recent('A').click();assert.ok(await notice.isHidden(),'the fifth view evicts the oldest of four retained Sessions');
+    const evicted=hold();await recent('A').click();assert.ok(await notice.isHidden(),'the ninth view evicts the oldest of eight retained Sessions');
     await transcript().locator('.loading-preview').filter({hasText:'Fixture A'}).waitFor();
     await page.locator('#message-text').fill('Written during cold restore');
     assert.ok(await page.getByRole('button',{name:'Send message',exact:true}).isDisabled());
@@ -219,6 +219,15 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     await page.locator('#image-file').setInputFiles({name:'field-note.png',mimeType:'image/png',buffer:png});
     const preview=page.locator('#conversation-content .image-draft img');
     await preview.waitFor();const source=await preview.getAttribute('src');
+    for(const route of ['disabled','unavailable'] as const){
+      interim={vision:{route,mode:'disabled',model:null}};revision++;await refresh();
+      await page.locator('#conversation-content .attachment-route').waitFor();
+      assert.ok(await submit.isDisabled());
+      await draft.press('Enter');assert.equal(controls.length,0);
+    }
+    interim={vision:{mode:'auto',route:'primary_direct',model:'fixture'}};revision++;await refresh();
+    await page.locator('#conversation-content .attachment-route').waitFor({state:'hidden'});
+    assert.ok(await submit.isEnabled());assert.equal(await preview.getAttribute('src'),source);
     interim={recovery:'resume'};revision++;await refresh();await bar.waitFor();
     await page.locator('#connection-status[data-state=recovery]').waitFor();
     await draft.press('Enter');assert.ok(await submit.isDisabled());
@@ -235,8 +244,10 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     assert.equal(await draft.inputValue(),'Keep this draft');
     assert.equal(await preview.getAttribute('src'),source);
     assert.ok(await preview.isVisible());
+    interim={vision:{mode:'auto',route:'secondary_tool',model:'fixture'}};revision++;await refresh();
+    await page.locator('#conversation-content .attachment-route').waitFor({state:'hidden'});
     assert.ok(await submit.isEnabled());
     assert.deepEqual(errors,[]);
-    console.log('Standalone Chat: retained Markdown, four-view eviction, drafts/scroll, truthful restore state, late reads, failure/retry, deletion and mobile navigation pass.');
+    console.log('Standalone Chat: retained Markdown, eight-view eviction, drafts/scroll, truthful restore state, late reads, failure/retry, deletion and mobile navigation pass.');
   } finally {for(const release of releases)release();await page.close();}
 }

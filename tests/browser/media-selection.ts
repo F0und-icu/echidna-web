@@ -203,6 +203,7 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
       });
       media.image_route='codex';
       doc.vision.primaryImage=true;doc.vision.route='disabled';doc.vision.mode='disabled';doc.vision.model=null;doc.vision.current=null;
+      if(doc.applied)doc.applied.vision={...doc.vision};
       fixture.revision++;
       await page.reload();
       await imageButton.locator('.composer-option-detail').filter({hasText:'Built-in'}).waitFor({state:'attached'});
@@ -225,6 +226,39 @@ export async function mediaSelectionChecks(workspace:Page,folder?:string) {
         await page.keyboard.press('Escape');
       }
       assert.equal(writes.length,beforeCodex);
+      await message.fill('Inspect this screenshot');
+      const png=await page.screenshot({clip:{x:0,y:0,width:2,height:2}});
+      await composer.locator('input[type=file]').setInputFiles({name:'note.png',mimeType:'image/png',buffer:png});
+      const send=composer.locator('button[type=submit]');
+      assert.ok(await send.isDisabled());
+      await composer.getByRole('button',{name:'Choose vision model'}).click();
+      await picker.getByRole('button',{name:'Use text model',exact:true}).waitFor();
+      await page.keyboard.press('Escape');
+      assert.equal(await message.inputValue(),'Inspect this screenshot');
+      if(entrance==='mission'){
+        const refresh=async()=>{
+          fixture.revision++;
+          const reply=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/missions');
+          await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+          await reply;
+        };
+        fixture.workers[0].ready=false;
+        doc.applied!.vision.route='primary_direct';
+        doc.queued=true;doc.update.status='queued';
+        await refresh();
+        const hint=composer.getByRole('button',{name:'Choose vision model'});
+        await hint.waitFor();
+        assert.ok(await send.isDisabled(),'queued Off takes effect before delivery');
+        doc.applied!.vision.route='disabled';doc.vision.route='primary_direct';doc.update.status='applying';
+        await refresh();await hint.waitFor({state:'hidden'});
+        assert.ok(await send.isEnabled(),'queued On permits the next image');
+        doc.queued=false;doc.pendingReopen=true;doc.update.status='pending_reopen';
+        await refresh();await hint.waitFor();
+        assert.ok(await send.isDisabled(),'a reopen-only change cannot enable the current Session');
+        assert.equal(await message.inputValue(),'Inspect this screenshot');
+      }
+      await composer.getByRole('button',{name:'Remove image'}).click();
+      assert.ok(await send.isEnabled());
       assert.deepEqual(errors,[]);
     }catch(error){await screenshot(page,folder,'media-automatic-'+entrance+'-failure.png');throw error;}
     finally {release();await page.close();}

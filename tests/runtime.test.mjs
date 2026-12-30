@@ -184,6 +184,32 @@ test('unknown, cross-role and terminal native observations fail instead of attac
   assert.deepEqual(row.responses,[]);assert.equal(row.detail_revision,0);
 });
 
+test('first observable output counts a tool separately from text and keeps a transport failure on the interrupted attempt',async t=>{
+  const {runtime,archive}=fake(t,'');await runtime.switch(null);
+  const record=row=>runtime.record({v:1,role:'primary',...row},'fixture');
+  runtime.turnCost={requests:0,deltas:0,firstDeltaMs:0};
+  for(const request_id of [1,2]){
+    await record({type:'sample',request_id,state:'started'});
+    await record({type:'model_request',request_id,phase:'prepared_for_send',model:'fixture-model',delivery:'full',truncated:false,
+      omitted:[],content:{instructions:'Read once.',input:[],text:null,previous_response_id:null}});
+    if(request_id===1){
+      await record({type:'model_response',request_id,kind:'response_error',category:'transport_error',text:'phase=send_or_headers'});
+      await record({type:'sample',request_id,state:'interrupted'});
+    }else{
+      await record({type:'model_response',request_id,kind:'response_status',status:200});
+      assert.equal(runtime.turnCost.firstOutput,undefined);
+      await record({type:'model_response',request_id,kind:'tool_call',call:{name:'read_file',call_id:'a',arguments:{}}});
+      await record({type:'model_response',request_id,kind:'reasoning_summary',starts_part:true,text:'Progress'});
+      await record({type:'sample',request_id,state:'completed'});
+    }
+  }
+  const failed=runtime.state().requests.find(r=>r.state==='interrupted');
+  assert.equal(archive.request('fixture',failed.id).responses[0].category,'transport_error');
+  assert.equal(runtime.turnCost.firstOutput.count,1);
+  assert.equal(runtime.turnCost.deltas,0);
+  assert.equal(runtime.turnCost.requests,2);
+});
+
 test('hosted image observations survive rejected samples without creating Tool calls or durable media',async t=>{
   const {runtime,archive}=fake(t,'');await runtime.switch(null);
   const record=row=>runtime.record({v:1,...row},'fixture');

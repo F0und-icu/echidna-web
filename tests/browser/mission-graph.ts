@@ -45,6 +45,13 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     await page.goto('/missions?mission='+mission.id);
     const map=page.locator('.mission-map'),detail=page.locator('.mission-detail');
     await map.locator('.mission-task[data-task=graph-ready]').waitFor();
+    await map.locator('.mission-canvas').press('m');
+    const restore=page.getByRole('button',{name:'Restore Task map',exact:true});
+    await restore.waitFor();
+    assert.ok(await restore.evaluate(button=>button===document.activeElement));
+    await restore.press('m');
+    await page.getByRole('button',{name:'Maximize Task map',exact:true}).press('m');
+    await restore.press('Escape');
     await page.getByRole('button',{name:'Maximize Task map',exact:true}).click();
     await page.getByRole('button',{name:'Fit map',exact:true}).click();
     assert.equal(await map.locator('select').count(),0,'graph controls use icon chips');
@@ -261,6 +268,12 @@ export async function missionGraphChecks(workspace:Page,screenshots?:string) {
     const live=map.locator('[data-task=graph-running].mission-task'),mounted=await live.elementHandle();
     worker.activity='Running checks';await refresh();
     await live.locator('.mission-task-evidence').filter({hasText:'Running checks'}).waitFor();
+    assert.ok(await live.evaluate(card=>{
+      const bounds=card.querySelector('.mission-task-card')!.getBoundingClientRect();
+      const activity=card.querySelector('.mission-task-evidence')!.getBoundingClientRect();
+      const title=card.querySelector('.mission-task-title')!.getBoundingClientRect();
+      return activity.top>=title.bottom-1&&activity.bottom<=bounds.bottom+1&&activity.left>=bounds.left-1&&activity.right<=bounds.right+1;
+    }),'the live activity fits below the title at overview zoom');
     assert.ok(await mounted!.evaluate(node=>node.isConnected),'activity updates do not recreate cards');
     await screenshot(page,screenshots,'mission-awaiting-decision.png');
     await live.press('Enter');

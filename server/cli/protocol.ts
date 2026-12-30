@@ -92,7 +92,7 @@ export function modelResponse(row:Record<string,unknown>):ModelResponse {
       return {kind,item_id:stringField(row,'item_id'),media_type:stringField(row,'media_type'),size_bytes:numberField(row,'size_bytes'),state:row.state};
     case 'response_error':{
       const category=stringField(row,'category');
-      if(category==='http_error'||category==='protocol_rejected'||category==='provider_rejected'||category==='omitted'){
+      if(category==='http_error'||category==='transport_error'||category==='protocol_rejected'||category==='provider_rejected'||category==='omitted'){
         return {kind,category,text:stringField(row,'text')};
       }
       throw new Error('Unsupported native response error category '+category+'.');

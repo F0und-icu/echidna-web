@@ -12,7 +12,7 @@ function fixture(t,legacy=false) {
   const project=realpathSync(mkdtempSync(join(tmpdir(),'echidna-history-'))),control=join(project,legacy?'.cyber-agent':'.echidna');
   mkdirSync(control);writeFileSync(join(control,'project.toml'),'fixture');writeFileSync(join(control,'research.jsonl'),'');
   const add=id=>{const dir=join(control,'sessions',id);mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'events.jsonl'),'initial\n');};
-  for(const id of ['one','two','three','four','five'])add(id);
+  for(const id of ['one','two','three','four','five','six','seven','eight','nine'])add(id);
   const binary=join(project,'cli'),config=join(project,'config.toml');writeFileSync(config,'');
   writeFileSync(binary,'#!'+process.execPath+'\n'+`
 const fs=require('node:fs');
@@ -56,14 +56,14 @@ test('exports changed in flight are not cached; failures stay visible and only t
   await f.cache.read('one',f.config);assert.equal(f.count(),6);
 });
 
-test('cache retains at most four Session projections and validates source paths even on a hit',async t=>{
+test('cache retains at most eight Session projections and validates source paths even on a hit',async t=>{
   const f=fixture(t);
-  for(const id of ['one','two','three','four'])await f.cache.read(id,f.config);
-  await f.cache.read('one',f.config);await f.cache.read('five',f.config);await f.cache.read('two',f.config);
-  assert.equal(f.count(),6,'the least recently viewed projection was evicted');
+  for(const id of ['one','two','three','four','five','six','seven','eight'])await f.cache.read(id,f.config);
+  await f.cache.read('one',f.config);await f.cache.read('nine',f.config);await f.cache.read('two',f.config);
+  assert.equal(f.count(),10,'the least recently viewed projection was evicted');
   const events=join(f.control,'sessions','two','events.jsonl');renameSync(events,events+'.real');symlinkSync(events+'.real',events);
   await assert.rejects(f.cache.read('two',f.config),/real directories and regular files/);
-  assert.equal(f.count(),6,'invalid paths never invoke the CLI or reuse a projection');
+  assert.equal(f.count(),10,'invalid paths never invoke the CLI or reuse a projection');
 });
 
 test('persisted transcript survives cache recreation without unrelated directory invalidation',async t=>{

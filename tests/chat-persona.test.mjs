@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {EventEmitter,once} from 'node:events';
 import {createServer} from 'node:http';
 import {json} from 'node:stream/consumers';
+import {setTimeout as delay} from 'node:timers/promises';
 import {mkdtemp,readFile,readdir,realpath,rm,stat,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
@@ -134,6 +135,22 @@ test('HTTP new Chat binds independent neutral sources while preserving models/ru
   assert.equal(await readFile(demo.config,'utf8'),startup);
 });
 
+test('a local context inspection keeps the one-request budget for the first Primary input',options,async t=>{
+  const {demo,bench,wait,wires,create}=await fixture(t,(_wire,n)=>[
+    {type:'response.output_text.delta',delta:'Primary reply'},
+    {type:'response.completed',response:{id:'single-'+n,usage:{input_tokens:200,output_tokens:2}}}
+  ]);
+  await writeFile(demo.config,await readFile(demo.config,'utf8')+'\n[runtime]\ntask_selection = true\nmodel_request_limit_per_turn = 1\n');
+  const {session}=await create();
+  await bench.send(session,' /context ');
+  await wait(()=>bench.runtime.ready);
+  assert.equal(wires.length,0);
+  await bench.send(session,'Reply once without using tools.');
+  await wait(()=>bench.runtime.ready);
+  assert.deepEqual(bench.state().requests.map(r=>r.role),['primary']);
+  assert.ok(bench.state().messages.some(m=>m.role==='assistant'&&m.text==='Primary reply'));
+});
+
 test('a read-only first task receives the persona exception and can finish on the unchanged bootstrap',options,async t=>{
   const {bench,wait,wires,create}=await fixture(t);
   const chat=await create(),persona=join(dirname(chat.source),'persona.md');
@@ -169,7 +186,8 @@ test('first-task fixture authors and checks persona, queues native reload, then 
   assert.equal(bench.runtime.ready,true);assert.equal(await readFile(persona,'utf8'),authored);
   const tool=bench.state().messages.find(row=>row.role==='tool'&&row.call_id==='fixture-author-persona'&&row.stage==='recorded');
   assert.equal(tool?.state,'succeeded');assert.match(tool.text,/queued/);
-  assert.equal(wires.length,3,'one selector plus two Primary fixture samples; check and reload add no model request');
+  assert.equal(wires.length,2,'two Primary samples. Empty selection, check and reload add no model request');
+  assert.ok(wires.every(wire=>wire.tools?.length));
   assert.ok(wires.filter(wire=>wire.tools?.length).every(wire=>wire.instructions.includes(original)&&!wire.instructions.includes(authored)));
   const appliedGuide=data((await bench.operatingGuide(chat.session)).text);
   assert.equal(appliedGuide.initialization.pending,false);assert.equal(appliedGuide.reload.status,'applied');
@@ -289,6 +307,45 @@ test('Agent-registered MCP servers appear in the same Chat, survive model change
     assert.deepEqual(restored.mcpServers(session).servers.find(row=>row.name==='personal'),personal);
     assert.equal(methods.length,6,'a fresh driver discovers the Session registration once');
   } finally {await restored.runtime.close();}
+});
+
+test('stopping a PTY read after the write keeps its receipt and the same Chat accepts the next input',options,async t=>{
+  let id,step=0;
+  const {bench,wait,create}=await fixture(t,(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const call=(name,args)=>({type:'response.output_item.done',item:{type:'function_call',call_id:name+'-'+n,name,arguments:JSON.stringify(args)}});
+    const response=()=>{
+      switch(++step){
+        case 1:case 4:return call('tool_search',{query:'start_pty input_pty'});
+        case 2:return call('start_pty',{argv:['/bin/sh','-c','read first; echo "ACK:$first"; read next; echo "NEXT:$next"']});
+        case 3:
+          id=JSON.parse(wire.input.findLast(item=>item.type==='function_call_output').output).output.pty_session_id;
+          return call('input_pty',{pty_session_id:id,input:'one\n',wait_ms:5000});
+        case 5:return call('input_pty',{pty_session_id:id,input:'two\n',wait_ms:2000});
+        default:return {type:'response.output_text.delta',delta:'Read both inputs.'};
+      }
+    };
+    return [response(),{type:'response.completed',response:{id:'pty-'+n,usage:{input_tokens:400,output_tokens:20}}}];
+  });
+  const {session}=await create();
+  await bench.send(session,'Read the first line in a persistent interpreter.');
+  const signal=AbortSignal.timeout(30000);
+  while(!bench.runtime.terminals.get(id)?.bytes.includes('ACK:one'))await delay(20,undefined,{signal});
+  await bench.stopTurn(session);
+  await wait(()=>bench.runtime.ready||!bench.runtime.active);
+  assert.equal(bench.runtime.lastTurn,'cancelled');
+  assert.equal(bench.runtime.ready,true);
+  assert.equal(step,3);
+  const writes=()=>bench.state().messages.filter(m=>m.role==='tool'&&m.name==='input_pty'&&m.stage==='recorded');
+  assert.equal(writes().length,1);
+  assert.match(writes()[0].text,/ACK:one/);
+  await bench.send(session,'Continue the same interpreter with the second line.');
+  await wait(()=>bench.runtime.ready);
+  assert.equal(bench.runtime.session,session);
+  assert.equal(bench.runtime.lastTurn,'completed');
+  assert.equal(writes().length,2);
+  assert.match(writes()[1].text,/NEXT:two/);
+  assert.equal(bench.runtime.activeProcesses,false);
 });
 
 test('neutral Chat exposes general tools and discovers background, terminal, output and artifact tools through native search',options,async t=>{

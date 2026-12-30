@@ -29,7 +29,7 @@ export async function knowledgeChecks(workspace:Page,folder?:string) {
       {from:'E-101',to:fact,relation:'derived_from'},
       {from:file,to:'H-822',relation:'supports'},{from:'E-101',to:'H-822',relation:'supports'},
       {from:fact,to:'Q-361',relation:'addresses'}],
-    cost:{requests:8,input:14783,output:720,usageReports:8,deltas:3,firstDeltaMs:4053,offered:5,selected:2,offeredBytes:510,selectedBytes:207}};
+    cost:{requests:8,input:14783,output:720,usageReports:8,deltas:3,firstDeltaMs:4053,firstOutputMs:6000,outputs:6,offered:5,selected:2,offeredBytes:510,selectedBytes:207}};
   let empty=true,blocked=false;
   await page.route('**/api/knowledge*',async route=>{
     const params=new URL(route.request().url()).searchParams,task=params.get('task');

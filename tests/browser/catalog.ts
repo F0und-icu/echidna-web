@@ -23,7 +23,7 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       const primary=doc.providers.find(p=>p.id===doc.provider)!;
       if(manual)delete primary.catalog;else primary.catalog=true;
       if(legacyEffort!==undefined)doc.current.effort=legacyEffort;
-      if(companion)doc.providers.push({id:'__proto__',model:'companion-only',effort:null,catalog:true},
+      if(companion)doc.providers.push({id:'__proto__',model:'catalog-image',effort:null,catalog:true},
         {id:longProvider,model:'vendor/enterprise-chat-v4-reasoning-preview',effort:null,manual:true});
       await route.fulfill({json:doc});
     });
@@ -34,7 +34,7 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       if(url.searchParams.get('refresh')==='true')refreshed.push(provider!);
       if(provider==='__proto__'){
         await companionWait;
-        await route.fulfill(companionWorks?{json:[{slug:'companion-only',display_name:'Companion model'}]}:{status:400,json:{error:'Offline companion catalog unavailable.'}});
+        await route.fulfill(companionWorks?{json:[{slug:'companion-only',display_name:'Companion model'},models[1]]}:{status:400,json:{error:'Offline companion catalog unavailable.'}});
       }
       else {
         assert.equal(provider,'primary');
@@ -83,6 +83,9 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       assert.equal(await search.inputValue(),'companion','the pending directory retains the active query');
       assert.equal(await picker.locator('.picker-models .picker-choice').count(),1);
       assert.ok(Math.abs((await providers.boundingBox())!.y-toolbar.y)<1,'a late catalog preserves the filtered toolbar position');
+      await search.fill('catalog-image');
+      assert.deepEqual(await picker.locator('.picker-models button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label'))),
+        ['catalog-image · primary','catalog-image · __proto__'],'the current connection wins over a matching preset on another connection');
       await search.fill('');
       const customPicker=await providers.evaluate(()=>CSS.supports('appearance','base-select'));
       const compactLabel=()=>providers.evaluate((el:HTMLSelectElement)=>{
@@ -112,7 +115,7 @@ export async function catalogChecks(workspace:Page,folder?:string) {
       }
       await providers.selectOption('__proto__');
       if(customPicker)assert.ok(await compactLabel(),'a short connection does not reserve space for a longer label');
-      assert.equal(await picker.locator('.picker-models button').count(),1);
+      assert.equal(await picker.locator('.picker-models button').count(),2);
       assert.ok(Math.abs((await providers.boundingBox())!.y-toolbar.y)<1,'narrowing results keeps the toolbar still');
       await providers.selectOption(longProvider);
       assert.equal(await providers.getAttribute('title'),longProvider);

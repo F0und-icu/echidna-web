@@ -50,7 +50,7 @@ export class HistoryCache {
 
   private keep(session:string,entry:{version:string;messages:Promise<Message[]>}) {
     this.entries.delete(session);this.entries.set(session,entry);
-    if(this.entries.size>4)this.entries.delete(this.entries.keys().next().value!);
+    if(this.entries.size>8)this.entries.delete(this.entries.keys().next().value!);
   }
 
   async read(session:string,config:string):Promise<Message[]> {

@@ -64,7 +64,9 @@ export class Runtime {
   readonly terminals = new TerminalFeed();
   mcp?:ReturnType<typeof mcpConnections>;
   private display = new TurnDisplay();
-  private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object;preparedAt?:number}>();
+  private samples = new Map<number, {id:string;session:string;role:string;summary?:object;reasoning?:object;preparedAt?:number;outputSeen?:boolean}>();
+  // A completed sample is observed before the corresponding durable usage.
+  private completedAudits = new Map<string,string>();
   turnCost?:TurnCost;
   private responses?: {id:string;session:string;events:ModelResponse[]};
   private runId = '';
@@ -94,6 +96,7 @@ export class Runtime {
   private hostSupported = false;
   supportsKnowledge = false;
   private mapSelectionSupported = false;
+  private autoContext = false;
   private appliedHostText?: string;
   private hostUpdate?: {text?:string;done:ReturnType<typeof deferred<void>>;result?:{status:'applied'|'rejected';message:string}};
   private restoring?: {session:string;binaryVersion:string;items:unknown[]|null;complete:boolean;version?:string};
@@ -236,6 +239,7 @@ export class Runtime {
       this.file = undefined;
       this.binding = 'needed';
       this.samples.clear();
+      this.completedAudits.clear();
       this.started = deferred<void>();
       this.running = running;
       this.runningSnapshot = snapshot;
@@ -344,6 +348,7 @@ export class Runtime {
   }
 
   private finishUnknownSamples() {
+    this.completedAudits.clear();
     for(const [requestId,sample] of this.samples){
       this.archive.sample(sample.session,sample.id,'unknown');
       this.samples.delete(requestId);
@@ -435,6 +440,7 @@ export class Runtime {
     this.releaseSupported = false;
     this.hostSupported = false;
     this.mapSelectionSupported = false;
+    this.autoContext = false;
     this.binding = 'unavailable';
     if (this.inheritAgent) this.bindConfiguration(this.session!, this.inheritAgent);
   }
@@ -466,6 +472,7 @@ export class Runtime {
       this.hostSupported = record.host_context === true;
       this.supportsKnowledge = record.shared_knowledge === true;
       this.mapSelectionSupported = record.map_task_selection === true;
+      this.autoContext = record.auto_context === true;
       if(this.commandMap?.isolation&&record.map_isolation!==this.commandMap.isolation)
         throw new Error('The CLI did not confirm the assigned context isolation.');
       this.effectiveScope = record.memory as 'agent' | 'project' | 'none';
@@ -535,9 +542,11 @@ export class Runtime {
         this.releaseSupported = false;
         this.hostSupported = false;
         this.mapSelectionSupported = false;
+        this.autoContext = false;
         this.appliedHostText = undefined;
         this.binding = 'needed';
         this.samples.clear();
+        this.completedAudits.clear();
         this.history.sessions.add(id);
         this.archive.session(id);
         break;
@@ -629,6 +638,11 @@ export class Runtime {
           this.samples.set(requestId,{id:this.archive.addRequest(this.session!,role,state,now()),session:this.session!,role});
         }else{
           const {sample}=this.observedSample(row);
+          if(state==='completed'&&row.audit_id!==undefined){
+            const audit=stringField(row,'audit_id');
+            if(this.completedAudits.has(audit))throw new Error('Repeated completed request audit.');
+            this.completedAudits.set(audit,sample.id);
+          }
           this.archive.sample(sample.session,sample.id,state);this.samples.delete(requestId);
         }
         break;
@@ -644,10 +658,20 @@ export class Runtime {
       }
       case 'model_response': {
         const {sample}=this.observedSample(row),event=modelResponse(row);
-        if(this.turnCost&&sample.preparedAt!==undefined&&(event.kind==='text_delta'||event.kind==='reasoning_delta')&&event.text) {
-          this.turnCost.firstDeltaMs+=Math.round(performance.now()-sample.preparedAt);
-          this.turnCost.deltas++;
-          delete sample.preparedAt;
+        if(this.turnCost&&sample.preparedAt!==undefined&&event.kind!=='response_status'&&event.kind!=='response_error'
+          &&(event.kind==='tool_call'||event.kind==='hosted_image'||event.text)) {
+          const elapsed=Math.round(performance.now()-sample.preparedAt);
+          if(!sample.outputSeen) {
+            const output=this.turnCost.firstOutput??={ms:0,count:0};
+            output.ms+=elapsed;
+            output.count++;
+            sample.outputSeen=true;
+          }
+          if(event.kind==='text_delta'||event.kind==='reasoning_delta'){
+            this.turnCost.firstDeltaMs+=elapsed;
+            this.turnCost.deltas++;
+            delete sample.preparedAt;
+          }
         }
         if(this.responses?.id!==sample.id)this.flushResponses();
         this.responses??={session:sample.session,id:sample.id,events:[]};
@@ -667,7 +691,9 @@ export class Runtime {
       }
       case 'usage': {
         const role = stringField(row, 'role');
-        this.archive.usage(this.session!, stringField(row, 'audit_id'), null, now(), role, tokenCounts(row.usage), this.running!.selections.get(role)?.model);
+        const audit=stringField(row,'audit_id');
+        this.archive.usage(this.session!,audit,this.completedAudits.get(audit)??null,now(),role,tokenCounts(row.usage),this.running!.selections.get(role)?.model);
+        this.completedAudits.delete(audit);
         break;
       }
       case 'media': {
@@ -811,7 +837,7 @@ export class Runtime {
       if(text.trimStart().startsWith('/model reload'))throw new BadRequest('Use the model picker to apply model settings in this workbench.');
       if(text.trimStart().startsWith('/session release'))throw new BadRequest('Use Session lifecycle commands to release this connection.');
       if(text.trimStart().startsWith('/host context'))throw new BadRequest('Host context is supplied by the workbench.');
-      if (normalized.includes('\r') || text === '/paste' || text==='/paste --task-selection' || (text.includes('\n') && text.split('\n').includes('/end'))) {
+      if (normalized.includes('\r') || text === '/paste' || text==='/paste --task-selection' || text==='/paste --auto-context' || (text.includes('\n') && text.split('\n').includes('/end'))) {
         throw new BadRequest('This message cannot be framed as one Echidna input.');
       }
       if (image && command) throw new BadRequest('Attach images to task messages. Send CLI commands separately.');
@@ -844,7 +870,9 @@ export class Runtime {
             throw new Conflict('Echidna did not confirm the image. Reopen the session before retrying.');
           }
         }
-        await this.writeInput(text, image?.name,taskSelection);
+        const auto=!command&&this.autoContext&&this.appliedHostText!==undefined&&this.appliedRuntime.task_selection&&!this.commandMap
+          &&text!=='/end'&&!this.display.messages.some(row=>row.role==='user'&&!nativeCommand(row.text));
+        await this.writeInput(text, image?.name,taskSelection,auto);
       } catch (error) {
         // EOF clears a possibly queued image before another user's message can consume it.
         if (mayHaveImage) await this.close();
@@ -853,12 +881,12 @@ export class Runtime {
     });
   }
 
-  private async writeInput(text: string, imageName?: string,taskSelection=false) {
+  private async writeInput(text: string, imageName?: string,taskSelection=false,auto=false) {
     let data = text + '\n';
-    if (taskSelection||text.includes('\n')) {
+    if (taskSelection||auto||text.includes('\n')) {
       this.paste = deferred<boolean>();
       try {
-        await this.write(taskSelection?'/paste --task-selection\n':'/paste\n');
+        await this.write(taskSelection?'/paste --task-selection\n':auto?'/paste --auto-context\n':'/paste\n');
         if (!await this.paste.promise) throw new Conflict('Echidna did not accept paste mode.');
       } finally { this.paste = undefined; }
       data += '/end\n';

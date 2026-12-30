@@ -33,7 +33,7 @@ import {MissionStore} from './store.js';
 import {KnowledgeIndex,contextMode,restricted,subjects} from './knowledge.js';
 import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
 import {controlCli,provision,writeContext} from './provision.js';
-import {assertAwaitingReport,clearMissingReport,discardSnapshots,metrics,queueMissingReport,queueReview,reportArtifact,resolveReview,retainedArtifact,reviewNotice,submittedReport,verifyReplacements,verifyReport} from './reports.js';
+import {assertAwaitingReport,clearMissingReport,discardSnapshots,metrics,queueMissingReport,queueReview,reportArtifact,resolveReview,retainedArtifact,reviewCopies,reviewNotice,submittedReport,verifyReplacements,verifyReport} from './reports.js';
 import {advanceSources,attemptPlan,checkPublication,decisionPoints,follow,missionContract,nextInstruction,planNotice,planningSignals,publishTask,queuePlan,resourceConflict,
   retirePlans,reviewImpact,routeDecision,verificationPaths,waitingDecision} from './planning.js';
 import type {Attachment} from '../http/image-upload.js';
@@ -316,6 +316,12 @@ export class MissionControl {
       if(worker.defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
       if(!message.trim()||nativeCommand(message))throw new BadRequest('Send attachments with a task message.');
       if(!this.connections.get(id)?.runtime.active)await this.open(worker);
+      if(attachment.kind==='image'){
+        const settings=await this.workerSettings(worker);
+        // Queued configuration applies before the next message. Reopen-only edits do not.
+        const {route}=(settings.queued?settings:settings.applied??settings).vision;
+        if(route==='disabled'||route==='unavailable')throw new Conflict('Enable image input for the next message before sending this attachment.');
+      }
       const directory=join(this.root,'uploads');await mkdir(directory,{recursive:true,mode:0o700});
       const path=join(directory,randomUUID()+extname(attachment.name));await copyFile(attachment.path,path,constants.COPYFILE_EXCL);await chmod(path,0o600);
       try {
@@ -945,7 +951,8 @@ export class MissionControl {
         const task=item?member(data.items,item,'task'):undefined;
         const mission=task?member(data.missions,task.mission,'mission'):
           worker.commander?data.missions.find(row=>row.state==='active'):undefined;
-        await connection.workbench.send(connection.runtime.session,message.text,message.attachment,async()=>{
+        const input=message.reviews?reviewNotice(data,message.reviews,await reviewCopies(data,message.reviews)):message.text;
+        await connection.workbench.send(connection.runtime.session,input,message.attachment,async()=>{
           if(task)await this.checkExecution(worker,connection,task);
           if(message.graph) {
             const state=connection.runtime.state();

@@ -49,6 +49,14 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
     move.replaceChildren();move.setAttribute('aria-describedby',moveHelp.id);move.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown ArrowLeft ArrowRight');
     move.onkeydown=event=>{if(!compact.matches&&!maximized)canvas.keyboard(event,window.id,'move');};
     const expand=control('mission-window-control','expand','Maximize '+window.title,()=>maximized===window.id?restore():maximize(window.id));
+    if(window.id==='map'){
+      expand.setAttribute('aria-keyshortcuts','M');
+      panel.addEventListener('keydown',event=>{
+        if(event.key.toLowerCase()!=='m'||event.repeat||event.ctrlKey||event.altKey||event.metaKey||event.isComposing)return;
+        if(event.target!==expand&&!(event.target as Element).closest('.mission-canvas'))return;
+        event.preventDefault();expand.click();
+      });
+    }
     const close=control('mission-window-control','close','Hide '+window.title,()=>setVisible(window.id,false));
     const body=node('div','mission-window-body');body.append(window.element);
     head.append(move,icon(window.icon),heading,expand,close);panel.append(head,body);grid.append(panel);
@@ -72,6 +80,7 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
       const expand=expanders.get(id)!,title=headers.get(id)!.textContent!;
       expand.title=(maximized===id?'Restore ':'Maximize ')+title;expand.setAttribute('aria-label',expand.title);
       expand.setAttribute('aria-pressed',String(maximized===id));expand.replaceChildren(icon(maximized===id?'restore':'expand'));
+      if(id==='map')expand.append(maximized===id?'Restore':'Maximize');
     }
     grid.dataset.visible=String([...panels.values()].filter(panel=>!panel.hidden).length);
     empty.hidden=maximized!==null||layout.visible.length>0;stage.hidden=!empty.hidden;

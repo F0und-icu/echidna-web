@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
-import {mkdtemp,readdir,readFile,realpath,rm,writeFile} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
+import {mkdir,mkdtemp,readdir,readFile,realpath,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
@@ -208,7 +208,7 @@ test('only cancellation of the last published route reopens its parent, and a dr
 test('a new review precedes planning, and uncertain planning inputs never change or replay',async t=>{
   const f=await acceptedIdea(t);
   await f.accept(f.rows);
-  f.idle('commander');await f.control.pump();
+  f.idle('commander');await f.control.queue(()=>f.control.pump());
   assert.equal(JSON.parse(f.deliveries[0].text.split('\n')[1]).reports[0].report,f.sort.id);
   await f.accept(f.sort);
   const bench=f.control.connections.get('commander').workbench,send=bench.send;
@@ -675,6 +675,40 @@ test('settled reports share a wake, retain evidence and drop only decisions made
   assert.equal(pending().length,0);
 });
 
+test('review delivery reads only complete verified cited worker text and acceptance still requires unchanged files',async t=>{
+  const f=await fixture(t);
+  const root=join(f.directory,'outputs');await mkdir(root);
+  const paths=['check.md','uncited.txt','big.csv','.private.txt','binary.txt','other.csv','more.csv','broken.md'].map(name=>join(root,name));
+  paths.push(join(f.directory,'outside.txt'));
+  const contents=['\uFEFFcount = 14','private','x'.repeat(4097),'hidden',Buffer.from([255]),'a'.repeat(4096),'b'.repeat(4096),'submitted','outside'];
+  await Promise.all(paths.map((path,i)=>writeFile(path,contents[i])));
+  f.control.store.update('fixture.report','Awaiting file verification',{},data=>{
+    data.workers.find(w=>w.id==='child').project=root;
+    data.missions.push({id:'m',state:'active',commander:'commander'});
+    data.items.push({id:'i',mission:'m',worker:'child',acceptance:['Count'],state:'awaiting_report'});
+    data.attempts.push({id:'a',worker:'child',item:'i',session:'child-session',inputStarted:true,state:'awaiting_report',ended:new Date().toISOString()});
+  });
+  const report=await f.command({action:'report.submit',attempt:'a',actor:'child',summary:'Summary',artifacts:paths,
+    limitations:[],checks:[{criterion:'Count',result:'passed',evidence:paths.filter((_,i)=>i!==1)}]});
+  await writeFile(paths[0],'changed');
+  await writeFile(report.artifacts[7].snapshot,'corrupt');
+  f.idle('child','commander');await f.control.queue(()=>f.control.pump());
+  const notice=JSON.parse(f.deliveries[0].text.split('\n')[1]);
+  assert.deepEqual(notice.reports[0].artifacts.flatMap(a=>a.submittedText?[a.submittedText]:[]),[contents[0],contents[5]]);
+  const copy=notice.reports[0].artifacts[0];
+  assert.equal(Buffer.byteLength(copy.submittedText),copy.bytes);
+  assert.equal(createHash('sha256').update(copy.submittedText).digest('hex'),copy.hash);
+  assert.ok(!f.control.store.read().inbox[0].text.includes('count = 14'),'the inbox holds references, not duplicate file contents');
+  await assert.rejects(f.command({action:'report.review',report:report.id,decision:'accepted',review:'Verified'}),/artifact changed/);
+  const broken=notice.reports[0].artifacts.find(a=>a.path===paths[7]);
+  assert.match(broken.copyError,/does not match/);
+  assert.equal(broken.submittedText,undefined);
+  assert.equal(f.control.store.read().inbox[0].state,'sent');
+  await writeFile(paths[0],contents[0]);
+  await assert.rejects(f.command({action:'report.review',report:report.id,decision:'accepted',review:'Verified'}),/does not match/);
+  await f.command({action:'report.review',report:report.id,decision:'returned',review:'Resubmit broken.md'});
+});
+
 test('a decision before delivery retires its exact review notice without touching unrelated messages',async t=>{
   const f=await fixture(t);
   f.control.store.update('fixture.review','One completed report',{},data=>{
@@ -715,6 +749,26 @@ test('a context recovery prompt holds queued work until explicit compaction fini
   runtime.recovery=undefined;
   await f.control.pump();
   assert.deepEqual(f.deliveries.map(row=>row.text),['/context','/compact','Keep this task.']);
+});
+
+test('a commander image must be usable at the next input boundary before it enters the inbox',async t=>{
+  const f=await fixture(t),path=join(f.directory,'draft.png');
+  await writeFile(path,'sample');
+  const attach=()=>f.control.sendAttachment('commander','commander-session','Read next.',{path,name:'draft.png',kind:'image'});
+  const c=f.control.connections.get('commander');
+  c.archive.assertReadable=id=>assert.equal(id,c.runtime.session);
+  const doc={queued:true,vision:{route:'disabled'},applied:{vision:{route:'primary_direct'}}};
+  c.workbench.composer=async()=>doc;
+  await assert.rejects(attach(),/image input/i);
+  doc.vision.route='unavailable';
+  await assert.rejects(attach(),/image input/i);
+  doc.queued=false;doc.pendingReopen=true;doc.applied.vision.route='disabled';doc.vision.route='primary_direct';
+  await assert.rejects(attach(),/image input/i);
+  assert.equal(f.control.store.read().inbox.length,0);
+  assert.equal(await readFile(path,'utf8'),'sample');
+  doc.queued=true;doc.pendingReopen=false;
+  await attach();
+  assert.equal(f.control.store.read().inbox.at(-1).state,'queued');
 });
 
 test('queued audio retains its filename extension and bytes until the commander input boundary',async t=>{

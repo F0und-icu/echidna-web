@@ -46,11 +46,11 @@ export class ChatSessions {
     return next;
   }
 
-  // Match the four retained browser views. Never evict work, live processes
+  // Match the eight retained browser views. Never evict work, live processes
   // or a Session whose recovery or configuration needs operator attention.
   private async makeRoom(target:Workbench|undefined,parkingIdle:boolean) {
     const idle=[...this.background].filter(chat=>chat!==target&&chat.chatStatus()==='done');
-    const excess=idle.length+(parkingIdle?1:0)-3;
+    const excess=idle.length+(parkingIdle?1:0)-7;
     for(let i=0;i<excess;i++){
       await idle[i].closeIdle('switch');
       this.background.delete(idle[i]);

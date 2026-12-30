@@ -107,7 +107,7 @@ export class CommandOutput {
       case reused: {
         const result = event.payload.result, output = result.output;
         if(event.event_type===outcome&&result.status==='succeeded'&&
-            ['start_pty','poll_pty','stop_pty'].includes(result.tool_name)){
+            ['start_pty','poll_pty','input_pty','stop_pty'].includes(result.tool_name)){
           if(event.stream_id!=='session:'+session)throw new BadRequest('PTY observation belongs to a different Session.');
           this.ptys.record(result.tool_name,output,event.payload.receipt.output_captures??[],event.occurred_at);
           return;

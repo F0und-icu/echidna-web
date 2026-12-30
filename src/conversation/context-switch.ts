@@ -28,7 +28,7 @@ export function contextSwitch(refresh:()=>Promise<void>,onError:(error:Error)=>v
     detail.textContent=queued?(change.taskSelection?'On next turn':'Off next turn'):enabled?'On':'Off';
     button.setAttribute('aria-description',detail.textContent);
     button.title=change.status!=='applied'?change.message:
-      'Select relevant history with a separate model request. Off continues the current task locally. Changes apply to this Session on the next turn.';
+      'On selects relevant context when available. A fresh Chat with no context to choose can start directly. Off continues locally. Changes apply on the next turn.';
     button.onclick=async()=>{
       saving=true;
       button.disabled=true;

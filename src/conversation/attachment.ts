@@ -1,4 +1,5 @@
 import {node} from '../dom.js';
+import type {VisionSelection} from '../../shared/composer.js';
 
 /** One attachment draft owner for Chat and Command Map. */
 export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|null;disabled:()=>boolean;audio:()=>boolean;changed:()=>void;error:(error:Error)=>void}) {
@@ -7,9 +8,23 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
   const input=form.querySelector<HTMLInputElement>('input[type=file]')??node('input');input.type='file';input.hidden=true;
   const button=form.querySelector<HTMLButtonElement>('.attach-image')??node('button','attach-image','＋');button.type='button';button.setAttribute('aria-label','Attach image or audio');button.title='Attach image or audio';
   const image=node('img'),audio=node('audio'),name=node('span'),remove=node('button','remove-image','×');
+  const hint=node('div','attachment-route'),reason=node('span'),chooseVision=node('button','','Choose vision model');
+  hint.hidden=true;hint.setAttribute('role','status');chooseVision.type='button';
+  chooseVision.onclick=()=>form.querySelector<HTMLButtonElement>('button[data-role=vision]')!.click();
+  hint.append(reason,chooseVision);
   image.alt='Attachment preview';audio.controls=true;audio.preload='metadata';remove.type='button';remove.setAttribute('aria-label','Remove image');
   image.onload=()=>{image.className='';};
-  draft.replaceChildren(image,audio,name,remove);draft.hidden=true;form.prepend(draft,input);
+  draft.replaceChildren(image,audio,name,remove);draft.hidden=true;form.prepend(draft,hint,input);
+  function needsVision(route:VisionSelection['route']|undefined,locked:boolean) {
+    const blocked=!draft.hidden&&!image.hidden&&(route==='disabled'||route==='unavailable');
+    hint.hidden=!blocked;
+    if(blocked){
+      const message=route==='disabled'?'Vision is off. Enable image input to send.':'Image input is unavailable with this model.';
+      if(reason.textContent!==message)reason.textContent=message;
+      chooseVision.disabled=locked;
+    }
+    return blocked;
+  }
   if(!button.parentElement)(form.querySelector('.composer-row,.mission-compose-input')??form).prepend(button);
   function render() {
     const key=options.key(),current=key?drafts.get(key):undefined;
@@ -45,5 +60,5 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
   form.ondragleave=event=>{if(!(event.relatedTarget instanceof Node&&form.contains(event.relatedTarget)))form.classList.remove('drag-image');};
   form.ondrop=event=>{form.classList.remove('drag-image');if(event.dataTransfer?.files.length){event.preventDefault();choose(event.dataTransfer.files);}};
   render();
-  return {render,clear,file:(key:string)=>drafts.get(key)?.file,dispose(){for(const key of drafts.keys())clear(key);}};
+  return {render,clear,needsVision,file:(key:string)=>drafts.get(key)?.file,dispose(){for(const key of drafts.keys())clear(key);}};
 }

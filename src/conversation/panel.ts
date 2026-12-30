@@ -125,7 +125,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     }
     if(next.session&&(next.source||!previewSession)) {
       views.delete(next.session);views.set(next.session,next);
-      while(views.size>4)views.delete(views.keys().next().value!);
+      while(views.size>8)views.delete(views.keys().next().value!);
     }
   }
   function visibility() {
@@ -207,7 +207,9 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     attachment.render();
     const mode=online&&previewSession===null&&state?.connected?state.recovery:undefined;
     recovery(mode,!input.disabled&&!!state?.ready,view.transcript);
-    send.disabled = previewSession!==null || input.disabled || saving || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value);
+    const blocked=attachment.needsVision(previewSession===null&&!mode?state?.vision?.route:undefined,input.disabled||saving);
+    send.disabled = previewSession!==null || input.disabled || saving || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value)
+      || blocked&&!/^\/capabilities(?:\s|$)/.test(input.value.trim());
     send.hidden=!!state?.turnInProgress&&state.connected&&!state.ready&&previewSession===null;
     stop.hidden=!send.hidden;
     stop.disabled=input.disabled;
