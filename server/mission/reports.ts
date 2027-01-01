@@ -68,7 +68,8 @@ export async function submittedReport(data:MissionData,input:Record<string,unkno
   const summary=text(input.summary,'a report summary'),paths=strings(input.artifacts,'artifact paths');
   const prefix=item.question?(['supported','excluded','inconclusive'] as const).find(value=>summary.startsWith('['+value+']')):undefined;
   const conclusion=input.conclusion==='refuted'?'excluded':input.conclusion??prefix;
-  if(conclusion!==undefined&&(!item.question||conclusion!=='supported'&&conclusion!=='excluded'&&conclusion!=='inconclusive'||prefix&&prefix!==conclusion))
+  if(conclusion!==undefined&&!item.question)throw new BadRequest('This is an ordinary task. Set conclusion to null or omit it.');
+  if(conclusion!==undefined&&(conclusion!=='supported'&&conclusion!=='excluded'&&conclusion!=='inconclusive'||prefix&&prefix!==conclusion))
     throw new BadRequest('Use a consistent supported, refuted or inconclusive conclusion for a proposition or question.');
   if(item.proposition&&!conclusion)throw new BadRequest('A proposition report requires its conclusion.');
 

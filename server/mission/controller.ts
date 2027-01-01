@@ -1173,7 +1173,7 @@ export class MissionControl {
     if(mission_criteria.some(criterion=>!mission.acceptance.includes(criterion)))throw new BadRequest('Use exact mission criteria for the planned contribution.');
     let replaces:WorkItem['replaces'];
     if(input.replaces!=null) {
-      const prior=member(data.items,input.replaces,'failed task');
+      const prior=member(data.items,input.replaces,'failed task ID in replaces (use null or omit it for new work)');
       if(prior.mission!==mission.id||prior.state!=='failed'||!prior.acceptance.every(c=>
         acceptance.includes(c)&&(!conditional_criteria.includes(c)||prior.conditional_criteria?.includes(c))))
         throw new Conflict('A replacement must cover every criterion of a failed task in this mission.');
