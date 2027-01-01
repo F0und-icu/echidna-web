@@ -22,6 +22,8 @@ export interface KnowledgeNode {
   revision:number;status:KnowledgeStatus;origins:KnowledgeOrigin[];
   condition?:string;disputed?:boolean;
   evidence:string[];criterion?:string;lesson?:{id:string;worker:string};limit?:string;
+  citations?:{criterion:string;path:string;hash:string;report:string;index:number}[];
+  conclusion?:Report['conclusion']; disposition?:WorkItem['stop']; verifiedBy?:string;
   artifact?:{report:string;index:number;bytes:number;hash:string;indexed:boolean};
 }
 export interface KnowledgeEdge {
@@ -47,8 +49,8 @@ export interface KnowledgeGraph {
   related?:{id:string;reasons:string[]}[];
   reasoning?:{steps:ReasoningStep[];paths:VerificationPath[]};
 }
-export interface ReasoningStep extends Pick<WorkItem,'id'|'title'|'objective'|'state'|'question'|'reframe'|'dependencies'|'decisions'|'stop'|'context_mode'|'blocker'> {
-  reports:(Pick<Report,'id'|'summary'|'conclusion'|'review'|'decision'> & {checks:Pick<Report['checks'][number],'criterion'|'result'>[]})[];
+export interface ReasoningStep extends Pick<WorkItem,'id'|'title'|'objective'|'state'|'question'|'reframe'|'dependencies'|'decisions'|'stop'|'context_mode'|'blocker'|'mission_criteria'|'replaces'|'supersededBy'|'closedBy'|'proposition'> {
+  reports:(Pick<Report,'id'|'summary'|'conclusion'|'review'|'reviewedBy'|'verifies'|'decision'> & {worker:string;session:string|null;checks:Pick<Report['checks'][number],'criterion'|'result'|'not_applicable'>[]})[];
   attempts:number;
   needsPlan:boolean;
 }

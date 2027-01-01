@@ -85,6 +85,8 @@ export function contextCapacity(refresh:()=>Promise<void>,onError:(cause:unknown
     element.dataset.level=ratio>=.95?'critical':report&&ratio*10000>=report.threshold?'high':'normal';
     element.style.setProperty('--portion',Math.min(100,ratio*100)+'%');
     label.textContent=working?'…':report?Math.floor(ratio*100)+'%':'—';
+    const pressure=report&&ratio*10000>=report.threshold&&ratio<1;
+    if(pressure)label.textContent+=' · Save progress';
     detail.hidden=scale.hidden=!report;
     if(!report) {
       balance.textContent='No input measured';
@@ -104,6 +106,7 @@ export function contextCapacity(refresh:()=>Promise<void>,onError:(cause:unknown
       row('Images / opaque items',fmt(report.images)+' / '+fmt(report.opaque));
       rows.append(node('small','','Local estimates only. Delivery overlaps the plan. Image cost is unknown.'));
     }
+    if(pressure)caption.textContent+=' · Save completed work before the next large input.';
     trigger.title=status.textContent+' · '+balance.textContent+' · Context capacity';
     trigger.setAttribute('aria-description',trigger.title);
   }

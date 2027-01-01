@@ -149,7 +149,7 @@ export async function checkTaskModel(ctx:ModelContext,settings:ComposerSettings,
   if(!live)throw new Conflict('No running child configuration was confirmed.');
   const image=item.input_modality==='image',direct=live.vision.route==='primary_direct';
   if(image&&!direct&&live.vision.route!=='secondary_tool')
-    throw new Conflict('Image input is '+live.vision.route+'. Call model_apply with input "image" before publishing.');
+    throw new Conflict('Image input is '+live.vision.route+' for this child Session. Call model_apply with input "image" before publishing.');
   if(applied) {
     const providers=configTable(parseConfig(applied.bytes).providers);
     for(const id of image&&!direct?[live.provider,live.vision.provider!]:[live.provider]) {

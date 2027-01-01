@@ -570,7 +570,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       if(report){graph.push({key:key('report',report.id),kind:'report',id:report.id,x:x+197,y:y+4,label:'Report',subtitle:label(report.decision),state:report.decision,width:46,height:62});links.push({from:key('task',task.id),to:key('report',report.id),kind:'report',active:false});}
     }
     for(const [depth,taken] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count:taken.size,x:258+depth*laneGap});
-    graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.state==='completed'?'Mission complete':label(status),state:status,width:128,height:146},
+    graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.unmet_criteria?.length?'Closed with unmet criteria':mission.state==='completed'?'Mission complete':label(status),state:status,width:128,height:146},
       {key:key('memory',commander.id),kind:'memory',id:commander.id,x:100,y:365,label:'Command memory',subtitle:data.lessons.filter(lesson=>lesson.worker===commander.id).length+' sourced lessons',state:'ready',width:54,height:52});
     links.push({from:key('commander',commander.id),to:key('memory',commander.id),kind:'memory',active:false});
     // Conversation events need no new SVG tree or restarted route animations.

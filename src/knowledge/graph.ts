@@ -9,7 +9,13 @@ export function mark(entry:KnowledgeNode) {
   return glyph;
 }
 export function label(entry:KnowledgeNode) {return entry.lesson?'Lesson':readable(entry.kind);}
-export function displayStatus(entry:KnowledgeNode) {return entry.disputed?'disputed':entry.status;}
+export function displayStatus(entry:KnowledgeNode) {
+  if(entry.disposition?.kind==='blocked')return 'blocked';
+  if(entry.conclusion==='excluded')return 'refuted';
+  if(entry.disposition?.kind==='excluded')return 'excluded';
+  if(entry.verifiedBy)return 'verified';
+  return entry.disputed?'disputed':entry.conclusion??entry.status;
+}
 export function statusLabel(entry:KnowledgeNode) {return readable(displayStatus(entry));}
 export function badge(entry:KnowledgeNode) {
   const value=node('span','kg-state',statusLabel(entry));

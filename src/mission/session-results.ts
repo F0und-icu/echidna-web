@@ -17,6 +17,7 @@ export function renderSessionResults(target:HTMLElement,state:MissionSnapshot,wo
     head.append(node('h3','',mission.title),node('span','mission-badge','Final answer'));
     renderMarkdown(body,mission.report!);
     card.append(head,body);target.append(card);
+    if(mission.unmet_criteria?.length)card.append(node('h4','','Unmet criteria'),...mission.unmet_criteria.map(c=>node('p','',c)));
   }
   for(const report of [...reports].reverse()){
     const attempt=attempts.find(a=>a.id===report.attempt)!,task=state.items.find(t=>t.id===attempt.item)!;
@@ -26,7 +27,7 @@ export function renderSessionResults(target:HTMLElement,state:MissionSnapshot,wo
     const time=node('time','mission-result-time',new Date(report.submitted).toLocaleString());time.dateTime=report.submitted;
     const summary=node('div','mission-prose markdown-body');renderMarkdown(summary,report.summary);
     const checks=node('ul','mission-result-checks');
-    for(const check of report.checks){const row=node('li');row.dataset.state=check.result;row.append(node('span','',check.result==='passed'?'✓':check.result==='failed'?'×':'○'),node('span','',check.criterion),node('small','',check.result.replaceAll('_',' ')));checks.append(row);}
+    for(const check of report.checks){const row=node('li');row.dataset.state=check.result;row.append(node('span','',check.result==='passed'?'✓':check.result==='failed'?'×':'○'),node('span','',check.criterion),node('small','',check.not_applicable?'Not applicable · '+check.not_applicable:check.result.replaceAll('_',' ')));checks.append(row);}
     card.append(head,time,summary,checks);
     if(report.review){const review=node('div','mission-result-review');review.append(node('strong','','Review'));renderMarkdown(review.appendChild(node('div','mission-prose markdown-body')),report.review);card.append(review);}
     if(report.limitations.length){card.append(node('h4','','Limitations'));const limits=node('ul');for(const text of report.limitations)limits.append(node('li','',text));card.append(limits);}

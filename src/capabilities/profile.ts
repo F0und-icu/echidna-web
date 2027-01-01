@@ -92,7 +92,7 @@ function model(el:HTMLElement,{data:d}:Model){
   const common:[string,unknown,unknown][]=[],localOnly:[string,unknown][]=[],catalogOnly:[string,unknown][]=[];
   for(const [label,local,catalog] of [
     ['Text input',configured?.text_input,declared?.input_modalities?.includes('text')],
-    ['Image input',configured?.image_input,declared?.input_modalities?.includes('image')],
+    ['Model accepts images',configured?.image_input,declared?.input_modalities?.includes('image')],
     ['Audio input',null,declared?.input_modalities?.includes('audio')],
     ['Context window',configured?.context_window,declared?.context_window],
     ['Maximum context',null,declared?.max_context_window],

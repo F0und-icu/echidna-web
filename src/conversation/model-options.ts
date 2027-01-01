@@ -306,7 +306,7 @@ export function modelOptions(root: HTMLElement, doc: ComposerSettings, role: Mod
   }
   const description = vision.route === 'primary_direct' ? 'Images use the text model · ' + vision.model
     : vision.route === 'secondary_tool' ? 'Images use the dedicated model · ' + vision.model
-    : vision.route === 'disabled' ? 'Image input is off.' : vision.providers.length?'Choose a dedicated vision model below.':'No configured provider can receive images.';
+    : vision.route === 'disabled' ? 'Image input is off for this Session.' : vision.providers.length?'Choose a dedicated vision model below.':'No configured provider can receive images.';
   let link:HTMLElement;
   if(onConfigure){
     const button=node('button','picker-config-link','Configure an image-capable provider');button.type='button';

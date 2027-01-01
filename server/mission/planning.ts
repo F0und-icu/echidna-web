@@ -28,9 +28,35 @@ export function routeDecision(raw:unknown):RouteDecision|undefined {
   return {reports:strings(value.reports,'decision report IDs'),reason:text(value.reason,'a route decision reason'),time:new Date().toISOString()};
 }
 
+export function closedBranch(item:WorkItem) {
+  return !!(item.closedBy||item.supersededBy||item.stop?.kind==='blocked'||item.proposition&&item.stop?.kind==='excluded');
+}
+
+// Dependencies always predate their consumers. Retire only work that has never
+// started. A delivered wake or an attempt needs an explicit disposition.
+export function closeDependents(data:MissionData,sources:string[]) {
+  const closed=new Set(sources);
+  for(const item of data.items) {
+    const parent=item.dependencies.find(id=>closed.has(id));
+    if(!parent||sources.includes(item.id))continue;
+    closed.add(item.id);
+    if(item.state==='cancelled')continue;
+    if(item.state!=='queued'||data.attempts.some(a=>a.item===item.id))
+      throw new Conflict('Resolve downstream work before closing its dependency: '+item.id);
+    for(const message of data.inbox)if(message.graph?.item===item.id&&!message.graph.outcome&&message.state!=='cancelled') {
+      if(message.state!=='queued')throw new Conflict('Settle the downstream graph wake first: '+item.id);
+      message.state='cancelled';message.cancelReason='Dependency closed: '+parent;message.graph.outcome='unclaimed';
+    }
+    item.state='cancelled';item.closedBy=parent;item.blocker=null;
+  }
+}
+
 export function checkPublication(data:MissionData,item:WorkItem,decision:RouteDecision|undefined) {
   if(member(data.missions,item.mission,'mission').state==='completed')throw new Conflict('This mission is complete.');
+  if(closedBranch(item))throw new Conflict('This task is closed. Record a new task if its conditions change.');
   const questions=item.dependencies.filter(id=>member(data.items,id,'dependency').question);
+  if(item.dependencies.some(id=>closedBranch(member(data.items,id,'dependency'))))
+    throw new Conflict('A dependency is closed. Plan a new route if the conditions change.');
   if(decision&&!questions.length) {
     throw new BadRequest('Only tasks with direct exploration dependencies take a decision. Publish different routes separately.');
   }
@@ -73,7 +99,7 @@ export function missionContract({goal,limits,acceptance}:Mission) {
   return {goal,limits,criteria:acceptance};
 }
 
-export const nextInstruction='Use task_advance to extend a check or test a different explanation with reframe=true. For a conflict compare both sides with synthesis. For repeated or inconclusive work change the check, consider independent context, or name the blocker. Publish tasks with stop=null. To close a side branch use tasks=null and stop (excluded, resolved or blocked). Preserve the user goal, permissions and criteria. When verified, call mission_finish alone with the final answer and exact report mappings. Yield after dispatch, finish, or name the blocker.';
+export const nextInstruction='Use task_advance to extend a check or test a different explanation with reframe=true. For a conflict compare both sides with synthesis. For repeated or inconclusive work change the check, consider independent context, or name the blocker. Publish tasks with stop=null. To close a side branch use tasks=null and stop (excluded, resolved or blocked with a reopen_condition). Preserve the user goal, permissions and criteria. When verified, call mission_finish alone with the final answer and exact report mappings. Yield after dispatch, finish, or name the blocker.';
 
 // Prior results are observations. Only the commander chooses whether to change direction.
 export function planningSignals(data:MissionData,item:WorkItem,report:Report) {
@@ -156,17 +182,19 @@ export function reasoningMap(data:MissionData,mission:string) {
   const points=decisionPoints(data);
   const steps=new Map<string,ReasoningStep>();
   for(const item of data.items)if(item.mission===mission) {
-    const {id,title,objective,state,question,reframe,dependencies,decisions,stop,context_mode,blocker}=item;
-    steps.set(id,{id,title,objective,state,question,reframe,dependencies,decisions,stop,context_mode,blocker,
+    const {id,title,objective,state,question,reframe,dependencies,decisions,stop,context_mode,blocker,replaces,supersededBy,closedBy,mission_criteria,proposition}=item;
+    steps.set(id,{id,title,objective,state,question,reframe,dependencies,decisions,stop,context_mode,blocker,replaces,supersededBy,closedBy,mission_criteria,proposition,
       reports:[],attempts:0,needsPlan:points.has(id)});
   }
-  const owners=new Map<string,ReasoningStep>();
+  const owners=new Map<string,{step:ReasoningStep;worker:string;session:string|null}>();
   for(const attempt of data.attempts) {
     const step=steps.get(attempt.item);
-    if(step){step.attempts++;owners.set(attempt.id,step);}
+    if(step){step.attempts++;owners.set(attempt.id,{step,worker:attempt.worker,session:attempt.session});}
   }
-  for(const {id,attempt,summary,conclusion,review,decision,checks} of data.reports) {
-    owners.get(attempt)?.reports.push({id,summary,conclusion,review,decision,checks:checks.map(({criterion,result})=>({criterion,result}))});
+  for(const {id,attempt,summary,conclusion,review,reviewedBy,verifies,decision,checks} of data.reports) {
+    const owner=owners.get(attempt);
+    if(owner)owner.step.reports.push({id,summary,conclusion,review,reviewedBy,verifies,decision,worker:owner.worker,session:owner.session,
+      checks:checks.map(({criterion,result,not_applicable})=>({criterion,result,not_applicable}))});
   }
   return {steps:[...steps.values()],paths:verificationPaths(data,mission)};
 }

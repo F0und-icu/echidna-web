@@ -42,6 +42,7 @@ export function subjects(value:unknown) {
   if(names.length>12)throw new BadRequest('Declare up to 12 task subjects.');
   return [...new Set(names.map(name=>field(name,'A task subject',128)))];
 }
+export const specificSubject=(name:string)=>/^(?:(?:component|pattern):\S+|pv:\S+@\S+)$/.test(name);
 export function contextMode(value:unknown):ContextMode {
   if(value===undefined)return 'shared';
   if(value==='shared'||value==='evidence_only'||value==='independent'||value==='synthesis')return value;
@@ -58,6 +59,7 @@ export function contributions(value:unknown,checks:Report['checks']):Contributio
       throw new BadRequest('Use fact, observation, hypothesis or question. Evidence comes from report checks.');
     const check=checks.find(row=>row.criterion===criterion);
     if(!check)throw new BadRequest('Knowledge must cite an exact report criterion.');
+    if(check.not_applicable)throw new BadRequest('A skipped conditional check cannot establish a knowledge entry.');
     if(kind==='fact'&&!check.evidence.some(path=>!path.startsWith('session:')))
       throw new BadRequest('A fact requires a retained artifact. Use observation for a Session-only result.');
     const subject=field(entry.subject,'A knowledge subject',128),statement=field(entry.statement,'A knowledge statement',480);
@@ -151,18 +153,19 @@ export class KnowledgeIndex {
     const attempts=new Map(data.attempts.map(row=>[row.id,row]));
     const reportFiles=new Map<string,Map<string,string>>();
     const conclusions=new Map<string,string[]>(),questions=new Map<string,KnowledgeNode>();
-    for(const item of data.items)if(item.question&&item.dispatched) {
+    for(const item of data.items)if(item.question&&item.dispatched||item.stop?.kind==='blocked') {
       const id=identity('question',item.id);
       const origin={mission:item.mission,task:item.id,worker:item.plannedBy??'Task brief',time:item.created};
-      const node=this.add({id,kind:'question',subject:item.subjects?.[0]??item.title,statement:item.question,
-        revision:1,status:'open',origins:[origin],evidence:[]});
+      const node=this.add({id,kind:'question',subject:item.subjects?.find(specificSubject)??item.subjects?.[0]??item.title,statement:item.question??item.objective,
+        version:item.proposition?.version,condition:item.proposition?.boundary,criterion:item.proposition?.check,disposition:item.stop,
+        revision:1,status:item.stop?'resolved':'open',origins:[origin],evidence:[]});
       questions.set(item.id,node);
     }
     for(const report of data.reports) {
       const a=attempts.get(report.attempt)!,item=this.items.get(a.item)!;
       const origin:KnowledgeOrigin={mission:item.mission,task:item.id,worker:a.worker,report:report.id,time:report.submitted};
       const accepted=report.decision==='accepted';
-      const references=new Set(report.checks.flatMap(check=>check.evidence));
+      const references=new Set(report.checks.filter(check=>!check.not_applicable).flatMap(check=>check.evidence));
       const files=new Map<string,string>();
       for(const [index,artifact] of report.artifacts.entries()) {
         const {hash,bytes,path}=artifact;
@@ -182,18 +185,35 @@ export class KnowledgeIndex {
         return id;
       });
       reportFiles.set(report.id,files);
+      const originals=new Map(report.artifacts.map((artifact,index)=>[artifact.path,{path:basename(artifact.path),hash:artifact.hash,index}]));
+      const citations=report.checks.filter(c=>!c.not_applicable).flatMap(check=>[...new Set(check.evidence)].flatMap(path=>{
+        const original=originals.get(path);
+        return original?[{criterion:check.criterion,report:report.id,...original}]:[];
+      }));
+      const question=questions.get(item.id);
+      if(accepted&&question&&report.conclusion) {
+        question.conclusion=report.conclusion;
+        question.origins.push(origin);
+        if(report.conclusion!=='inconclusive')question.status='resolved';
+        if(item.proposition) {
+          question.citations=citations.filter(c=>c.criterion===item.proposition!.check);
+          question.evidence=[...new Set(question.citations.map(c=>files.get(report.artifacts[c.index]!.path)!))];
+        }
+      }
       const entries:Contribution[]=report.knowledge?.length?report.knowledge:[
         {kind:'observation',subject:item.subjects?.[0]??item.title,statement:report.summary,criterion:''}
       ];
       const ids:string[]=[];
       for(const [index,entry] of entries.entries()) {
         const {kind,subject,version,statement,criterion,supersedes,condition,relation}=entry;
-        const checks=criterion?report.checks.filter(c=>c.criterion===criterion):report.checks;
+        const checks=report.checks.filter(c=>!c.not_applicable&&(!criterion||c.criterion===criterion));
+        const skipped=report.checks.length>0&&!checks.length;
         const evidence=[...new Set(checks.flatMap(c=>c.evidence.flatMap(ref=>files.has(ref)?[files.get(ref)!]:[])))];
+        const entryCitations=criterion?citations.filter(c=>c.criterion===criterion):citations;
         const prior=supersedes?this.nodes.get(supersedes):undefined;
         const id=identity(kind,report.id,index);
         this.add({id,kind,subject,version,statement,condition,criterion:criterion||undefined,revision:(prior?.revision??0)+1,
-          origins:[origin],evidence,status:report.decision==='accepted'?approved[kind]:report.decision},undefined,!!report.knowledge?.length);
+          origins:[origin],evidence,...(entryCitations.length?{citations:entryCitations}:{}),status:report.decision==='accepted'?(skipped?'unverified':approved[kind]):report.decision},undefined,!!report.knowledge?.length);
         ids.push(id);
         for(const from of evidence)this.edges.push({from,to:id,relation:'supports'});
         if(accepted&&prior) {
@@ -204,14 +224,22 @@ export class KnowledgeIndex {
           this.edges.push({from:id,to:relation.target,relation:relation.kind});
           if(relation.kind==='invalidates')this.nodes.get(relation.target)!.status='invalidated';
         }
-        const question=questions.get(item.id);
-        if(accepted&&question) {
-          if(report.conclusion==='supported'||report.conclusion==='excluded')question.status='resolved';
+        if(accepted&&question&&!skipped) {
           this.edges.push({from:id,to:question.id,relation:'addresses'});
         }
         for(const from of inputs)this.edges.push({from,to:id,relation:'derived_from'});
       }
       if(accepted)conclusions.set(report.id,ids);
+    }
+    for(const report of data.reports)if(report.verifies&&report.decision==='accepted') {
+      const target=data.reports.find(r=>r.id===report.verifies)!;
+      const question=questions.get(attempts.get(target.attempt)!.item)!;
+      const stop=this.items.get(attempts.get(report.attempt)!.item)!.stop?.kind;
+      if(question.disposition?.kind==='blocked'||question.disposition?.kind==='excluded'||stop==='blocked'||stop==='excluded')continue;
+      question.verifiedBy=report.id;
+      const sources=reportFiles.get(report.id)!;
+      const files=report.checks.filter(c=>c.result==='passed'&&c.criterion===question.criterion).flatMap(c=>c.evidence);
+      for(const path of new Set(files))if(sources.has(path))this.edges.push({from:sources.get(path)!,to:question.id,relation:'supports'});
     }
     for(const lesson of data.lessons) {
       const cited=conclusions.get(lesson.report)!;
@@ -253,7 +281,7 @@ export class KnowledgeIndex {
       const target=entry.supersedes??entry.relation?.target;
       if(!target)continue;
       const prior=this.nodes.get(target);
-      if(!prior||!prior.criterion||!current(prior)||prior.origins[0].mission!==mission||seen.has(target))
+      if(!prior||!prior.criterion||!prior.origins[0].report||!current(prior)||prior.origins[0].mission!==mission||seen.has(target))
         throw new Conflict('Choose a current reviewed entry in this mission.');
       if(entry.supersedes||entry.relation?.kind==='invalidates') {
         if(entry.supersedes&&prior.kind!==entry.kind||key(prior.subject)!==key(entry.subject)||prior.version!==entry.version)
@@ -373,8 +401,15 @@ export class KnowledgeIndex {
       .map(row=>row.node);
   }
   search(query:unknown) {
-    const entries=this.ranked(field(query,'A project search',256)).slice(0,6).map(n=>({
+    const term=field(query,'A project search',256);
+    // A qualified subject is an exact lookup, including the closure record.
+    // Closure metadata is returned on request and never injected as a new finding.
+    const nodes=specificSubject(term)?[...this.bySubject.get(key(term))??[]].map(id=>this.nodes.get(id)!)
+      .filter(n=>reusable(n)||n.kind==='question'&&(n.conclusion||n.disposition))
+      .sort((a,b)=>Number(b.kind==='question')-Number(a.kind==='question')||b.origins.at(-1)!.time.localeCompare(a.origins.at(-1)!.time)):this.ranked(term);
+    const entries=nodes.slice(0,6).map(n=>({
       id:n.id,subject:clip(n.subject,128),kind:n.kind,version:n.version,condition:n.condition,status:n.status,
+      conclusion:n.conclusion,disposition:n.disposition,criterion:n.criterion,verifiedBy:n.verifiedBy,
       statement:clip(n.statement,480),evidence:n.evidence.slice(0,3),disputed:n.disputed,limit:n.limit&&clip(n.limit,128)
     }));
     return {entries};

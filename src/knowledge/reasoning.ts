@@ -33,9 +33,11 @@ export function reasoningMap(graph:KnowledgeGraph,initial:string,selected:(step:
   canvas.append(list,footer);deck.append(canvas,details);panel.append(toolbar,deck);
   const groups=[
     {name:'All routes',rows:steps},
-    {name:'Open decisions',rows:steps.filter(s=>s.needsPlan||s.stop?.kind==='blocked'||blocked(s)||
+    {name:'Open decisions',rows:steps.filter(s=>s.needsPlan||blocked(s)||
       ['review','awaiting_report','failed','unknown'].includes(s.state))},
     {name:'Verified path',rows:steps.filter(s=>verified.has(s.id))},
+    {name:'Excluded',rows:steps.filter(s=>s.stop?.kind==='excluded'||s.reports.some(r=>r.decision==='accepted'&&r.conclusion==='excluded'))},
+    {name:'Blocked',rows:steps.filter(s=>s.stop?.kind==='blocked')},
   ];
   const cards=new Map<string,HTMLButtonElement>(),tabs:HTMLButtonElement[]=[];
   const links=(step:ReasoningStep)=>step.reframe?step.reframe.reports.map(r=>owners.get(r)!):step.dependencies;
@@ -47,7 +49,9 @@ export function reasoningMap(graph:KnowledgeGraph,initial:string,selected:(step:
     top.append(node('span','kg-kicker','Step '+byId.get(step.id)!.number),node('small','kg-version',readable(mode)));
     head.append(top,node('h3','',step.title),node('p','kg-statement',step.objective));
     head.append(node('p','kg-note',boundary[mode]));
-    if(step.question)head.append(node('h4','kg-kicker','Question'),node('p','',step.question));
+    if(step.question)head.append(node('h4','kg-kicker',step.proposition?'Proposition':'Question'),node('p','',step.question));
+    if(step.proposition)head.append(node('small','kg-version',step.proposition.version),node('p','kg-note',step.proposition.boundary),
+      node('h4','kg-kicker','Deciding check'),node('p','',step.proposition.check));
     const parents=links(step);
     if(parents.length) {
       const trail=node('div','rm-parents');
@@ -66,15 +70,23 @@ export function reasoningMap(graph:KnowledgeGraph,initial:string,selected:(step:
       head.append(node('h4','kg-kicker',step.reframe?'Change of direction':'Route decision'),node('p','',change.reason));
     if(step.blocker)head.append(node('h4','kg-kicker','Blocker'),node('p','',step.blocker));
     if(step.stop)head.append(node('h4','kg-kicker',readable(step.stop.kind)),node('p','',step.stop.reason));
+    if(step.stop?.reopen_condition)head.append(node('h4','kg-kicker','Reopen condition'),node('p','',step.stop.reopen_condition));
     details.replaceChildren(head);
     const records=graph.nodes.filter(n=>n.origins.some(o=>o.task===step.id));
+    if(step.mission_criteria?.length)head.append(node('h4','kg-kicker','Planned mission criteria'),...step.mission_criteria.map(c=>node('p','',c)));
+    if(step.supersededBy)head.append(node('p','kg-note','Superseded by accepted task '+step.supersededBy));
+    if(step.closedBy)head.append(node('p','kg-note','Closed with dependency '+step.closedBy));
+    if(step.replaces)head.append(node('p','kg-note','Replaces failed task '+step.replaces.item));
     for(const report of step.reports) {
       const group=node('div','kg-record'),status=node('div','kg-line');
       status.append(node('h4','kg-kicker',report.conclusion?readable(report.conclusion):'Report'),node('span','kg-state',readable(report.decision)));
       group.append(status,node('p','kg-statement',report.summary));
+      group.append(node('p','kg-note','Submitted by '+report.worker+(report.session?' · Session '+report.session:'')+
+        (report.reviewedBy?' · Reviewed by '+report.reviewedBy:'')));
+      if(report.verifies)group.append(node('p','kg-note','Independently verifies report '+report.verifies));
       for(const check of report.checks) {
         const row=node('div','rm-check');
-        row.append(node('span','',check.criterion),node('small','',readable(check.result)));group.append(row);
+        row.append(node('span','',check.criterion),node('small','',check.not_applicable??readable(check.result)));group.append(row);
       }
       if(report.review)group.append(node('h4','kg-kicker','Review'),node('p','',report.review));
       details.append(group);

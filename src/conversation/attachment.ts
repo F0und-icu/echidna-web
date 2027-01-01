@@ -19,7 +19,7 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
     const blocked=!draft.hidden&&!image.hidden&&(route==='disabled'||route==='unavailable');
     hint.hidden=!blocked;
     if(blocked){
-      const message=route==='disabled'?'Vision is off. Enable image input to send.':'Image input is unavailable with this model.';
+      const message=route==='disabled'?'Vision is off for this Session. Enable image input here to send this attachment.':'Image input is unavailable with this model.';
       if(reason.textContent!==message)reason.textContent=message;
       chooseVision.disabled=locked;
     }

@@ -149,9 +149,10 @@ export function setupKnowledge(root:HTMLElement) {
     byKind(undefined);kinds.forEach(byKind);
     if(layer!==undefined)legend.append(action('L'+layer,()=>{layer=undefined;render();},'close'));
     const term=search.value.trim().toLowerCase();
+    const taskSubjects=new Map(graph.tasks.map(task=>[task.id,task.subjects]));
     const matches=rows.filter(entry=>(!kind||entry.kind===kind)&&(!status.value||displayStatus(entry)===status.value)&&
       (layer===undefined||layerMatches(entry,layer))&&(!term||[entry.subject,entry.id,entry.statement,entry.version,entry.criterion,entry.condition,entry.limit,
-        entry.artifact?.hash,...entry.origins.map(o=>o.worker)].join(' ').toLowerCase().includes(term)));
+        entry.artifact?.hash,entry.conclusion,...entry.origins.flatMap(o=>[o.worker,...taskSubjects.get(o.task)??[]])].join(' ').toLowerCase().includes(term)));
     if(!matches.length) {
       const none=!!related&&!related.size;
       const panel=none?empty('No explicit link found','No shared subject, input or dependency was declared. Other relationships may still exist.'):

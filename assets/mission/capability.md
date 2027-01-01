@@ -43,9 +43,20 @@ Actions and fields (strings unless indicated):
   The commander may set `task_selection: true` for an individual task when
   identifying related history needs an extra model request. Omit for local
   continuation. This choice applies to the assignment only.
+  A `proposition` has four strings: `statement`, `version`, `boundary` and `check`.
+  Name its deciding acceptance criterion verbatim in `check` and supply at least one
+  specific subject such as `component:csv-reader`, `pattern:date-format` or `pv:orders@2027-01`.
+  A proposition report supplies its `conclusion`: `supported`, `refuted` or `inconclusive`.
+  An accepted refutation closes that proposition. Final evidence for a supported proposition
+  cites the separate accepted report that verifies it under the same criterion.
   Optional `question` marks an exploration whose answer determines a route.
   Give the alternatives, comparison, evidence and stopping point. List exact
   canonical artifact paths separately in inputs for versioned dependency checks.
+  For read-only files whose version matters, list their absolute paths in `file_inputs`. The host records their SHA-256 when planning, verifies it before delivery and review, and checks it again for final citations. Ordinary `inputs` still accept descriptions and output paths from pending dependencies.
+  Use `mission_criteria` for the exact mission criteria this task is intended to support.
+  List any criteria that depend on an explicit condition in `conditional_criteria`.
+  For an explicitly identified replacement, `replaces` takes the failed task ID.
+  Acceptance retires that item only if its failed attempt is still current and the replacement covers its criteria.
   Optional integer `checkpoint_seconds` (1–2147483) requests a single reminder
   if no work result has arrived by that time after the attempt starts.
 - `task.advance` (commander or operator). After review, give `mission`,
@@ -55,8 +66,9 @@ Actions and fields (strings unless indicated):
   publishes the entire next level in one operation. Use one call per distinct
   evidence set. Repeat with new findings. For an existing draft use the usual
   publication command instead. To end a branch, replace tasks with `stop`
-  set to `excluded`, `resolved` or `blocked`. Give the missing input for a
-  blocker. Advance again when it arrives. Use mission.finish directly when
+  set to `excluded`, `resolved` or `blocked`. Both the native tool and the CLI accept
+  `"stop":null` or omission when publishing, and `"tasks":null` or omission when stopping.
+  For a blocked branch, include `reopen_condition` alongside `reason`. It can remain closed at mission finish and cannot supply final evidence. Use mission.finish directly when
   the accepted reports verify all criteria. No extra step count is required.
 - `task.publish`: items (nonempty array of exact pooled task IDs). Validate and
   publish the batch together. The host wakes eligible idle workers only when
@@ -175,7 +187,7 @@ Actions and fields (strings unless indicated):
   publication. A blocked child saves progress, asks one concrete question and
   ends its turn in plain text. It keeps the same attempt and exclusive resources.
 - `task.resolve`: item, outcome (`failed` or `cancelled`), reason. Explicitly
-  resolve an unknown or abandoned attempt after inspecting its actual effects.
+  resolve an unknown or abandoned attempt after inspecting its actual effects. For a terminal boundary use outcome `blocked` with a reason and `reopen_condition`. Use `task.block` for a temporary hold.
 - `report.submit`: attempt, summary, artifacts (absolute file paths), limitations
   (strings), checks (array of {criterion,result,evidence}). Use the exact task
   criterion exactly once; result is `passed`, `failed` or `not_run`. Each
@@ -184,20 +196,35 @@ Actions and fields (strings unless indicated):
   For example: `{"criterion":"Exact task criterion","result":"passed","evidence":["/absolute/result.json","session:actual-session-id"]}`.
   Put explanations and observed tool exit codes in summary, not in evidence;
   objects, prose, Blob IDs and file URIs are not accepted references.
-  Host captures artifact hashes.
+  A conditional check whose declared condition is false uses `not_run`, a `not_applicable`
+  reason and evidence of that condition. An ordinary unperformed check remains open.
+  For a literal UTF-8 check, add `"assertions":[{"path":"/absolute/result.txt","contains":"rows=14"}]`
+  to the check and cite that file. The host checks the literal against the captured bytes.
+  Acceptance verifies the live and retained SHA-256 of every submitted artifact and each pinned dependency input.
+  A device assertion applies to the time sampled. For example, capture a read-only Android build
+  property with `adb -s SERIAL shell getprop ro.build.version.sdk` into a timestamped artifact.
+  Cite its path and assert the expected SDK value. Obtain a new sample for a later state check.
   On a question prefix summary with `[supported]`, `[excluded]` or
   `[inconclusive]`. A properly evidenced exclusion can pass a diagnostic check.
   Keep failed and unperformed checks explicit.
 - `report.review`: report, decision (`accepted` or `returned`), review. Commander
-  or operator only. Verify the criteria and artifacts before acceptance. A
+  or operator only. Supply the full ID or a unique UUID prefix of at least eight characters. Verify the criteria and artifacts before acceptance. A
   returned task can receive another attempt; retain its prior report.
+  To record independent confirmation, set `verifies` on the acceptance of an existing review report.
+  Supply the exact supported report ID. The host checks the same mission, independent context,
+  separate worker, Session and recorded primary provider connection, a pinned original and
+  a separately cited review artifact for the same deciding criterion.
+  Cite the supported report and its independent review together under the relevant final criterion.
 - `mission.finish`: mission, report (final report text). Every task must have
   been accepted or explicitly cancelled. Include `verification`, an array of
   {criterion,reports}, mapping each exact mission criterion to accepted report
   IDs from this mission. Explain the substantive verification in the report.
   Settle any unanswered exploration, or cite it directly when it verifies a
-  diagnostic goal. Resolve blockers first. An explicitly excluded branch is
-  outside the verified path.
+  diagnostic goal. In a mission using propositions, each verified criterion requires
+  a supported proposition and its independent review together. If an excluded or
+  blocked branch leaves a criterion unfulfilled, put its exact name in
+  `unmet_criteria` and explain it in the final report. Use `verification: []` if
+  none were achieved. The closure records unmet criteria separately from evidence.
   Cite the current version for each referenced file. For every accepted task
   that checked a superseded input, cite a recheck that directly depends on
   that task and the replacement producer. Give the recheck the exact file
@@ -447,7 +474,10 @@ mission links. Use evidence_only to check originals in a fresh Session,
 independent for an unprimed interpretation or synthesis to compare findings.
 These choices are independent of task_selection. Continuations keep the
 attempt's context mode. A new Session cannot inherit another terminal.
-The commander can call knowledge_search with mission and query, then attach
+Before planning a proposition, search its exact qualified subject with knowledge_search.
+This returns versioned findings and closure records, including the deciding
+check, reason and reopen condition where recorded. Choose an approved finding or
+original to attach as evidence. For other queries search reviewed material, then attach
 up to six knowledge_refs by ID. Evidence Only accepts original IDs. Independent
 accepts no prior references. In synthesis, opposing findings count toward
 the same six-card budget. Narrow the references if both sides cannot fit.

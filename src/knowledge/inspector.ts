@@ -19,6 +19,15 @@ export function inspector(data:KnowledgeGraph,entry:KnowledgeNode,all:Map<string
   if(entry.version)body.append(node('small','kg-version','Version '+entry.version));
   if(entry.disputed)body.append(node('p','kg-dispute','Disputed · Compare the linked findings and their conditions.'));
   if(!entry.artifact)body.append(node('p','kg-statement',entry.statement));
+  if(entry.conclusion)body.append(node('p','kg-note','Reviewed conclusion · '+entry.conclusion));
+  if(entry.disposition)body.append(node('p','kg-note',entry.disposition.reason));
+  if(entry.disposition?.reopen_condition)body.append(node('p','kg-note','Reopen when · '+entry.disposition.reopen_condition));
+  if(entry.verifiedBy)body.append(node('p','kg-note','Independent report · '+entry.verifiedBy));
+  for(const citation of entry.citations??[]) {
+    const link=node('a','kg-download',citation.path);
+    link.href='/api/missions/artifact?'+new URLSearchParams({report:citation.report,index:String(citation.index)});
+    body.append(node('p','kg-note',citation.criterion),link,node('code','kg-hash','SHA-256 '+citation.hash));
+  }
   if(entry.condition)body.append(node('p','kg-note','Applies when · '+entry.condition));
   if(entry.lesson)body.append(node('p','kg-note','Saved to '+entry.lesson.worker+' · '+(entry.status==='reviewed'?'Reviewed by '+entry.origins[0].worker:'Review unconfirmed · excluded from retrieval')));
   if(entry.limit)body.append(node('p','kg-note','Limits · '+entry.limit));

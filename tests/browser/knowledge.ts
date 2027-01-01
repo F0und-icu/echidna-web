@@ -36,7 +36,7 @@ export async function knowledgeChecks(workspace:Page,folder?:string) {
     if(params.get('after')==='1')return route.fulfill({status:204});
     if(params.get('view')==='reasoning') {
       assert.equal(params.get('mission'),'sdk');
-      const report={id:'r0',summary:'Configuration input is unchanged.',decision:'accepted' as const,review:'Checked the input trace.',
+      const report={id:'r0',worker:origin.worker,session:'review-session',summary:'Configuration input is unchanged.',decision:'accepted' as const,review:'Checked the input trace.',
         checks:[{criterion:'Compare input',result:'passed'}]};
       const step={id:'import',title:'Test the import layer',state:'accepted' as const,objective:'Compare the imported numbers.',
         question:'Does import round seconds?',needsPlan:false,dependencies:[],blocker:null,attempts:1,reports:[report]};

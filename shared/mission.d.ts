@@ -7,6 +7,7 @@ export interface Mission {
   limits?:string;
   id:string; title:string; goal:string; acceptance:string[]; state:'active' | 'paused' | 'completed';
   commander:string; parallelism:number; created:string; report:string | null; reportSession?:string; verification:{criterion:string;reports:string[]}[];
+  unmet_criteria?:string[];
 }
 export interface Worker {
   id:string; name:string; purpose:string; commander:boolean; project:string; definition:string; config:string;
@@ -15,17 +16,19 @@ export interface Worker {
   sessionScopes?:Record<string,{mission:string;isolation?:'independent'|'evidence_only'}>;
 }
 export interface WorkItem {
-  subjects?:string[];
+  subjects?:string[]; conditional_criteria?:string[]; mission_criteria?:string[];
   context_mode?:ContextMode;
   knowledge_refs?:string[];
-  reframe?:RouteDecision;
+  reframe?:RouteDecision; replaces?:{item:string;attempt:string|null}; supersededBy?:string; closedBy?:string;
   plannedBy?:'commander'|'operator';
   input_modality?:'text'|'image'; min_context?:number; task_selection?:boolean;
   id:string; mission:string; title:string; objective:string; inputs:string[]; acceptance:string[];
+  inputPins?:{path:string;hash:string;declaredPath?:string}[];
   dependencies:string[]; resources:string[]; worker:string|null; eligibleWorkers?:string[];
   state:WorkState; dispatched:boolean; blocker:string|null; created:string;
+  proposition?:{statement:string;version:string;boundary:string;check:string};
   question?:string; decisions?:RouteDecision[]; checkpointSeconds?:number;
-  stop?:{kind:'excluded'|'resolved'|'blocked';reason:string;time:string};
+  stop?:{kind:'excluded'|'resolved'|'blocked';reason:string;time:string;reopen_condition?:string};
 }
 export interface RouteDecision {reports:string[];reason:string;time:string}
 export interface ToolObservation {name:string;call:string;status:string;time:string}
@@ -44,10 +47,11 @@ export interface AttemptConfiguration {time:string;revision:string;path:string;m
 export interface Evidence {path:string; hash:string; bytes:number; snapshot:string; indexTerms?:string[]}
 export interface Report {
   knowledge?:Contribution[];
-  id:string; attempt:string; summary:string; checks:{criterion:string; result:string; evidence:string[]}[];
+  id:string; attempt:string; summary:string; checks:{criterion:string; result:string; evidence:string[]; not_applicable?:string; assertions?:{path:string;contains:string}[]}[];
   artifacts:Evidence[]; limitations:string[]; submitted:string; decision:'pending' | 'accepted' | 'returned';
-  review:string | null;
+  review:string | null; reviewedBy?:string; verifies?:string;
   conclusion?:'supported'|'excluded'|'inconclusive';
+  screenshotWarning?:boolean;
 }
 export interface Lesson {
   author?:'operator'|'commander';

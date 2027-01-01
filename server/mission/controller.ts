@@ -30,18 +30,18 @@ import {BadRequest,Conflict,errorMessage} from '../errors.js';
 import {Workbench} from '../workbench.js';
 import {TaskLedger} from '../storage/task-usage.js';
 import {MissionStore} from './store.js';
-import {KnowledgeIndex,contextMode,restricted,subjects} from './knowledge.js';
+import {KnowledgeIndex,contextMode,restricted,specificSubject,subjects} from './knowledge.js';
 import {boolean,identifier,member,object,optionalText,strings,text} from './input.js';
 import {controlCli,provision,writeContext} from './provision.js';
-import {assertAwaitingReport,clearMissingReport,discardSnapshots,metrics,queueMissingReport,queueReview,reportArtifact,resolveReview,retainedArtifact,reviewCopies,reviewNotice,submittedReport,verifyReplacements,verifyReport} from './reports.js';
-import {advanceSources,attemptPlan,checkPublication,decisionPoints,follow,missionContract,nextInstruction,planNotice,planningSignals,publishTask,queuePlan,resourceConflict,
+import {assertAwaitingReport,clearMissingReport,discardSnapshots,metrics,queueMissingReport,queueReview,reportArtifact,resolveReview,retainedArtifact,reviewCopies,reviewNotice,reviewTarget,submittedReport,finishVerification,independentVerification,filePin,verifyPins,verifyReport} from './reports.js';
+import {advanceSources,attemptPlan,checkPublication,closedBranch,closeDependents,decisionPoints,follow,missionContract,nextInstruction,planNotice,planningSignals,publishTask,queuePlan,resourceConflict,
   retirePlans,reviewImpact,routeDecision,verificationPaths,waitingDecision} from './planning.js';
 import type {Attachment} from '../http/image-upload.js';
 import type {TaskVision} from '../../shared/composer.js';
 import {checkTaskModel,currentModel,matchesChoice,selectModels,taskRequirements} from './model-selection.js';
 
 // Thrown only inside the beforeInput callback. No task bytes have been sent.
-class ModelBlocked extends Conflict {}
+class AssignmentBlocked extends Conflict {}
 
 type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
   claimWake?:{message:string;session:string;baselineAudits:string[];messageStart:number}};
@@ -58,7 +58,7 @@ function rotateForTask(worker:Worker,item:WorkItem) {
 function assignment(item:WorkItem) {
   if(!restricted(item.context_mode))return item;
   // The reason for a change of direction belongs on the commander's map.
-  const {decisions,reframe,...task}=item;
+  const {decisions,reframe,replaces,...task}=item;
   return task;
 }
 const messagePriority=(message:InboxMessage)=>nativeControls.has(message.text.trim())?0:message.kind==='operator'?1:
@@ -585,9 +585,11 @@ export class MissionControl {
   }
   private async checkExecution(worker:Worker,connection:Connection,item:WorkItem) {
     const {runtime}=connection;
-    try {await checkTaskModel(this.modelContext(worker),await this.workerSettings(worker),item,
+    try {
+      if(item.inputPins)await verifyPins(item.inputPins);
+      await checkTaskModel(this.modelContext(worker),await this.workerSettings(worker),item,
       {path:runtime.capabilityConfig,bytes:runtime.appliedConfiguration.bytes});}
-    catch(cause){throw new ModelBlocked('Task was not sent. '+errorMessage(cause),{cause});}
+    catch(cause){throw new AssignmentBlocked('Task was not sent. '+errorMessage(cause),{cause});}
   }
   private async configure(worker:Worker,selection:Record<string,unknown>,initial=false,taskVision?:TaskVision) {
     const current=await this.settings(worker.id),file=this.file(worker);
@@ -686,7 +688,7 @@ export class MissionControl {
     if(connection.claimWake&&((runtime.ready&&runtime.lastTurn!==null)||!runtime.active)) {
       const message=member(this.store.read().inbox,connection.claimWake.message,'message');
       delete connection.claimWake;
-      this.endWake(message,'The child ended or disconnected before claiming its graph task. Inspect its Session, then publish explicitly.');
+      this.endWake(message,'No task_claim receipt. The child ended or disconnected before claiming its graph task. Text announcing a call does not grant an attempt. Inspect its Session, then publish explicitly.');
     }
     const attempt=this.store.read().attempts.findLast(a=>a.worker===id&&live(a));
     if(attempt&&attempt.state!=='unknown'&&attempt.session&&attempt.inputStarted&&attempt.ended===null) {
@@ -982,7 +984,7 @@ export class MissionControl {
         });
         if(message.attachment)await rm(message.attachment.path);
       } catch(error) {
-        if(error instanceof ModelBlocked) {
+        if(error instanceof AssignmentBlocked) {
           const item=message.graph?.item??attempt!.item;
           this.update(message.graph?'graph.wake.cancelled':'message.cancelled',error.message,{worker:message.worker,item},next=>{
             Object.assign(member(next.inbox,message.id,'message'),{state:'cancelled',cancelReason:error.message});
@@ -1073,7 +1075,7 @@ export class MissionControl {
         });
       },item.task_selection,{contract,knowledge:()=>this.knowledge().forTask(item.id,item.task_selection)});
     } catch(error) {
-      if(error instanceof ModelBlocked) {
+      if(error instanceof AssignmentBlocked) {
         this.update('attempt.failed',error.message,{mission:item.mission,item:item.id,worker:worker.id},data=>{
           Object.assign(member(data.attempts,id,'attempt'),{state:'failed',ended:now(),error:error.message});
           Object.assign(member(data.items,item.id,'task'),{state:'failed',blocker:error.message});
@@ -1094,7 +1096,7 @@ export class MissionControl {
     if(worker.commander)throw new Conflict('Only a child Session can claim graph work.');
     const connection=this.connections.get(worker.id),wake=connection?.claimWake;
     if(!connection||!wake||!connection.runtime.active||connection.runtime.ready||!connection.runtime.turnInProgress||connection.runtime.session!==wake.session) {
-      throw new Conflict('Claim once from the active graph wake turn; do not start another input or claim from an idle Session.');
+      throw new Conflict('Claim once from the active graph wake turn. Explicit assignments and continuations already contain an attempt ID.');
     }
     const data=this.store.read(),message=member(data.inbox,wake.message,'message');
     const native=input.native_session!==undefined;
@@ -1151,20 +1153,56 @@ export class MissionControl {
     if(eligibleWorkers?.length===0)throw new BadRequest('A pooled task needs at least one eligible child.');
     const workers=(eligibleWorkers??[input.worker]).map(id=>member(data.workers,id,'worker'));
     if(mission.state==='completed'||workers.some(worker=>worker.commander))throw new BadRequest('Choose an unfinished mission and execution children.');
-    for(const id of dependencies)if(member(data.items,id,'dependency').mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
+    for(const id of dependencies) {
+      const parent=member(data.items,id,'dependency');
+      if(parent.mission!==mission.id)throw new BadRequest('Dependencies must belong to the same mission.');
+      if(closedBranch(parent))throw new Conflict('A dependency is closed: '+id+'. Use a new route if conditions change.');
+    }
     const acceptance=strings(input.acceptance,'task criteria');
     if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Task criteria must be nonempty and distinct.');
-    const question=optionalText(input.question,'a question that changes the next action'),checkpointSeconds=input.checkpoint_seconds;
+    const conditional_criteria=input.conditional_criteria==null?[]:strings(input.conditional_criteria,'conditional criteria');
+    if(conditional_criteria.some(criterion=>!acceptance.includes(criterion)))throw new BadRequest('Conditional criteria must be exact task acceptance criteria.');
+    const mission_criteria=input.mission_criteria==null?[]:strings(input.mission_criteria,'mission criteria');
+    if(mission_criteria.some(criterion=>!mission.acceptance.includes(criterion)))throw new BadRequest('Use exact mission criteria for the planned contribution.');
+    let replaces:WorkItem['replaces'];
+    if(input.replaces!=null) {
+      const prior=member(data.items,input.replaces,'failed task');
+      if(prior.mission!==mission.id||prior.state!=='failed'||!prior.acceptance.every(c=>
+        acceptance.includes(c)&&(!conditional_criteria.includes(c)||prior.conditional_criteria?.includes(c))))
+        throw new Conflict('A replacement must cover every criterion of a failed task in this mission.');
+      replaces={item:prior.id,attempt:data.attempts.findLast(a=>a.item===prior.id)?.id??null};
+    }
+    let question=input.question==null?undefined:text(input.question,'a question that changes the next action');
+    const names=input.subjects===undefined?undefined:subjects(input.subjects);
+    let proposition:WorkItem['proposition'];
+    if(input.proposition!=null) {
+      if(question)throw new BadRequest('Use proposition.statement or question for one work item.');
+      const claim=object(input.proposition);
+      if(!names?.some(specificSubject))throw new BadRequest('Give the proposition a component:<id>, pattern:<name> or pv:<target>@<version> subject.');
+      question=text(claim.statement,'a falsifiable statement');
+      proposition={statement:question,version:text(claim.version,'the subject version'),boundary:text(claim.boundary,'the applicable conditions'),check:text(claim.check,'the deciding observation')};
+      if(!acceptance.includes(proposition.check))throw new BadRequest('The deciding check must name an exact task acceptance criterion.');
+    }
+    const checkpointSeconds=input.checkpoint_seconds;
     if(checkpointSeconds!==undefined&&(typeof checkpointSeconds!=='number'||!Number.isSafeInteger(checkpointSeconds)||checkpointSeconds<1||checkpointSeconds>2147483)) {
       throw new BadRequest('Use a checkpoint between 1 and 2147483 seconds after the attempt starts.');
     }
     const inputs=strings(input.inputs,'inputs');
+    const inputPins=await Promise.all([...new Set(strings(input.file_inputs??[],'read-only file inputs'))].map(async declaredPath=>{
+      const pin=await filePin(declaredPath);
+      return pin.path===declaredPath?pin:{...pin,declaredPath};
+    }));
+    const resources=[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))];
+    for(const {path} of inputPins) {
+      if(resources.some(r=>resourceConflict(r,path)))throw new BadRequest('A pinned read-only input overlaps a writable resource: '+path);
+      if(!inputs.includes(path))inputs.push(path);
+    }
     return {id:randomUUID(),mission:mission.id,worker:eligibleWorkers?null:workers[0]!.id,...(eligibleWorkers?{eligibleWorkers}:{}),title:text(input.title,'a task title'),
-      objective:text(input.objective,'an objective'),inputs,...taskRequirements(input,inputs),acceptance,dependencies,task_selection:boolean(input.task_selection),
-      context_mode,...(refs.length?{knowledge_refs:refs}:{}),
+      objective:text(input.objective,'an objective'),inputs,...taskRequirements(input,inputs),acceptance,...(mission_criteria.length?{mission_criteria}:{}),...(replaces?{replaces}:{}),...(conditional_criteria.length?{conditional_criteria}:{}),dependencies,task_selection:boolean(input.task_selection),
+      context_mode,...(proposition?{proposition}:{}),...(refs.length?{knowledge_refs:refs}:{}),
       ...(question?{question,plannedBy:actor===undefined?'operator':'commander'}:{}),...(checkpointSeconds?{checkpointSeconds}:{}),
-      ...(input.subjects!==undefined?{subjects:subjects(input.subjects)}:{}),
-      resources:[...new Set(await Promise.all(strings(input.resources,'resources').map(resource)))],
+      ...(names?{subjects:names}:{}),
+      resources,...(inputPins.length?{inputPins}:{}),
       state:'queued',dispatched:false,blocker:null,created:now()};
   }
 
@@ -1327,30 +1365,12 @@ export class MissionControl {
         if(input.actor!==undefined&&input.actor!==mission.commander)throw new Conflict('Only the commander or operator can finish the mission.');
         if(mission.state==='completed')throw new Conflict('This mission already has a final report.');
         const items=data.items.filter(item=>item.mission===mission.id);
-        if(!items.length||items.some(item=>item.state!=='accepted'&&item.state!=='cancelled'))throw new Conflict('Every work item must be accepted or explicitly cancelled first.');
-        if(!Array.isArray(input.verification))throw new BadRequest('Map each mission criterion to accepted reports.');
-        const verification=input.verification.map(raw=>{
-          const check=object(raw),criterion=text(check.criterion,'a mission criterion'),reports=strings(check.reports,'accepted report IDs');
-          if(!mission.acceptance.includes(criterion)||!reports.length)throw new BadRequest('Each mission criterion needs accepted report evidence.');
-          for(const id of reports){const source=member(data.reports,id,'report'),attempt=member(data.attempts,source.attempt,'attempt');
-            if(source.decision!=='accepted'||member(data.items,attempt.item,'task').mission!==mission.id)throw new BadRequest('Use accepted reports from this mission.');}
-          return {criterion,reports};
-        });
-        if(verification.length!==mission.acceptance.length||new Set(verification.map(c=>c.criterion)).size!==verification.length)throw new BadRequest('Verify every mission criterion exactly once.');
-        const cited=new Set(verification.flatMap(check=>check.reports)),points=decisionPoints(data);
-        for(const item of items) {
-          if(item.stop?.kind==='blocked')throw new Conflict('Resolve the blocked finding before finishing: '+item.id);
-          if(item.stop?.kind!=='excluded'&&!(item.question&&points.has(item.id)))continue;
-          const id=data.attempts.findLast(a=>a.item===item.id)!.report!;
-          if(item.stop?.kind==='excluded') {
-            if(cited.has(id))throw new Conflict('An explicitly excluded branch cannot verify the goal: '+item.id);
-          } else if(!cited.has(id))throw new Conflict('Decide the remaining exploration with task.advance or cite its verified result: '+item.id);
-        }
-        await verifyReplacements(data,mission.id,cited);
-        this.update(action,'Mission completed',{mission:mission.id},next=>{
-          Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification,reportSession:input.native_session});
+        const unmet=strings(input.unmet_criteria??[],'unmet criteria');
+        const verification=await finishVerification(data,mission,items,input.verification,unmet);
+        this.update(action,unmet.length?'Mission closed with unmet criteria':'Mission completed',{mission:mission.id},next=>{
+          Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification,reportSession:input.native_session,...(unmet.length?{unmet_criteria:unmet}:{})});
           retirePlans(next,items.map(i=>i.id));
-        });return input.native_session===undefined?{ok:true}:{ok:true,mission:mission.id,state:'completed'};
+        });return input.native_session===undefined?{ok:true}:{ok:true,mission:mission.id,state:'completed',...(unmet.length?{unmet_criteria:unmet}:{})};
       }
       case 'task.create': {
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander plans the task graph.');
@@ -1363,21 +1383,26 @@ export class MissionControl {
         if(input.actor!==undefined&&input.actor!==mission.commander)throw new Conflict('Only the commander or operator can publish work.');
         const initial=action==='task.launch';
         if(initial&&(data.items.some(item=>item.mission===mission.id)||input.reports!==undefined||input.stop!==undefined))
-          throw new Conflict('Launch only the initial graph. Use existing tasks or advance from accepted reports.');
+          throw new Conflict('Launch only the initial graph. For later independent work use task_advance with reframe=true and reports=[]; for dependent work cite its accepted reports.');
         const reports=initial?[]:strings(input.reports,'source report IDs'),reason=initial?'Published initial tasks':text(input.reason,'a decision reason'),time=now();
         const reframe=boolean(input.reframe);
-        if(reframe&&(initial||input.stop!==undefined||!data.items.some(item=>item.mission===mission.id)))
+        if(reframe&&(initial||input.stop!=null||!data.items.some(item=>item.mission===mission.id)))
           throw new BadRequest('Reframe an existing plan by publishing independent tasks.');
         const sources=initial||reframe&&!reports.length?[]:advanceSources(data,mission,reports);
         const stop=input.stop;
-        if(stop!==undefined) {
-          if(input.tasks!==undefined)throw new BadRequest('Choose either follow-up tasks or a stop reason.');
+        const reopen=stop==='blocked'?text(input.reopen_condition,'a reopen_condition for this blocked branch'):undefined;
+        if(input.reopen_condition!=null&&!reopen)throw new BadRequest('Use reopen_condition only for a blocked branch.');
+        if(!reframe&&sources.some(id=>closedBranch(member(data.items,id,'task'))))
+          throw new Conflict('This branch is closed. Use a new independent route when the recorded conditions change.');
+        if(stop!=null) {
+          if(input.tasks!=null)throw new BadRequest('Choose either follow-up tasks or a stop reason.');
           if(stop!=='excluded'&&stop!=='resolved'&&stop!=='blocked')throw new BadRequest('Stop as excluded, resolved or blocked.');
-          if(data.items.some(i=>i.dispatched&&i.state!=='cancelled'&&i.dependencies.some(id=>sources.includes(id)))) {
-            throw new Conflict('This finding already has downstream work. Resolve that work first.');
-          }
           this.update(action,reason,{mission:mission.id},next=>{
-            for(const id of sources)member(next.items,id,'task').stop={kind:stop,reason,time};
+            if(stop==='blocked')closeDependents(next,sources);
+            else if(next.items.some(i=>i.dispatched&&i.state!=='cancelled'&&i.dependencies.some(id=>sources.includes(id))))
+              throw new Conflict('This finding already has downstream work. Resolve that work first.');
+            for(const id of sources)member(next.items,id,'task').stop={kind:stop,reason,time,...(reopen?{reopen_condition:reopen}:{})};
+            if(stop==='excluded')closeDependents(next,sources.filter(id=>member(next.items,id,'task').proposition));
             retirePlans(next,sources);
           });
           return {stop,items:sources,reports};
@@ -1462,15 +1487,21 @@ export class MissionControl {
       case 'task.resolve': {
         const data=this.store.read(),item=member(data.items,input.item,'task'),reason=text(input.reason,'a resolution reason'),outcome=input.outcome;
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('The commander or operator resolves graph work.');
-        if(outcome!=='failed'&&outcome!=='cancelled')throw new BadRequest('Resolve as failed or cancelled.');
+        if(outcome!=='failed'&&outcome!=='cancelled'&&outcome!=='blocked')throw new BadRequest('Resolve as failed, cancelled or blocked.');
+        if(member(data.missions,item.mission,'mission').state==='completed')throw new Conflict('This mission is complete.');
+        const reopen=outcome==='blocked'?text(input.reopen_condition,'a reopen_condition for this blocked branch'):undefined;
+        if(input.reopen_condition!=null&&!reopen)throw new BadRequest('Use reopen_condition only for a blocked branch.');
+        const state=outcome==='blocked'?'cancelled':outcome;
         if(this.pendingWakes(data).some(message=>message.graph!.item===item.id))throw new Conflict('Wait for the graph wake to settle before resolving this task.');
         const wake=data.inbox.findLast(message=>message.graph?.item===item.id);
         if(wake&&this.connections.get(wake.worker)?.runtime.active&&!this.connections.get(wake.worker)!.runtime.ready)throw new Conflict('Wait for the graph wake turn to settle before resolving this task.');
         if(item.worker&&this.connections.get(item.worker)?.runtime.active&&!this.connections.get(item.worker)!.runtime.ready)throw new Conflict('Wait for the worker to stop before resolving its task.');
-        if(item.state==='accepted')throw new Conflict('An accepted task cannot be resolved again.');
+        if(item.state==='accepted'||closedBranch(item))throw new Conflict('An accepted or closed task cannot be resolved again.');
         this.update(action,reason,{mission:item.mission,item:item.id},next=>{
-          member(next.items,item.id,'task').state=outcome;
-          if(outcome==='cancelled'&&item.state!=='cancelled'&&item.dispatched&&item.dependencies.length) {
+          const resolved=member(next.items,item.id,'task');
+          resolved.state=state;
+          if(reopen){resolved.stop={kind:'blocked',reason,reopen_condition:reopen,time:now()};resolved.blocker=null;closeDependents(next,[item.id]);}
+          if(state==='cancelled'&&item.state!=='cancelled'&&item.dispatched&&item.dependencies.length) {
             queuePlan(next,member(next.missions,item.mission,'mission'),item.dependencies);
           }
           const attempt=next.attempts.findLast(a=>a.item===item.id);
@@ -1478,7 +1509,7 @@ export class MissionControl {
             clearMissingReport(next,attempt.id);
             for(const message of next.inbox)if(message.state==='unknown'&&message.continuation?.attempt===attempt.id)message.continuation.resolution=reason;
             if(attempt.report)resolveReview(next,attempt.report);
-            Object.assign(attempt,{state:outcome,ended:attempt.ended??now(),error:reason});
+            if(!terminal.has(attempt.state))Object.assign(attempt,{state,ended:attempt.ended??now(),error:reason});
           }
         });return {ok:true};
       }
@@ -1507,25 +1538,46 @@ export class MissionControl {
         return input.native_session===undefined?report:{id:report.id,attempt:report.attempt,decision:report.decision};
       }
       case 'report.review': {
-        const data=this.store.read(),report=member(data.reports,input.report,'report'),attempt=member(data.attempts,report.attempt,'attempt');
+        const data=this.store.read();
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('Only the commander or operator reviews reports.');
+        const report=reviewTarget(data,input.report),attempt=member(data.attempts,report.attempt,'attempt');
         const item=member(data.items,attempt.item,'task'),mission=member(data.missions,item.mission,'mission');
-        if(input.actor!==undefined&&input.actor!==mission.commander)throw new Conflict('The commander or operator reviews reports.');
         if(report.decision!=='pending'||attempt.state!=='review'||!attempt.ended)throw new Conflict('Wait for the reported attempt to finish before reviewing it.');
         const runtime=this.connections.get(attempt.worker)?.runtime;
         if(runtime?.active&&!runtime.ready)throw new Conflict('Wait for the worker to settle before reviewing its report.');
         const decision=input.decision,review=text(input.review,'review evidence and conclusion');
         if(decision!=='accepted'&&decision!=='returned')throw new BadRequest('Accept or return the report.');
+        if(input.verifies!=null&&decision!=='accepted')throw new BadRequest('Only an accepted report can verify another report.');
+        const verifies=input.verifies==null?undefined:await independentVerification(data,report,input.verifies,
+          attempt=>this.savedConfiguration(this.worker(attempt.worker),attempt.session).file);
         if(decision==='accepted') {
           await verifyReport(report,attempt);
+          if(item.inputPins)await verifyPins(item.inputPins);
           if(report.knowledge)this.knowledge().checkRevisions(report.knowledge,item.mission);
         }
         let needsPlan=false;
         this.update(action,review,{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
-          Object.assign(member(next.reports,report.id,'report'),{decision,review,artifacts:report.artifacts});
+          Object.assign(member(next.reports,report.id,'report'),{decision,review,...(verifies?{verifies}:{}),reviewedBy:input.actor===undefined?'operator':mission.commander,artifacts:report.artifacts});
           const state=decision==='accepted'?'accepted':'failed';member(next.attempts,attempt.id,'attempt').state=state;
           member(next.items,item.id,'task').state=state;
+          if(decision==='accepted'&&item.replaces) {
+            const prior=member(next.items,item.replaces.item,'task');
+            const attempt=next.attempts.findLast(a=>a.item===prior.id);
+            if(prior.state==='failed'&&(attempt?.id??null)===item.replaces.attempt) {
+              prior.state='cancelled';
+              prior.supersededBy=item.id;
+              prior.blocker=null;
+              closeDependents(next,[prior.id]);
+            }
+          }
           resolveReview(next,report.id);
-          if(decision==='accepted')needsPlan=queuePlan(next,mission,[item.id]);
+          if(decision==='accepted') {
+            if(item.proposition&&report.conclusion==='excluded') {
+              member(next.items,item.id,'task').stop={kind:'excluded',reason:review,time:now()};
+              closeDependents(next,[item.id]);
+            }
+            else needsPlan=queuePlan(next,mission,[item.id]);
+          }
         });
         const signals=planningSignals(data,item,report);
         return needsPlan?{decision,next:{mission:mission.id,item:item.id,report:report.id,instruction:nextInstruction,signals}}:
@@ -1534,7 +1586,7 @@ export class MissionControl {
       case 'lesson.record': {
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('Only the commander or operator can record a reviewed lesson.');
         const data=this.store.read(),worker=this.worker(input.worker),report=member(data.reports,input.report,'report');
-        if(report.decision!=='accepted')throw new Conflict('Lessons require an accepted source report.');
+        if(report.decision!=='accepted'||report.checks.every(c=>c.result==='not_run'))throw new Conflict('Lessons require an accepted source report with an executed check.');
         const lesson:Lesson={id:randomUUID(),author:input.actor??'operator',worker:worker.id,report:report.id,lesson:text(input.lesson,'a lesson'),
           appliesTo:text(input.applies_to,'applicability'),counterexample:text(input.counterexample,'a counterexample or known limitation'),created:now(),memoryPath:'core.md'};
         const runtime=this.connections.get(worker.id)?.runtime;

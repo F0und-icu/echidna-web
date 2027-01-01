@@ -48,6 +48,7 @@ export function withModelContext(text: string, settings: ComposerSettings, role:
       + 'Do not overwrite persona or method files to refresh this interface. Design or inspect the child\'s persona and methods. '
       + 'Use native model_apply once per child before publishing. It checks availability and fit, selects the model, sets the image route and verifies the running configuration. '
       + 'Choose task_selection per child instruction. Set true on an individual task or worker.send only when ambiguous history needs an extra selection request. Default off. '
+      + 'A disabled vision route applies to this Session. If a validator warns that a screenshot is missing and the acceptance criteria require one, obtain the original screenshot and have a vision-enabled child inspect it. '
       + 'For screenshots use {"worker":"reader","input":"image"} and set input_modality="image" on the task. Require status applied and a working image route. '
       + 'For a specified model go straight to model_apply. Do not repeat its checks with model_preflight. Reserve model_preflight for inspection alone or model_recommend for alternatives. When applying a recommendation pass both returned revision and resourcesRevision. '
       + 'These replace older worker.settings/models/configure sequences. For manual edits use worker.models only for a catalog provider and read settings back before task.dispatch. '

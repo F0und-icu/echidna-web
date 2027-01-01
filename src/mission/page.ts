@@ -646,7 +646,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     if(view!=='map')overview.append(commandCard);
     overview.append(stats);
-    if(mission.report){const report=node('details','mission-final-report');report.append(node('summary','','Final mission report'),prose(mission.report));finalReport.append(report);}
+    if(mission.report){
+      const report=node('details','mission-final-report');report.append(node('summary','',mission.unmet_criteria?.length?'Final report · unmet criteria':'Final mission report'),prose(mission.report));
+      if(mission.unmet_criteria?.length)report.append(pair('Unmet criteria',mission.unmet_criteria.join(' · ')));
+      finalReport.append(report);
+    }
   }
   function renderMap(mission:Mission|undefined) {
     surface.className='mission-surface mission-map-host';
@@ -716,10 +720,15 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     };
     if(item.question) {
       const finding=node('section','mission-route');
-      finding.append(node('strong','','Exploration'),node('p','',item.question));
+      finding.append(node('strong','',item.proposition?'Proposition':'Exploration'),node('p','',item.question));
+      if(item.proposition)finding.append(pair('Version',item.proposition.version),pair('Boundary',item.proposition.boundary),pair('Deciding check',item.proposition.check));
       if(report)finding.append(node('p','',report.summary));
       detail.append(finding);
     }
+    if(item.stop)detail.append(pair('Branch disposition',readable(item.stop.kind)),prose(item.stop.reason));
+    if(item.stop?.reopen_condition)detail.append(pair('Reopen condition',item.stop.reopen_condition));
+    if(item.closedBy)detail.append(pair('Closed with dependency',item.closedBy));
+    if(item.supersededBy)detail.append(pair('Superseded by',item.supersededBy));
     if(readiness?.waitingDecision) {
       const pending=node('section','mission-route');pending.dataset.pending='true';
       pending.append(node('strong','','Awaiting decision'));
@@ -782,6 +791,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(expanded)metadata.open=true;
     metadata.append(pair('Context mode',readable(item.context_mode??'shared')));
     if(item.knowledge_refs?.length)metadata.append(pair('Project references',item.knowledge_refs.join(' · ')));
+    for(const pin of item.inputPins??[])metadata.append(pair('Pinned input',pin.path),pair('SHA-256',pin.hash));
     if(item.task_selection!==undefined)metadata.append(pair('Context selection',item.task_selection?'On · requested by commander':'Off · local context'));
     if(attempt){metadata.append(pair('Session',attempt.session??'Unconfirmed'),pair('Configuration',attempt.configRevision??'Unconfirmed'));
       metadata.append(pair('Attempt',attempt.id));
@@ -799,7 +809,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       if(attempt.error)detail.append(node('p','mission-form-error',attempt.error));}
     detail.append(metadata);
     if(report){detail.append(node('h4','','Task report'),pair('Report ID',report.id),prose(report.summary));
-      for(const check of report.checks)detail.append(pair(check.criterion,check.result));
+      for(const check of report.checks)detail.append(pair(check.criterion,check.not_applicable?'Not applicable · '+check.not_applicable:check.result));
       for(const [index,artifact] of report.artifacts.entries()){const link=node('a','mission-artifact',artifact.path);link.href='/api/missions/artifact?report='+encodeURIComponent(report.id)+'&index='+index;detail.append(link);}
       if(report.limitations.length)detail.append(node('h4','','Limitations'),prose(report.limitations.join('\n')));
       if(report.review)detail.append(node('h4','','Review'),prose(report.review));
@@ -809,7 +819,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       if(row.session)entry.append(button('View attempt conversation',()=>openSession(row.worker,row.session!)));
       const report=state!.reports.find(r=>r.id===row.report);if(report){
         entry.append(pair('Report ID',report.id),prose(report.summary),prose(report.review??'Pending review'));
-        for(const check of report.checks)entry.append(pair(check.criterion,check.result));
+        for(const check of report.checks)entry.append(pair(check.criterion,check.not_applicable?'Not applicable · '+check.not_applicable:check.result));
         for(const [index,artifact] of report.artifacts.entries()){const link=node('a','mission-artifact',artifact.path);link.href='/api/missions/artifact?report='+encodeURIComponent(report.id)+'&index='+index;entry.append(link);}
         if(report.limitations.length)entry.append(prose(report.limitations.join('\n')));
       }

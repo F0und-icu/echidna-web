@@ -127,16 +127,37 @@ test('branch decisions retire only the matching planning reminder and blocked ev
   await assert.rejects(f.finish([f.sort.id]),/exploration/);
   await f.advance([f.rows.id],{stop:'excluded',reason:'The import retained the row.'});
   assert.deepEqual(f.pending().map(r=>r.plan),[[f.sort.id]]);
-  await f.advance([f.sort.id],{stop:'blocked',reason:'Need a sample.'});
+  await f.advance([f.sort.id],{stop:'blocked',reason:'Need a sample.',reopen_condition:'The sample becomes available.'});
   assert.equal(f.pending().length,0);
   await assert.rejects(f.finish([f.sort.id]),/blocked/);
-  await f.advance([f.sort.id],{stop:'resolved',reason:'The saved sample includes the row.'});
+  await assert.rejects(f.advance([f.sort.id],{stop:'resolved',reason:'A new sample became available.'}),/branch is closed/);
   await assert.rejects(f.finish([f.rows.id]),/excluded/);
-  await f.finish([f.sort.id]);
+  await f.command({action:'mission.finish',mission:'m',report:'The missing sample prevented verification.',
+    verification:[],unmet_criteria:['Rows visible']});
   const graph=f.control.graph('m');
-  assert.deepEqual(graph.paths,[{mission:'m',criterion:'Rows visible',ends:['sort'],items:['sort']}]);
+  assert.deepEqual(graph.paths,[]);
+  assert.deepEqual(f.read().missions[0].unmet_criteria,['Rows visible']);
   assert.equal(graph.tasks.some(r=>r.needsPlan),false);
   await assert.rejects(f.advance([f.sort.id],{tasks:[f.follow]}),/complete/);
+});
+
+test('accepting a refutation closes unstarted descendants and preserves the versioned subject record',async t=>{
+  const f=await acceptedIdea(t);
+  f.control.store.update('fixture.proposition','A versioned claim with two dependent drafts',{},data=>{
+    const item=data.items.find(i=>i.id==='rows');
+    Object.assign(item,{subjects:['pv:importer@2'],proposition:{statement:item.question,version:'2',boundary:'CSV input',check:'Checked'}});
+    for(const attempt of data.attempts)attempt.usage=[];
+    for(const [id,parent] of [['next','rows'],['last','next']])
+      data.items.push({...item,id,state:'queued',dependencies:[parent],dispatched:false,question:undefined,proposition:undefined});
+  });
+  await f.accept(f.rows);
+  assert.deepEqual(f.read().items.slice(-2).map(i=>[i.state,i.closedBy]),[['cancelled','rows'],['cancelled','next']]);
+  const {entries}=await f.command({action:'knowledge.search',mission:'m',actor:'commander',query:'pv:importer@2'});
+  assert.equal(entries[0].conclusion,'excluded');
+  assert.equal(entries[0].version,'2');
+  assert.equal(entries[0].criterion,'Checked');
+  await f.accept(f.sort);
+  await assert.rejects(f.finish([f.sort.id]),/independent review/);
 });
 
 test('independent work can start before a report without reusing, accepting or cancelling the first idea',async t=>{

@@ -53,7 +53,7 @@ configured Echidna authentication owns credentials.
 3. Use the native model_apply tool once per idle child. Supply worker and input
    (text or image), and the required supported effort. The host checks the
    catalog, service evidence, model and actual route in that call. For a picture
-   or screenshot require input "image" and input_modality "image" on the task.
+   or screenshot required by acceptance, obtain the original and review it in a child Session. A no-screenshot validator warning calls for checking that requirement. The commander’s vision setting is Session-local. Screenshots require input "image" and input_modality "image" on the task.
    For a specified model go directly to model_apply. It checks availability
    and fit before selecting. Use model_preflight for inspection alone or
    model_recommend to compare alternatives. Group independent worker_create
@@ -112,8 +112,12 @@ For an independent route, set `reframe: true` in `task_advance`. Explain what
 would distinguish the new interpretation. Reports document the reason only
 and may be empty. Reframing preserves existing work, permissions and formal
 acceptance criteria. It never grants access or settles earlier obligations.
-Use `subjects` for exact shared identifiers. Review each proposed finding
-against its cited check before accepting a report.
+Look up the exact component, pattern or versioned object in `knowledge_search` before
+planning a proposition. Give it a statement, version, boundary and deciding check.
+Review the check against its cited bytes. To count a supported proposition toward a
+mission criterion, cite its accepted independent review alongside the original report.
+Refutation closes the proposition and its unstarted dependents. For a terminal boundary
+record the reason and reopen condition. Start a new route when the condition changes.
 
 Use native `task_advance` during this turn. For dependent work supply the accepted
 `reports`, a `reason` explaining what changed and the next `tasks`. The host
@@ -127,6 +131,8 @@ To close a side branch use `tasks: null`, `reframe: false` and a specific
 `stop` value. When the goal is verified, call
 `mission_finish` directly with the reports proving each criterion. Do not
 manufacture more work or assume that an accepted diagnosis fixes a defect.
+If a closed boundary or exclusion leaves a criterion unmet, record it in
+`unmet_criteria` and explain the outcome in the final report.
 If the last idea fails, use that finding to test the next alternative. End
 the turn with a viable task in progress, a verified goal or a named blocker.
 
