@@ -6,7 +6,7 @@ import {createInterface} from 'node:readline';
 import {parseArgs} from 'node:util';
 import {chromium, type Browser} from 'playwright-core';
 import {billingNavigation, billingRanges, dailyBilling, mobileBilling} from './billing.ts';
-import {budgetChecks} from './budget.ts';
+import {budgetChecks,capacityChecks} from './budget.ts';
 import {knowledgeChecks} from './knowledge.ts';
 import {capabilityChecks} from './capabilities.ts';
 import {composerChecks} from './composer.ts';
@@ -46,7 +46,7 @@ installed.push('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome');
 const executablePath = values.chrome ?? installed.find(existsSync);
 if (!executablePath) throw new Error('Use --chrome to select an installed Chromium executable.');
 
-async function run(mode:'lifecycle'|'workspace'|'capabilities') {
+async function run(mode:'lifecycle'|'workspace'|'capabilities'|'capacity') {
 const args = mode==='capabilities'?['scripts/capability-demo.mjs']:['dist/server/main.js', '--demo', '--port', '0'];
 const env={...process.env};
 if (values.binary) env.ECHIDNA_BIN=resolve(values.binary);
@@ -82,6 +82,13 @@ try {
   await page.locator('.chat-entry.assistant').first().waitFor();
   await page.locator('.prompt-message').first().waitFor();
   await waitText(page.locator('.memory-status'), 'Saved locally');
+  // The switch writes an explicit override. Keep the unset-default fixture
+  // used by the Configuration and lifecycle suites independent.
+  if(mode==='capacity'){
+    await capacityChecks(page,values.screenshots);
+    console.log('Passed Context capacity, scoped compaction settings, draft preservation and narrow layout checks.');
+    return;
+  }
   if(!values.suite&&mode==='workspace'||values.suite==='knowledge') {
     await knowledgeChecks(page,values.screenshots);
     console.log('Passed project knowledge graph, index and architecture checks.');
@@ -178,5 +185,6 @@ if(!values.suite||values.suite==='terminal'){
   console.log('Passed Agent debugger continuity, Session isolation, desktop/mobile history and project visibility checks.');
 }
 if(!values.suite||values.suite==='capabilities')await run('capabilities');
-if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','knowledge','capabilities','terminal'].includes(values.suite??''))await run('lifecycle');
-if(!['lifecycle','capabilities','terminal'].includes(values.suite??''))await run('workspace');
+if(!values.suite||values.suite==='capacity')await run('capacity');
+if(!['media','media-selection','model-selection','navigation-performance','workspace-flow','knowledge','capabilities','terminal','capacity'].includes(values.suite??''))await run('lifecycle');
+if(!['lifecycle','capabilities','terminal','capacity'].includes(values.suite??''))await run('workspace');

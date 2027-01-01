@@ -5,6 +5,47 @@ import {parse} from 'smol-toml';
 import type {SessionSettingsDoc} from '../../shared/settings.js';
 import {screenshot, state} from './support.ts';
 
+export async function capacityChecks(page:Page,folder?:string) {
+  const original=await state(page);
+  assert.ok(original.demo&&original.session&&original.capacity?.report);
+  const session=original.session,enabled=original.autoCompact;
+  assert.equal(enabled,true);
+  const button=page.locator('#conversation-content .capacity-trigger');
+  const dialog=page.getByRole('dialog',{name:'Context capacity'});
+  const draft=page.locator('#message-text'),viewport=page.viewportSize();
+  await draft.fill('Keep this draft while inspecting the input budget.');
+  for(const width of [1440,390,320]){
+    await page.setViewportSize({width,height:850});
+    if(!await button.isVisible())await page.locator('[data-view="conversation"]').click();
+    await button.click();
+    await dialog.locator('summary').click();
+    assert.ok(await dialog.evaluate(el=>el.querySelector('.capacity-compact')!.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom));
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().left>=0&&
+      el.getBoundingClientRect().right<=innerWidth&&el.getBoundingClientRect().top>=0&&el.getBoundingClientRect().bottom<=innerHeight));
+    const limit=original.capacity.report.limit.toLocaleString('en-US');
+    assert.ok((await dialog.innerText()).includes(limit));
+    await screenshot(page,folder,'capacity-'+width+'.png');
+    await dialog.locator('summary').click();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+  }
+  if(viewport)await page.setViewportSize(viewport);
+  await button.click();
+  const toggle=dialog.getByRole('switch',{name:'Automatic compaction'});
+  for(const value of [false,true]){
+    await toggle.click();
+    await dialog.locator('.capacity-auto[aria-checked="'+value+'"]:enabled').waitFor();
+    assert.equal((await state(page)).autoCompact,value);
+  }
+  await dialog.getByRole('button',{name:'Inspect'}).click();
+  await dialog.getByText('Refreshed estimate').waitFor();
+  assert.deepEqual((await state(page)).timings,original.timings);
+  assert.equal(await draft.inputValue(),'Keep this draft while inspecting the input budget.');
+  assert.equal((await state(page)).session,session);
+  await page.keyboard.press('Escape');
+  await draft.fill('');
+}
+
 export async function budgetChecks(workspace: Page, folder?: string) {
   const original = await state(workspace);
   assert.ok(original.demo && original.session);

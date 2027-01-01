@@ -1,4 +1,4 @@
-import type {InputRecovery} from '../../shared/workbench.js';
+import type {ContextCapacity,InputRecovery} from '../../shared/workbench.js';
 import {node,waitMark} from '../dom.js';
 import {atLatest} from './timeline.js';
 
@@ -25,16 +25,21 @@ export function setupRecovery(form:HTMLFormElement,send:(command:string)=>Promis
     finally { pending=false;bar.disabled=!available; }
   }
   inspect.onclick=()=>run('/context');
-  return (mode:InputRecovery|undefined,ready:boolean,transcript:HTMLElement)=>{
+  return (mode:InputRecovery|undefined,ready:boolean,transcript:HTMLElement,capacity?:ContextCapacity)=>{
     if(!mode){if(!bar.hidden)bar.hidden=true;return;}
     available=ready;
     bar.disabled=pending||!ready;
-    if(!bar.hidden&&bar.dataset.mode===mode)return;
+    const resume=mode==='resume';
+    // Only the actual rejected candidate explains a stop. A high last
+    // accepted input alone can also precede an unrelated transport failure.
+    const report=capacity?.phase==='stopped'?capacity.report:undefined;
+    const title=(resume?'Turn stopped':'Context limit reached')+
+      (report?' · '+(report.needed-report.limit).toLocaleString('en-US')+' tokens over':'');
+    if(!bar.hidden&&bar.dataset.mode===mode&&heading.textContent===title)return;
     const pinned=atLatest(transcript);
     bar.hidden=false;
     bar.dataset.mode=mode;
-    const resume=mode==='resume';
-    heading.textContent=resume?'Turn stopped':'Context limit reached';
+    heading.textContent=title;
     hint.textContent=resume?'Rebuild from saved history. Commands are not replayed. A saved record cannot restart a terminal.':'Compact uses the model to summarize history.';
     next.textContent=resume?'Resume':'Compact';
     next.title=resume?'Rebuild the session (/resume)':'Summarize earlier work (/compact)';

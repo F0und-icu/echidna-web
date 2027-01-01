@@ -10,6 +10,7 @@ import {setupModelPicker} from './model-picker.js';
 import {renderModelLabels} from './model-options.js';
 import {reasoningDisplayToggle} from './reasoning-display.js';
 import {contextSwitch} from './context-switch.js';
+import {contextCapacity} from './capacity.js';
 import {setupAttachment} from './attachment.js';
 import {acceptsDraft,setupRecovery} from './recovery.js';
 import {mediaButtons,mediaLabelsUpdate} from './media-options.js';
@@ -33,13 +34,14 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     </div>
     <button type="submit" aria-label="Send message" title="Send message" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button></div></form>`;
   const composer = at<HTMLFormElement>('form', conversation);
-  const recovery=setupRecovery(composer,async text=>{
-    const session=state!.session;
+  const sendControl=async(session:string,text:string)=>{
     view.transcript.scrollTop=view.transcript.scrollHeight;
     busy(true);
     try { await api('/api/message','POST',{session,text});await refresh(); }
     finally { busy(false); }
-  },showError);
+  };
+  const recovery=setupRecovery(composer,text=>sendControl(state!.session!,text),showError);
+  const capacity=contextCapacity(refresh,showError,sendControl);
   const timing=turnClock();
   const restoreNotice=node('span','conversation-restore');restoreNotice.hidden=true;restoreNotice.setAttribute('role','status');
   const subject=node('h2','conversation-subject');
@@ -63,7 +65,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   const options = at('.composer-options', composer);
   const [model, vision] = options.querySelectorAll<HTMLButtonElement>('button');
   const selection=contextSwitch(refresh,showError);
-  input.after(selection.button);
+  input.after(selection.button,capacity.element);
   options.append(reasoningDisplayToggle(showError));
   model.prepend(icon('text'));
   vision.prepend(icon('vision'));
@@ -206,7 +208,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     if(options.ariaBusy!==String(saving))options.ariaBusy=String(saving);
     attachment.render();
     const mode=online&&previewSession===null&&state?.connected?state.recovery:undefined;
-    recovery(mode,!input.disabled&&!!state?.ready,view.transcript);
+    recovery(mode,!input.disabled&&!!state?.ready,view.transcript,state?.capacity);
     const blocked=attachment.needsVision(previewSession===null&&!mode?state?.vision?.route:undefined,input.disabled||saving);
     send.disabled = previewSession!==null || input.disabled || saving || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value)
       || blocked&&!/^\/capabilities(?:\s|$)/.test(input.value.trim());
@@ -215,6 +217,8 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     stop.disabled=input.disabled;
     model.disabled = vision.disabled = input.disabled || saving || previewSession!==null;
     if(state)selection.update(previewSession===null?state.session:null,state.taskSelection,state.configurationUpdate,model.disabled||!!state.recovery);
+    if(state)capacity.update({session:previewSession===null&&state.connected?state.session:null,capacity:state.capacity,
+      enabled:state.autoCompact,change:state.configurationUpdate,ready:state.ready,recovery:state.recovery,locked:model.disabled});
     for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=model.disabled;
     options.hidden=!state?.composer;
     options.toggleAttribute('data-preview',previewSession!==null);

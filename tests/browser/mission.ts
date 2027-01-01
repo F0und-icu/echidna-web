@@ -40,6 +40,11 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await dialog.getByRole('button',{name:'Start commander',exact:true}).click();
   await dialog.waitFor({state:'hidden'});
   await page.getByLabel('Message to main Session',{exact:true}).waitFor();
+  const capacity=page.locator('.mission-chat-composer .context-capacity');
+  await capacity.locator('.capacity-trigger').click();
+  await capacity.getByRole('switch',{name:'Automatic compaction'}).waitFor();
+  await capacity.getByRole('button',{name:'Compact now'}).waitFor();
+  await page.keyboard.press('Escape');
   const brief=page.locator('.mission-brief');
   await brief.locator('summary').click();
   await brief.getByText('Use only the offline sample.',{exact:true}).waitFor();
@@ -149,6 +154,11 @@ export async function missionChecks(page:Page,screenshots?:string) {
   const children=page.locator('.mission-tree-children .mission-tree-item');assert.equal(await children.count(),2);
   await children.filter({hasText:'Research specialist'}).click();
   assert.equal(await page.getByLabel('Message to main Session',{exact:true}).count(),0,'child Sessions are readers; user instructions go through the main Session');
+  const childCapacity=page.locator('.mission-capacity-footer .context-capacity');
+  await childCapacity.locator('.capacity-trigger').click();
+  await childCapacity.getByText('Managed by the commander.').waitFor();
+  assert.equal(await childCapacity.getByRole('button',{name:'Compact now'}).count(),0);
+  await page.keyboard.press('Escape');
   await page.locator('.mission-transcript .chat-entry').first().waitFor();
   assert.equal(await page.locator('.mission-handoff').first().evaluate(el=>(el as HTMLDetailsElement).open),false,'structured assignments start compact with the original handoff available');
   const activity=page.locator('.mission-transcript .chat-activity').first();

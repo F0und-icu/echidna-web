@@ -1,4 +1,4 @@
-import type { TokenCounts } from '../../shared/workbench.js';
+import type { ContextCapacity, TokenCounts } from '../../shared/workbench.js';
 import type {ModelRequest,ModelResponse} from '../../shared/model-observation.js';
 import type {MediaReference} from '../../shared/media.js';
 import type {McpConnection,McpScope} from '../../shared/settings.js';
@@ -18,6 +18,29 @@ export function numberField(record: Record<string, unknown>, key: string): numbe
   const value = record[key];
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('Expected CLI count ' + key + '.');
   return value;
+}
+
+/** An ephemeral estimate from the current driver. Never forward arbitrary
+ * frame fields, prompt content or a previous Session's report. */
+export function contextCapacity(row:Record<string,unknown>,previous?:ContextCapacity):ContextCapacity {
+  const {phase}=row;
+  if(phase==='compacting'||phase==='deferred')return {phase,report:previous?.report};
+  if(phase!=='accepted'&&phase!=='settled'&&phase!=='refreshed'&&phase!=='stopped'&&phase!=='compacted')
+    throw new Error('Invalid native Context phase.');
+  const report=object(row.report),{stage}=report,budget=object(report.budget),parts=object(report.components);
+  if(stage!=='plan'&&stage!=='tools'&&stage!=='required'&&stage!=='rendered'&&stage!=='delivery')
+    throw new Error('Invalid native Context guard.');
+  const window=numberField(budget,'context_window_tokens'),outputReserve=numberField(budget,'reserved_output_tokens'),
+    toolReserve=numberField(budget,'reserved_tool_loop_tokens'),limit=window-outputReserve-toolReserve,
+    threshold=numberField(budget,'pressure_bps'),target=numberField(budget,'target_bps');
+  if(limit<=0||threshold>10000||target<1||target>threshold)throw new Error('Invalid native Context budget.');
+  const needed=numberField(report,'needed'),count=(key:string)=>numberField(parts,key);
+  if(phase==='stopped'&&(stage==='plan'||needed<=limit))throw new Error('Invalid native Context rejection.');
+  return {phase,report:{stage,window,limit,outputReserve,toolReserve,threshold,target,
+    needed,delivery:report.delivery===null?null:numberField(report,'delivery'),
+    required:count('required_fragments'),images:count('images'),opaque:count('opaque_items'),
+    components:{tools:count('tool_schema_tokens'),instructions:count('instructions'),memory:count('memory'),
+      summary:count('summary'),input:count('input'),history:count('history'),updates:count('turn_updates'),project:count('project_facts')}}};
 }
 
 export function mcpConnections(raw:unknown):(McpConnection & {scope:McpScope})[] {

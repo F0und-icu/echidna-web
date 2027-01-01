@@ -228,11 +228,17 @@ export async function chatPerformanceChecks(workspace:Page,screenshots?:string) 
     interim={vision:{mode:'auto',route:'primary_direct',model:'fixture'}};revision++;await refresh();
     await page.locator('#conversation-content .attachment-route').waitFor({state:'hidden'});
     assert.ok(await submit.isEnabled());assert.equal(await preview.getAttribute('src'),source);
-    interim={recovery:'resume'};revision++;await refresh();await bar.waitFor();
+    interim={recovery:'resume',capacity:{phase:'stopped',report:{stage:'delivery',
+      window:1048576,limit:786432,needed:786957,delivery:786957,outputReserve:131072,toolReserve:131072,
+      threshold:8000,target:5000,required:765621,images:0,opaque:1,components:{tools:15371,instructions:2000,
+        memory:21,summary:400,input:1200,history:756000,updates:6000,project:0}}}};
+    revision++;await refresh();await bar.waitFor();
+    await bar.getByText('Turn stopped · 525 tokens over').waitFor();
     await page.locator('#connection-status[data-state=recovery]').waitFor();
     await draft.press('Enter');assert.ok(await submit.isDisabled());
     await bar.getByRole('button',{name:'Resume'}).click();
     await bar.getByRole('button',{name:'Compact'}).waitFor();
+    assert.equal(await bar.locator('strong').innerText(),'Context limit reached');
     assert.equal(await draft.inputValue(),'Keep this draft');
     await draft.fill('/context');await draft.press('Enter');
     await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('#message-text')!.value==='');

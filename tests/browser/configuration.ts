@@ -124,10 +124,10 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     assert.equal(secondDoc.session, second);
     assert.notEqual(secondDoc.path, doc.path);
     await selectCategory(page, 'runtime');
-    await pick(setting(page, 'runtime', 'auto_compact'), 'true');
+    await pick(setting(page, 'runtime', 'auto_compact'), 'false');
     const secondSaved: SessionSettingsDoc = await (await save(page)).json();
     assert.equal(secondSaved.update.status,'applied');
-    assert.equal(secondSaved.applied!.runtime.auto_compact,true);
+    assert.equal(secondSaved.applied!.runtime.auto_compact,false);
     assert.equal(secondSaved.pendingReopen,false,'Runtime changes apply without reopening the Session');
     assert.equal((await disk()).runtime?.auto_compact, initial.runtime?.auto_compact);
     await selectCategory(page,'context');
@@ -224,9 +224,9 @@ export async function configurationChecks(workspace: Page, folder?: string) {
     await save(page);
     await selectCategory(page, 'runtime');
     const compact = setting(page, 'runtime', 'auto_compact');
-    await pick(compact,'true');
+    await pick(compact,'false');
     await save(page);
-    assert.equal((await sessionDisk()).runtime?.auto_compact, true);
+    assert.equal((await sessionDisk()).runtime?.auto_compact, false);
 
     await pick(compact,'');
     await save(page);

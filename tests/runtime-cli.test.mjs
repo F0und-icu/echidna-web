@@ -33,6 +33,93 @@ async function fixture(t, events) {
   }};
 }
 
+test('native capacity follows accepted inputs, compaction and driver changes without replay',options,async t=>{
+  let main=0,handoffs=0;
+  const {runtime,wait}=await fixture(t,(wire,n)=>{
+    if(wire.instructions?.includes('continuation handoff'))handoffs++;
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    main++;
+    return [{type:'response.output_text.delta',delta:'A verified observation from the offline fixture. '.repeat(800)},
+      {type:'response.completed',response:{id:'fixture-'+n,usage:{input_tokens:50,output_tokens:20}}}];
+  });
+  await runtime.switch(null);
+  assert.equal(runtime.state().autoCompact,true);
+  await runtime.send('Summarize these observations.');
+  await wait();
+  const before=runtime.state().capacity;
+  const timings=runtime.state().timings;
+  assert.ok(timings?.length);
+  assert.equal(before.phase,'settled');
+  assert.ok(before.report.needed>8000);
+  await runtime.send('/compact');
+  await wait();
+  const after=runtime.state().capacity;
+  assert.equal(after.phase,'compacted');
+  assert.ok(after.report.needed<before.report.needed);
+  assert.equal(handoffs,1);
+  assert.equal(main,1);
+  await runtime.send('/context');
+  await wait();
+  assert.equal(runtime.state().capacity.phase,'refreshed');
+  assert.deepEqual(runtime.state().timings,timings);
+  const {path,text}=runtime.configuration.read();
+  writeFileSync(path,text+'\n[runtime]\nauto_compact = false\n');
+  await runtime.reloadModels(runtime.session,runtime.configuration.read().revision);
+  assert.equal(runtime.state().capacity,undefined);
+  assert.equal(runtime.state().autoCompact,false);
+  await runtime.send('/context');
+  await wait();
+  assert.equal(runtime.state().capacity.report.window,272000);
+  // The configured window can change without changing the model name.
+  writeFileSync(path,text.replace('context_window = 272000','context_window = 1048576'));
+  await runtime.reloadModels(runtime.session,runtime.configuration.read().revision);
+  assert.equal(runtime.state().capacity,undefined);
+  await runtime.send('/context');
+  await wait();
+  assert.equal(runtime.state().capacity.report.window,1048576);
+  await runtime.switch(null);
+  assert.equal(runtime.state().capacity,undefined);
+  assert.equal(main,1);
+});
+
+test('a stopped Chat can inspect, resume, compact and use the summary in its next task',options,async t=>{
+  let requests=0,main=0,handoffs=0;
+  const {runtime,wait,demo}=await fixture(t,(wire,n)=>{
+    requests++;
+    if(wire.instructions?.includes('continuation handoff'))handoffs++;
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const delta=++main===1?'Checked prior findings. '.repeat(36000):'Continued from the handoff.';
+    return [{type:'response.output_text.delta',delta},
+      {type:'response.completed',response:{id:'handoff-'+n,usage:{input_tokens:8,output_tokens:2}}}];
+  });
+  appendFileSync(demo.config,'\n[runtime]\nauto_compact = false\n');
+  await runtime.switch(null);
+  async function send(text){
+    await runtime.send(text);
+    await wait();
+    return runtime.state();
+  }
+  await send('Examine the offline fixture.');
+  const stop=await send('Finish this inspection.');
+  assert.equal(stop.recovery,'resume');
+  assert.equal(stop.capacity.phase,'stopped');
+  assert.equal(stop.capacity.report.stage,'required');
+  assert.ok(stop.capacity.report.needed>stop.capacity.report.limit);
+  const before=requests;
+  assert.deepEqual((await send('/context')).capacity,stop.capacity);
+  assert.equal((await send('/resume')).recovery,'context');
+  assert.equal((await send('/context')).capacity.phase,'refreshed');
+  assert.equal(requests,before);
+  const compacted=await send('/compact');
+  assert.equal(compacted.capacity.phase,'compacted');
+  assert.equal(compacted.recovery,undefined);
+  const next=await send('Verify the handoff.');
+  assert.equal(next.recovery,undefined);
+  assert.ok(next.messages.some(m=>m.role==='assistant'&&m.text.includes('Continued from the handoff.')));
+  assert.equal(main,2);
+  assert.equal(handoffs,1);
+});
+
 test('real CLI handles multiline input, correlated usage, independent sessions and durable resume', options, async t => {
   const {runtime, archive, wait} = await fixture(t);
   await runtime.discover();

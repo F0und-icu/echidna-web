@@ -20,6 +20,7 @@ import {ConversationSource} from '../conversation/source.js';
 import {reasoningDisplayToggle} from '../conversation/reasoning-display.js';
 import {setupAttachment} from '../conversation/attachment.js';
 import {acceptsDraft,setupRecovery} from '../conversation/recovery.js';
+import {contextCapacity} from '../conversation/capacity.js';
 import {mediaButtons,mediaLabelsUpdate} from '../conversation/media-options.js';
 import {activityLabel,createMissionMap,mapContours,taskSignal,type MapSelection} from './map.js';
 import {renderSessionResults} from './session-results.js';
@@ -886,6 +887,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       for(const [value,title] of [['conversation','Conversation'],['results','Results']] as const){const tab=button(title,()=>{sessionTab=value;selectedReport=null;syncSessionView(state!.workers.find(row=>row.id===worker.id)!,session);});tab.prepend(icon(value==='conversation'?'chat':'methods'));tab.setAttribute('role','tab');tab.dataset.tab=value;tab.setAttribute('aria-controls',value==='conversation'?conversation.id:results.id);tabs.append(tab);}
       const readError=node('div','mission-session-read-error');readError.hidden=true;readError.setAttribute('role','alert');
       conversation.append(readError,reader.stage);
+      const capacity=contextCapacity(refresh,onError,worker.commander?
+        (session,text)=>command({action:'worker.send',worker:worker.id,session,text}):undefined,worker.id);
+      const updateCapacity=(w:WorkerView,locked:boolean)=>capacity.update({
+        session:w.connected&&w.session===session?session:null,capacity:w.capacity,enabled:w.settings?.applied?.runtime.auto_compact,
+        change:w.settings?.update,ready:w.ready,recovery:w.recovery,locked
+      });
       if(worker.commander&&session===worker.session){
         const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),note=node('p','mission-composer-note'),error=node('p','mission-form-error');
         input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';send.type='submit';
@@ -901,7 +908,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span','composer-option-label'),node('span','composer-option-detail'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
         options.append(reasoningDisplayToggle(onError));
         mediaButtons(options,(button,role)=>{void picker.open(button,worker.id,role).catch(onError);});
-        row.append(input,send);composer.append(row,options,note,error);
+        row.append(input,capacity.element,send);composer.append(row,options,note,error);
         let sending=false,current=worker;
         const attachment=setupAttachment(composer,{key:()=>session,disabled:()=>sending,
           audio:()=>!!current.settings?.media?.transcription.provider,changed:()=>updateSend(),error:onError});
@@ -911,6 +918,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         },onError);
         const updateSend=()=>{
           const {settings}=current;
+          updateCapacity(current,sending||savingModel);
           const route=(settings?.queued?settings:settings?.applied??settings)?.vision.route;
           const blocked=attachment.needsVision(current.recovery?undefined:route,sending||savingModel);
           send.disabled=sending||savingModel||blocked||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
@@ -919,7 +927,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         updateComposer=(next=current)=>{
           current=next;
           options.inert=savingModel;
-          recovery(current.recovery,current.ready&&!savingModel,reader.element);
+          recovery(current.recovery,current.ready&&!savingModel,reader.element,current.capacity);
           updateSend();
         };
         composer.onsubmit=async event=>{event.preventDefault();if(send.disabled||!input.value.trim())return;sending=send.disabled=true;error.textContent='';const text=input.value;
@@ -939,7 +947,13 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
           }finally{sending=false;updateSend();}
         };
         conversation.append(composer);
-      }else conversation.append(node('p','mission-output-hint',worker.commander?'Viewing a saved Session. Select the current Session to continue the main conversation.':'Viewing a child Session. Send new instructions through the main conversation.'));
+      }else {
+        const hint=node('p','mission-output-hint',worker.commander?'Viewing a saved Session. Select the current Session to continue the main conversation.':'Viewing a child Session. Send new instructions through the main conversation.');
+        const footer=node('div','mission-capacity-footer');
+        footer.append(hint,capacity.element);
+        conversation.append(footer);
+        updateComposer=(next=worker)=>updateCapacity(next,true);
+      }
       const bar=node('div','mission-session-bar');bar.append(tabs,quick);detail.append(head,bar,conversation,results);
       revealPaperContent(reader.stage);
     }

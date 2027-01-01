@@ -4,6 +4,15 @@ import type {ModelResponse,RequestCapture,MediaOperationCapture} from './model-o
 
 export type SessionStatus = 'active' | 'archived' | 'deleting' | 'deleted';
 export type InputRecovery = 'resume' | 'context';
+export interface ContextCapacity {
+  phase:'accepted'|'settled'|'refreshed'|'stopped'|'compacting'|'compacted'|'deferred';
+  report?:{
+    stage:'plan'|'tools'|'required'|'rendered'|'delivery';
+    window:number; limit:number; outputReserve:number; toolReserve:number; threshold:number; target:number;
+    needed:number; delivery:number|null; required:number; images:number; opaque:number;
+    components:{tools:number;instructions:number;memory:number;summary:number;input:number;history:number;updates:number;project:number};
+  };
+}
 export interface SessionSummary {
   id: string; title: string; updated: string | null; status: SessionStatus;
   background?: 'running' | 'jobs' | 'done' | 'cancelled' | 'attention' | 'disconnected';
@@ -38,6 +47,8 @@ export interface WorkspaceState {
   recovery?: InputRecovery;
   composer: ComposerSelection | null;
   taskSelection: boolean | null;
+  autoCompact?: boolean;
+  capacity?: ContextCapacity;
   vision: VisionSelection | null;
   media?:MediaSettings;
   mediaUsage?:{id:string;time:string;capture:MediaOperationCapture}[];

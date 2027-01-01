@@ -37,6 +37,7 @@ export interface AppliedConfiguration {
 export interface ConfigurationUpdate {
   revision: string;
   taskSelection?: boolean;
+  autoCompact?: boolean;
   status: 'saved' | 'queued' | 'applying' | 'applied' | 'rejected' | 'failed' | 'pending_reopen';
   message: string;
 }

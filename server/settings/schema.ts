@@ -118,7 +118,8 @@ export function settingsGroups(config: TomlTable): SettingGroup[] {
   ]);
   const runtime = group('runtime', 'Runtime', ['runtime'], [
     spec('model_request_limit_per_turn', 'Model requests per turn', 'number', true, {defaultValue:0, description:'Defaults to 0 (unlimited requests).'}),
-    spec('auto_compact', 'Automatic compaction', 'boolean', true, {defaultValue:false}),
+    spec('auto_compact', 'Automatic compaction', 'boolean', true, {defaultValue:true,
+      description:'On by default. Uses extra model requests to summarize history under pressure, after a complete tool batch or turn.'}),
     spec('task_selection','Context selection','boolean',true,{defaultValue:true,description:'Select relevant context when available. An empty first Chat selection needs no model request. Off continues locally. Applies to the next Chat turn.'}),
     spec('compaction_reasoning_effort', 'Compaction reasoning effort', 'text', true),
     spec('task_selection_reasoning_effort', 'Task selection reasoning effort', 'text', true),

@@ -247,6 +247,7 @@ export class MissionControl {
       const sessionStates=workerStates(this.root,worker,this.connections.get(worker.id)?.archive),unavailable=worker.session!==null&&['deleting','deleted'].includes(sessionStates[worker.session]);
       return {...worker,sessionStates,connected:state?.connected??false,ready:state?.ready??false,
         recovery:state?.recovery,recoveryRequired:needsRecovery(runtime),
+        capacity:state?.session===worker.session?state?.capacity:undefined,
         activity:state?.ready?(state.recovery?'Recovery required':'Ready for input'):state?.activity??'Not connected',activityTime:state?.activityTime??null,
         settings:unavailable||(runtime?.session&&!runtime.hasConfiguration)?null:await this.workerSettings(worker)};
     }));
@@ -1206,6 +1207,7 @@ export class MissionControl {
       }
       case 'worker.send': {
         const worker=this.worker(input.worker),message=text(input.text,'a message');
+        if(input.session!==undefined&&input.session!==worker.session)throw new Conflict('The selected Session changed. Refresh before sending.');
         if(worker.defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         if(!worker.commander)this.manageWorker(worker,input.actor);
         const sender=input.actor===undefined?null:this.worker(input.actor);

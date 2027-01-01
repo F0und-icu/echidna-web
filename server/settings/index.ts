@@ -124,10 +124,12 @@ export function mcpTestConfig(file: ConfigurationFile, revision: string, server:
 export function hotSettingsChanges(changes:unknown,chat:boolean) {
   const fields=edits(changes);
   const selection=fields.find(({path})=>path[0]==='runtime'&&path[1]==='task_selection');
+  const compact=fields.find(({path})=>path[0]==='runtime'&&path[1]==='auto_compact');
   if(selection&&!chat)throw new BadRequest('The commander chooses context selection for each instruction.');
   if(!fields.length||!fields.every(({path})=>path[0]==='mcp_servers'||(path.length===2&&path[0]==='runtime'&&
     ['model_request_limit_per_turn','auto_compact','task_selection','compaction_reasoning_effort','task_selection_reasoning_effort'].includes(path[1]))))return;
-  return {taskSelection:typeof selection?.value==='boolean'?selection.value:undefined};
+  return {taskSelection:typeof selection?.value==='boolean'?selection.value:undefined,
+    autoCompact:typeof compact?.value==='boolean'?compact.value:undefined};
 }
 
 export async function saveSettings(file: ConfigurationFile, revision: string, changes: unknown,native?:CatalogRuntime,scope?:SettingsScope,beforeSave?:()=>void): Promise<SettingsDoc> {

@@ -63,7 +63,14 @@ test('map configuration targets its commander and historical bills never open a 
   await command({action:'mission.create',title:'Scoped configuration',goal:'Observe the assignment.',acceptance:['Observation recorded']});
   let current=await until(state=>state.workers.find(worker=>worker.commander)?.ready);
   const main=current.workers.find(worker=>worker.commander),query='?worker=commander&session='+main.session;
-  const settings=await call('/api/missions/configuration/settings'+query);
+  const measured=await until(state=>state.workers.find(w=>w.commander)?.capacity?.phase==='settled');
+  assert.ok(measured.workers.find(w=>w.commander).capacity.report.limit>0);
+  const initial=await call('/api/missions/configuration/settings'+query);
+  assert.equal(initial.applied.runtime.auto_compact,true);
+  const settings=await call('/api/missions/configuration/settings'+query,{session:main.session,revision:initial.revision,
+    changes:[{path:['runtime','auto_compact'],value:false}]},'PUT');
+  assert.equal(settings.applied.runtime.auto_compact,false);
+  assert.equal((await call('/api/state')).autoCompact,true);
   assert.equal(settings.session,main.session);assert.notEqual(settings.path,before.path);
   assert.ok(before.groups.find(g=>g.id==='runtime').fields.some(f=>f.path[1]==='task_selection'));
   assert.ok(!settings.groups.find(g=>g.id==='runtime').fields.some(f=>f.path[1]==='task_selection'));
@@ -86,11 +93,13 @@ test('map configuration targets its commander and historical bills never open a 
   await call('/api/missions/configuration/settings'+childQuery,{session:child.session,revision:childSettings.revision,changes:[]},'PUT',409);
   await call('/api/missions/configuration/subscription/logout'+childQuery,{session:child.session,provider:'primary',revision:childSettings.revision},'POST',409);
   await command({action:'worker.send',actor:'commander',worker:'reader',text:'Read this bounded input and report that it was observed.'});
-  await until(state=>state.workers.find(worker=>worker.id==='reader')?.ready);
+  const finished=await until(state=>state.workers.some(worker=>worker.id==='reader'&&worker.ready&&worker.capacity?.report));
+  assert.equal(finished.workers.find(w=>w.id==='reader').settings.applied.runtime.auto_compact,true);
   const bill=await call('/api/missions/billing'+childQuery);
   assert.equal(bill.statement.session,child.session);assert.ok(bill.statement.usage.length>0);assert.equal(bill.tasks.session,child.session);
   await call('/api/missions/billing?worker=commander&session='+child.session,undefined,'GET',400);
   await command({action:'worker.open',actor:'commander',worker:'reader',new_session:true});
+  assert.equal((await board()).workers.find(w=>w.id==='reader').capacity,undefined);
   assert.deepEqual(await call('/api/missions/billing'+childQuery),bill,'history has its own bill after rotation');
   await call('/api/missions/configuration/settings'+childQuery,undefined,'GET',409);
   await command({action:'worker.send',worker:'commander',text:'/exit'});

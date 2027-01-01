@@ -146,8 +146,8 @@ export class Workbench {
       ['queued','applying','failed','rejected'].includes(request.state.status));
   }
 
-  private queueConfiguration(session:string,revision:string,taskSelection?:boolean) {
-    this.configurationRequest={session,state:{revision,taskSelection,status:this.runtime.acceptingCommands?'queued':'saved',
+  private queueConfiguration(session:string,revision:string,changes?:Pick<ConfigurationUpdate,'taskSelection'|'autoCompact'>) {
+    this.configurationRequest={session,state:{revision,...changes,status:this.runtime.acceptingCommands?'queued':'saved',
       message:this.runtime.acceptingCommands?'Saved; waiting for the current Turn to complete normally.':'Saved settings; this Session is disconnected.'}};
     this.events.changed();
   }
@@ -346,7 +346,7 @@ export class Workbench {
       if(edit&&scope==='session') {
         this.queuedComposer=null;
         if(doc.revision!==this.runtime.appliedRevision&&canApply) {
-          this.queueConfiguration(session,doc.revision,hot.taskSelection);
+          this.queueConfiguration(session,doc.revision,hot);
           await this.applyConfiguration();
         } else this.configurationRequest={session,state:{revision:doc.revision,status:!this.runtime.acceptingCommands?'saved':doc.revision===this.runtime.appliedRevision?'applied':'pending_reopen',
           message:!this.runtime.acceptingCommands?'Saved settings; this Session is disconnected.':doc.revision===this.runtime.appliedRevision?'The running Session uses these settings.':'Saved settings include changes that require an explicit Session reopen.'}};

@@ -21,7 +21,7 @@ export function providerSelection(config: TomlTable, provider: TomlTable): Compo
 export function runtimeSettings(config: TomlTable,commandMap:boolean): RuntimeSettings {
   const runtime=config.runtime===undefined?{}:configTable(config.runtime);
   return {model_request_limit_per_turn:(runtime.model_request_limit_per_turn??0) as number,
-    auto_compact:(runtime.auto_compact??false) as boolean,
+    auto_compact:(runtime.auto_compact??true) as boolean,
     task_selection:!commandMap&&((runtime.task_selection??true) as boolean),
     compaction_reasoning_effort:(runtime.compaction_reasoning_effort??null) as string|null,
     task_selection_reasoning_effort:(runtime.task_selection_reasoning_effort??null) as string|null};

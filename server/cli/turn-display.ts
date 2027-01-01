@@ -56,7 +56,8 @@ export class TurnDisplay {
   }
 
   user(text: string, imageName?: string) {
-    this.checkpoints.clear();
+    // Capacity actions have no task timing of their own.
+    if(text!=='/context'&&text!=='/compact')this.checkpoints.clear();
     this.messages.push({role:'user', text, time:now(), state:null, image_name:imageName});
   }
 

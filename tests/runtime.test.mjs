@@ -43,6 +43,47 @@ function fake(t, onLine, program, source=config) {
     }};
 }
 
+const rejected={session_id:'fixture',phase:'stopped',report:{stage:'delivery',needed:786957,delivery:786957,
+  budget:{context_window_tokens:1048576,reserved_output_tokens:131072,reserved_tool_loop_tokens:131072,pressure_bps:8000,target_bps:5000},
+  components:{tool_schema_tokens:15371,instructions:2000,memory:21,summary:400,input:1200,history:756000,
+    turn_updates:6000,project_facts:0,required_fragments:765621,images:2,opaque_items:1,secret:'must never cross into the view'}}};
+
+test('capacity events stay local to the live Session, retain exact deficits and exclude unrecognized content',async t=>{
+  const {runtime,wait}=fake(t,[
+    'if(line==="reject")emit("context_capacity",'+JSON.stringify(rejected)+');',
+    'else emit("context_capacity",{session_id:"fixture",phase:line,report:null});',
+  ].join('\n'));
+  await runtime.switch(null);
+  assert.equal(runtime.state().autoCompact,true);
+  assert.equal(runtime.state().capacity,undefined);
+  await runtime.send('reject');
+  await wait();
+  const {capacity}=runtime.state();
+  assert.equal(capacity.phase,'stopped');
+  assert.equal(capacity.report.needed-capacity.report.limit,525);
+  assert.equal(capacity.report.components.tools,15371);
+  assert.ok(!JSON.stringify(capacity).includes('must never'));
+  for(const phase of ['compacting','deferred']){
+    await runtime.send(phase);
+    await wait();
+    assert.deepEqual(runtime.overview().capacity,{phase,report:capacity.report});
+  }
+  await runtime.close();
+  assert.equal(runtime.state().capacity,undefined);
+});
+
+test('rejects malformed native capacity counts and observations for a different Session',async t=>{
+  const {contextCapacity}=await import('../dist/server/cli/protocol.js');
+  assert.throws(()=>contextCapacity({...rejected,report:{...rejected.report,needed:-1}}),/CLI count/);
+  assert.throws(()=>contextCapacity({...rejected,report:{...rejected.report,needed:786432}}),/Context rejection/);
+  const {runtime,wait}=fake(t,'emit("context_capacity",{session_id:"different",phase:"compacting"});');
+  await runtime.switch(null);
+  await runtime.send('inspect');
+  await wait(()=>!runtime.active);
+  assert.equal(runtime.state().capacity,undefined);
+  assert.match(JSON.stringify(runtime.state().messages),/estimate belongs to another Session/);
+});
+
 test('paste refusal never submits its body, and unavailable capture records only sample metadata', async t => {
   const {runtime, archive, received, wait} = fake(t, [
     'if (line === "/paste") emit("message", {text:"Paste is unavailable during recovery."});',

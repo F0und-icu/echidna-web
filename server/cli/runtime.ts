@@ -8,7 +8,7 @@ import type {TurnCost} from '../../shared/knowledge.js';
 import type {ConfigurationFile} from '../storage/configuration.js';
 import {SessionConfigurations, withAgentSource, type ConfigSnapshot, type RunningConfiguration} from '../storage/session-configurations.js';
 import {childExit, deferred, jsonCommand, lines, startChat,type CommandMapDriver} from './process.js';
-import {mcpConnections,mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
+import {contextCapacity,mcpConnections,mediaReference,modelRequest, modelResponse, numberField, object, parseRecord, stringField, tokenCounts} from './protocol.js';
 import {BadRequest, Conflict, errorMessage} from '../errors.js';
 import {configTable,parseConfig} from '../config.js';
 import {HistoryCache} from './history-cache.js';
@@ -58,6 +58,7 @@ export class Runtime {
   effectiveScope: 'project' | 'agent' | 'none' | null = null;
   lastTurn: 'completed' | 'cancelled' | 'stopped' | null = null;
   recovery?: InputRecovery;
+  private capacity?:ReturnType<typeof contextCapacity>;
   turnInProgress = false;
   lastToolResult?:ToolObservation;
   activeProcesses = false;
@@ -177,13 +178,14 @@ export class Runtime {
       recovery:this.recovery,
       composer:applied?.selections.get('primary') ?? null, vision:applied?.vision ?? null,
       media:applied?.media,taskSelection:applied?.runtime.task_selection??null,
+      autoCompact:applied?.runtime.auto_compact,capacity:this.capacity,
       sessions, messages:this.display.messages, timings:this.display.timings, ...this.reports.data};
   }
 
   overview() {
     const activity=this.display.activity;
     return {session:this.session,connected:this.active&&!this.broken,ready:this.ready,
-      recovery:this.recovery,
+      recovery:this.recovery,capacity:this.capacity,
       activity:activity?.role==='tool'?activity.name+' · '+(activity.state??activity.stage):activity?.text,activityTime:activity?.time};
   }
 
@@ -535,6 +537,7 @@ export class Runtime {
           this.appliedRevision = null;
         } else this.bindConfiguration(id, snapshot);
         this.session = id;
+        this.capacity=undefined;
         this.terminals.clear();
         this.turnInProgress = false;
         this.agentId = this.effectiveScope = null;
@@ -551,6 +554,10 @@ export class Runtime {
         this.archive.session(id);
         break;
       }
+      case 'context_capacity':
+        if(stringField(row,'session_id')!==this.session)throw new Error('Context estimate belongs to another Session.');
+        this.capacity=contextCapacity(row,this.capacity);
+        break;
       case 'pty':
         if (stringField(row,'session_id')!==this.session)throw new Error('PTY observation belongs to another Session.');
         if(typeof row.active_processes!=='boolean')throw new Error('Invalid PTY process observation.');
@@ -625,6 +632,8 @@ export class Runtime {
         if(!Array.isArray(row.mcp_tools)||row.mcp_tools.some((name,index,tools)=>typeof name!=='string'||!name||index>0&&String(tools[index-1])>=name)) {
           throw new Error('Echidna did not confirm a sorted MCP tool catalog.');
         }
+        // A successful reload replaces the provider session even for the same model.
+        if(row.status==='applied')this.capacity=undefined;
         reload.result={status:row.status,message:stringField(row,'message')};
         break;
       }
@@ -807,6 +816,7 @@ export class Runtime {
     this.inputReady = false;
     this.terminals.clear();
     this.recovery = undefined;
+    this.capacity=undefined;
     this.effectiveScope = null;
     this.paste?.resolve(false);
     this.image?.resolve(null);

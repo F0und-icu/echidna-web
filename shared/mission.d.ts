@@ -86,6 +86,7 @@ export interface MissionData {
   lessons:Lesson[]; evaluations:Evaluation[]; inbox:InboxMessage[];
 }
 export interface WorkerView extends Worker {
+  capacity?:import('./workbench.js').ContextCapacity;
   sessionStates:Record<string,SessionStatus>;
   connected:boolean; ready:boolean; recoveryRequired:boolean; activity:string; activityTime:string|null; settings:ComposerSettings | null;
   recovery?:InputRecovery;

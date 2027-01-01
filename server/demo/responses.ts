@@ -23,16 +23,20 @@ function selection(items: DemoInput[]): string {
   const lists = items.flatMap(item => (item.content ?? []).flatMap(part =>
     part.text?.startsWith(candidatesPrefix) ? [part.text.slice(candidatesPrefix.length)] : []));
   if (lists.length !== 1) throw new Error('Expected one Echidna task selection candidate list.');
-  const candidates = JSON.parse(lists[0]) as {tasks:{ref:string}[]; context:{ref:string}[]; input:{ref:string}};
+  const candidates = JSON.parse(lists[0]) as {tasks:{ref:string}[]; input:{ref:string};
+    context:{ref:string; summary_ref?:string; task_ref?:string; summary_task_refs?:string[]}[]};
   const ref = (row: {ref:string}) => {
     if (typeof row.ref !== 'string') throw new Error('Expected a task selection reference.');
     return row.ref;
   };
-  const first = candidates.tasks[0];
+  const summary = candidates.context.find(row=>row.summary_ref);
+  const focus = summary ? candidates.tasks.find(task=>task.ref===summary.task_ref) : candidates.tasks[0];
+  if(summary&&!focus)throw new Error('Expected the summary owner in the demo task list.');
   return JSON.stringify({
-    relation:first ? 'continue' : 'new',
-    focus:first ? {kind:'existing',task_ref:ref(first)} : {kind:'new_from_input',input_ref:ref(candidates.input)},
-    related_task_refs:[], required_context_refs:candidates.context.map(ref), unresolved_references:[],
+    relation:focus ? 'continue' : 'new',
+    focus:focus ? {kind:'existing',task_ref:ref(focus)} : {kind:'new_from_input',input_ref:ref(candidates.input)},
+    related_task_refs:summary?.summary_task_refs?.filter(id=>id!==focus?.ref)??[],
+    required_context_refs:summary ? [ref(summary)] : candidates.context.map(ref), unresolved_references:[],
   });
 }
 
@@ -54,7 +58,13 @@ export function demoEvents(wire: DemoRequest, number: number): DemoEvent[] {
   const mission=missionEvents(wire,number);if(mission)return mission;
   const events: DemoEvent[] = [];
   let counts: [number, number, number] = [1240, 820, 18];
-  if (!wire.tools?.length) {
+  if (!wire.tools?.length && wire.instructions?.includes('continuation handoff')) {
+    events.push({type:'response.output_text.delta',delta:JSON.stringify({
+      concise_progress:'Offline demo handoff. Check the recorded tool results before drawing conclusions.',
+      unresolved_questions:[],next_step_notes:[],
+    })});
+    counts=[710,350,32];
+  } else if (!wire.tools?.length) {
     const image = wire.input.some(item => item.content?.some(part => part.type === 'input_image'));
     const delta = image ? JSON.stringify({schema_version:2, summary:IMAGE_ANSWER, extracted_text:null,
       regions:[], task_observations:[], uncertainty:['The offline demo does not analyze image content.']}) : selection(wire.input);
