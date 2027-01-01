@@ -238,7 +238,9 @@ test('a new review precedes planning, and uncertain planning inputs never change
   const unknown=f.read().inbox.find(r=>r.plan);
   assert.equal(unknown.state,'unknown');
   f.idle('commander');await f.control.pump();
-  await f.finish([f.rows.id,f.sort.id]);
+  await assert.rejects(f.finish([f.rows.id,f.sort.id]),/excluded finding cannot verify the goal/);
+  await f.advance([f.rows.id],{stop:'excluded'});
+  await f.finish([f.sort.id]);
   assert.deepEqual(f.read().inbox.find(r=>r.plan),unknown);
   assert.equal(f.deliveries.length,2);
 });

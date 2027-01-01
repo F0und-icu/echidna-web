@@ -206,7 +206,7 @@ export async function finishVerification(data:MissionData,mission:Mission,items:
         }
         if(report.verifies&&!reports.includes(report.verifies))blockers.push('Cite the proposition verified by report '+id+': '+report.verifies);
         if(owner.proposition&&report.conclusion!=='supported'||report.conclusion==='excluded')
-          blockers.push('A '+report.conclusion+' finding cannot verify the goal: '+id);
+          blockers.push('This '+report.conclusion+' finding cannot verify the goal: '+id);
         if(report.checks.length&&report.checks.every(c=>c.result==='not_run'))
           blockers.push('This report has no executed acceptance check: '+id);
       }
