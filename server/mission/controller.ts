@@ -382,13 +382,13 @@ export class MissionControl {
       research:null,memory:null},this.workbench.runtime.binary,worker.project,this.file(worker).info().path,
     worker.commander?'commander':'worker')};
   }
-  command(raw:unknown) {
+  command(raw:unknown,checkCaller?:()=>void) {
     const input=object(raw),id=text(input.operation_id,'an operation ID'),action=text(input.action,'a command action');
     return this.queue(async()=>{
       const prior=this.store.begin(id,JSON.stringify(input));
       if(prior.reused)return prior.result;
       try {
-        const result=await this.perform(action,input);
+        const result=await this.perform(action,input,checkCaller);
         this.store.finish(id,result);this.schedule();return result;
       } catch(error) {this.store.fail(id,errorMessage(error));throw error;}
     });
@@ -552,11 +552,12 @@ export class MissionControl {
     return {binary:this.workbench.runtime.binary,source:this.workbench.runtime.project,
       project:worker.project,resources:this.sourceConfiguration(),file:this.file(worker)};
   }
-  private async modelCommand(action:string,input:Record<string,unknown>) {
+  private async modelCommand(action:string,input:Record<string,unknown>,checkCaller?:()=>void) {
     const worker=this.managedChild(input.worker,input.actor);
     if(input.native_session===undefined)throw new Conflict('Use a native model tool in the current commander turn.');
     const applying=action==='model.apply';
     if(applying) {
+      checkCaller?.();
       const data=this.store.read(),reason=this.workerReason(worker.id,data);
       if(reason)throw new Conflict(reason);
       if(this.pendingWakes(data).some(m=>m.worker===worker.id))throw new Conflict('Wait for this graph wake to settle before changing the model.');
@@ -565,10 +566,15 @@ export class MissionControl {
     const {result,choice,route}=await selectModels(this.modelContext(worker),settings,action,input);
     if(!applying)return result;
     if(choice.blockers.length)throw new Conflict('Cannot apply '+choice.provider+'/'+choice.model+': '+choice.blockers.join(', ')+'. Use model_recommend for alternatives.');
+    // A disconnected caller may leave a slow catalog lookup behind. Once the
+    // configuration step starts, finish its readback and record the outcome.
+    checkCaller?.();
     const {revision,resourcesRevision}=settings;
-    await this.configure(worker,{revision,resourcesRevision,provider:choice.provider,model:choice.model,effort:choice.effort},false,route);
-    if(!this.connections.get(worker.id)?.runtime.active)await this.open(worker);
-    const actual=await this.settings(worker.id);
+    let actual=await this.configure(worker,{revision,resourcesRevision,provider:choice.provider,model:choice.model,effort:choice.effort},false,route);
+    if(!this.connections.get(worker.id)?.runtime.active) {
+      await this.open(worker);
+      actual=await this.settings(worker.id);
+    }
     const current=currentModel(actual,parseConfig(this.connections.get(worker.id)!.runtime.appliedConfiguration.bytes));
     if(!matchesChoice(current,choice))
       throw new Conflict('The requested model and route were not confirmed. '+actual.update.message);
@@ -648,7 +654,8 @@ export class MissionControl {
       if(marked&&!alreadyPending&&file.read().revision===previousRevision)clearPending();
       throw error;
     }
-    this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
+    if(file.read().revision!==previousRevision)
+      this.update('worker.configured','Saved configuration for '+worker.name,{worker:worker.id},()=>{});
     return this.settings(worker.id);
   }
   private addMessage(worker:string,message:string|((id:string)=>string),kind:InboxMessage['kind'],
@@ -1206,7 +1213,7 @@ export class MissionControl {
       state:'queued',dispatched:false,blocker:null,created:now()};
   }
 
-  private async perform(action:string,input:Record<string,unknown>):Promise<unknown> {
+  private async perform(action:string,input:Record<string,unknown>,checkCaller?:()=>void):Promise<unknown> {
     if(input.native_session!==undefined) {
       const worker=this.worker(input.actor),runtime=this.connections.get(worker.id)?.runtime;
       if(!runtime?.active||runtime.session!==input.native_session||runtime.agentId!==worker.id||!runtime.turnInProgress) {
@@ -1219,7 +1226,7 @@ export class MissionControl {
         if(input.actor!==mission.commander)throw new Conflict('Only the commander can search the reviewed project library.');
         return this.knowledge().search(input.query);
       }
-      case 'model.preflight':case 'model.recommend':case 'model.apply':return this.modelCommand(action,input);
+      case 'model.preflight':case 'model.recommend':case 'model.apply':return this.modelCommand(action,input,checkCaller);
       case 'worker.create': {
         const worker=await this.createWorker(input);
         return input.native_session!==undefined?{id:worker.id}:worker;

@@ -19,6 +19,17 @@ export class MissionStore {
     try {return read(db);} finally {db.close();}
   }
   static savedWorkers(directory:string) {return this.readOnly(directory,[],workers);}
+  static modelOperation(directory:string,id:string) {
+    const missing={operation_id:id,status:'not_recorded'};
+    return this.readOnly(directory,missing,db=>{
+      const row=db.prepare("SELECT result,error FROM operations WHERE id=? AND json_extract(request,'$.action')='model.apply'")
+        .get(id) as {result:string|null;error:string|null}|undefined;
+      if(!row)return missing;
+      if(row.error!==null)return {operation_id:id,status:'recorded_error',error:row.error};
+      if(row.result!==null)return {operation_id:id,status:'completed',result:JSON.parse(row.result)};
+      return {operation_id:id,status:'unconfirmed'};
+    });
+  }
   static snapshot(directory:string) {
     return this.readOnly(directory,{revision:0,data:empty()},db=>{
       const row=db.prepare('SELECT data, (SELECT coalesce(max(sequence),0) FROM events) AS revision FROM state WHERE id=1').get() as {data:string;revision:number};

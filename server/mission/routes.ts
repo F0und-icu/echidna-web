@@ -74,7 +74,11 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     ? service(request).operatingGuide(text(request.query.worker,'a worker ID'))
     : service(request).guidance(text(request.query.worker,'a worker ID'),optionalText(request.query.document,'a document ID')));
   app.get('/api/missions/help',async()=>({version:1,guide:await readFile(new URL('../../../assets/mission/capability.md',import.meta.url),'utf8')}));
-  app.post('/api/missions/command',request=>service(request).command(request.body));
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/model-operation',request=>
+    MissionStore.modelOperation(workbench().archive.directory,text(request.query.id,'an operation ID')));
+  app.post('/api/missions/command',(request,reply)=>service(request).command(request.body,()=>{
+    if(reply.raw.destroyed)throw new Conflict('The caller disconnected before the model configuration step.');
+  }));
   app.post<{Querystring:Record<string,unknown>}>('/api/missions/message',async request=>{
     await withImage(request,data=>service(request).sendAttachment(text(request.query.worker,'a worker ID'),data.session,data.text,data.image).then(()=>{}));
     return {ok:true};

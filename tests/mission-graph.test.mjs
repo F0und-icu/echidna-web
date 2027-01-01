@@ -190,9 +190,12 @@ test('model selection checks channel restrictions, modality, window, effort and 
     assert.equal(separate.current.vision_model,'fixture-text');
     assert.equal(separate.vision_check.declared_image,true);
     assert.equal(separate.vision_check.provider,'camera');
+    const savedEvents=async()=>(await f.board()).events.filter(e=>e.kind==='worker.configured'&&e.worker===worker).length;
+    const beforeRepeat=await savedEvents();
     const next=await check('model.apply',{input:'text'});
     assert.deepEqual(next.current,separate.current);
     assert.equal(next.revision,separate.revision);
+    assert.equal(await savedEvents(),beforeRepeat,'confirming an unchanged selection does not record another save');
     assert.match((await check('model.preflight',{provider:'camera',input:'text'},400)).error,/distinct/);
   } finally {release();}
 });

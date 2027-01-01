@@ -26,6 +26,12 @@ Every CLI mutation JSON requires a stable, unique `operation_id` and an `action`
 Reuse that operation_id only to retrieve the outcome of the identical command.
 An unconfirmed outcome needs inspection, never a new automatic dispatch.
 
+After a lost `model_apply` response, append `model-operation --id ORIGINAL_OPERATION_ID`
+to the control CLI argv. This reads the coordinator ledger, including after a
+restart. `completed` contains the original result and `recorded_error` contains
+the original error. `unconfirmed` has no terminal record. `not_recorded` can
+also mean the command is still queued. Neither state authorizes a retry.
+
 Actions and fields (strings unless indicated):
 
 - `worker.create`: id (lowercase letters/digits/hyphens), name, purpose;
