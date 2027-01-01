@@ -337,6 +337,12 @@ test('accepted evidence grows the next graph level through the native commander 
     return call('worker_create',{id:'reader',name:'Reader',purpose:'Check counts.',persona:'Be precise.',methods:'Compare each row.'});
   };
   const f=await fixture(t,{drive,parallelism:1,observeSelection:wire=>selections.push(wire)});
+  // Each level includes a separate execution and review. Check progress at
+  // those boundaries within the test's existing end-to-end deadline.
+  for(const [title] of steps) {
+    await f.until(s=>errors.length||s.items.some(item=>item.title===title&&item.state==='accepted'));
+    assert.deepEqual(errors,[]);
+  }
   const board=await f.until(s=>errors.length||s.missions[0].state==='completed'&&s.workers.find(w=>w.commander).ready);
   assert.deepEqual(errors,[]);
   assert.equal(selections.length,1);
