@@ -11,7 +11,7 @@ const formError = 'Expected one session, one text message and one image or audio
 export type Attachment = {path:string;name:string;kind:'image'|'audio'};
 type Upload = {session:string; text:string; image:Attachment};
 
-export async function withImage(request: FastifyRequest, send: (data: Upload) => Promise<void>) {
+export async function withImage<T>(request: FastifyRequest, send: (data: Upload) => Promise<T>) {
   const temp = await mkdtemp(join(tmpdir(), 'echidna-upload-'));
   let image: Attachment | undefined, text: string | undefined, session: string | undefined;
   let textBytes = 0;
@@ -43,6 +43,7 @@ export async function withImage(request: FastifyRequest, send: (data: Upload) =>
       }
     }
     if (session === undefined || text === undefined || image === undefined) throw new BadRequest(formError);
-    await send({session, text, image});
+    // The consumer must finish copying the upload before the temporary directory is removed.
+    return await send({session, text, image});
   } finally { await rm(temp, {recursive:true, force:true}); }
 }

@@ -85,14 +85,17 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
       return item;
     }
     function workerItem(worker:WorkerView) {
-      const item=node('li','mission-session-worker');item.dataset.worker=worker.id;item.append(entry(worker,worker.session,true));
+      const item=node('li','mission-session-worker');item.dataset.worker=worker.id;
+      // Archiving the current child clears its Session pointer but keeps the worker identity.
+      const showCurrent=worker.commander||!worker.sessions.length||worker.session!==null&&worker.sessionStates[worker.session]==='active';
+      if(showCurrent)item.append(entry(worker,worker.session,true));
       const previous=worker.sessions.filter(value=>value!==worker.session&&worker.sessionStates[value]==='active').toReversed();
       if(previous.length){
         const details=node('details','mission-session-history'),summary=node('summary'),list=node('ul');
         details.dataset.workerHistory=worker.id;details.open=expanded.has(worker.id);
         summary.dataset.pickerKey='history:'+worker.id;
         summary.setAttribute('aria-label','Saved Sessions for '+worker.name);
-        summary.append(icon('requests'),node('span','','Saved Sessions'),node('small','',String(previous.length)));
+        summary.append(icon('requests'),node('span','',showCurrent?'Saved Sessions':worker.name),node('small','',String(previous.length)));
         for(const value of previous){const row=node('li');row.append(entry(worker,value,false));list.append(row);}
         details.append(summary,list);item.append(details);
       }
@@ -101,10 +104,16 @@ export function setupMissionSessionPicker(root:HTMLElement,onSelect:(workerId:st
     tree.replaceChildren();
     const main=workers.find(worker=>worker.commander);
     const children=node('ul','mission-session-children');
-    for(const worker of workers.filter(worker=>!worker.commander))children.append(workerItem(worker));
+    for(const worker of workers.filter(worker=>!worker.commander)){
+      const item=workerItem(worker);
+      if(item.childElementCount)children.append(item);
+    }
     if(main){const item=workerItem(main);if(children.childElementCount)item.append(children);tree.append(item);}
     else tree.append(...children.children);
-    if(focused)[...tree.querySelectorAll<HTMLElement>('[data-picker-key]')].find(item=>item.dataset.pickerKey===focused)?.focus({preventScroll:true});
+    if(focused){
+      const items=controls();
+      (items.find(item=>item.dataset.pickerKey===focused)??items[0]??panel).focus({preventScroll:true});
+    }
     panel.scrollTop=scroll;position();
   }
   return {button,update,close};

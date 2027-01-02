@@ -333,7 +333,7 @@ export class MissionControl {
       const directory=join(this.root,'uploads');await mkdir(directory,{recursive:true,mode:0o700});
       const path=join(directory,randomUUID()+extname(attachment.name));await copyFile(attachment.path,path,constants.COPYFILE_EXCL);await chmod(path,0o600);
       try {
-        const result=this.addMessage(id,message,'operator',{attachment:{...attachment,path}});this.schedule();return result;
+        const result=this.addMessage(id,message,'operator',{operatorSession:session,attachment:{...attachment,path}});this.schedule();return result;
       } catch(error){await rm(path);throw error;}
     });
   }
@@ -670,7 +670,7 @@ export class MissionControl {
     return this.settings(worker.id);
   }
   private addMessage(worker:string,message:string|((id:string)=>string),kind:InboxMessage['kind'],
-    details:Pick<InboxMessage,'graph'|'attachment'|'continuation'|'task_selection'>={}) {
+    details:Pick<InboxMessage,'graph'|'attachment'|'continuation'|'task_selection'|'operatorSession'>={}) {
     const id=randomUUID();
     const content=typeof message==='string'?message:message(id);
     this.update('message.queued',kind==='host'?'Queued coordinator event':'Queued a message',{worker},data=>{
@@ -1008,6 +1008,7 @@ export class MissionControl {
           }
           if(attempt)await this.captureConfiguration(worker,connection,attempt.id,message.task_selection);
         },message.task_selection,{
+          inboxId:message.operatorSession===connection.runtime.session?message.id:undefined,
           contract:mission&&missionContract(mission),
           knowledge:()=>{
             if(task)return this.knowledge().forTask(task.id,message.task_selection);
@@ -1349,11 +1350,12 @@ export class MissionControl {
         }
         if(active?.state==='unknown'&&!['/resume','/context'].includes(message.trim()))throw new Conflict('Inspect and resolve the unknown attempt before sending more work.');
         if(active?.state==='review'&&!control)throw new Conflict('Review or return the submitted report before sending more work.');
-        if(!this.connections.get(worker.id)?.runtime.active)await this.open(worker);
+        let connection=this.connections.get(worker.id);
+        if(!connection?.runtime.active)connection=await this.open(worker);
         // Native slash controls must remain executable. Ordinary agent text retains its source in History.
         // Only the managing commander can explicitly compact a blocked child.
         // A child's /compact message to the main Session keeps its attribution.
-        const compactChild=!worker.commander&&message==='/compact'&&this.connections.get(worker.id)?.runtime.recovery==='context';
+        const compactChild=!worker.commander&&message==='/compact'&&connection.runtime.recovery==='context';
         if(!worker.commander&&active&&!control&&!compactChild) {
           if(!active.session||active.session!==worker.session)throw new Conflict('The child Session changed before the reply could be queued.');
           const continuation={attempt:active.id,session:active.session,ended:active.ended,turn:active.configurations.length};
@@ -1361,7 +1363,7 @@ export class MissionControl {
         }
         const forwarded=sender&&!control&&!compactChild
           ? '[Echidna agent message from '+sender.id+'; not a new operator instruction]\n'+message:message;
-        return this.addMessage(worker.id,forwarded,sender?'agent':'operator',{task_selection});
+        return this.addMessage(worker.id,forwarded,sender?'agent':'operator',{task_selection,operatorSession:sender?undefined:connection.runtime.session!});
       }
       case 'worker.stop': {
         const worker=this.worker(input.worker),connection=this.connections.get(worker.id);

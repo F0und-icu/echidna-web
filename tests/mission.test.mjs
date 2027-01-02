@@ -56,8 +56,42 @@ async function fixture(t,events=(wire,n)=>wire.tools?.length?response(n,'Offline
       checks:[{criterion:task.acceptance[0],result:'passed',evidence:[path]}],...extra});
     return {report,attempt,path};
   };
-  return {demo,get,attachment,board,send,request,wait,mission,worker,item,submit,restart:async()=>{await stop();await start();}};
+  return {demo,get origin(){return origin;},get,attachment,board,send,request,wait,mission,worker,item,submit,restart:async()=>{await stop();await start();}};
 }
+
+test('Mission operator queue IDs follow duplicate text and an upload into the live conversation only',options,async t=>{
+  const requests=[];
+  const f=await fixture(t,(wire,n)=>{
+    requests.push(JSON.stringify(wire));
+    return wire.tools?.length?response(n,'Observed.'):demoEvents(wire,n);
+  });
+  const mission=await f.mission();
+  const initial=await f.wait(b=>b.workers[0].ready&&b.inbox.every(m=>m.state==='sent'));
+  const session=initial.workers[0].session,text='Review the same note.';
+  await f.send({action:'mission.pause',mission:mission.id});
+  const send=()=>f.send({action:'worker.send',worker:'commander',session,text});
+  const a=await send(),b=await send();
+  const data=new FormData();
+  data.set('session',session);data.set('text',text);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwmdYEAAJOAU0NILKpAAAAAElFTkSuQmCC','base64');
+  data.set('image',new Blob([png],{type:'image/png'}),'note.png');
+  const upload=await fetch(f.origin+'/api/missions/message?worker=commander',{method:'POST',headers:{Origin:f.origin},body:data});
+  assert.equal(upload.status,200,await upload.clone().text());
+  const c=await upload.json();
+  assert.ok(c.ok);assert.equal(c.state,'queued');
+  const ids=[a.id,b.id,c.id];assert.equal(new Set(ids).size,3);
+  const inspect=()=>f.get('/api/missions/inspect?worker=commander&session='+session+'&messages=delta');
+  const queued=(await f.board()).inbox.filter(m=>m.operatorSession===session);
+  assert.deepEqual(queued.map(m=>m.id),ids);
+  assert.ok(queued.every(m=>m.state==='queued'));
+  assert.ok(!(await inspect()).messages.some(m=>ids.includes(m.inbox_id)));
+  await f.send({action:'mission.resume',mission:mission.id});
+  await f.wait(b=>b.workers[0].ready&&b.inbox.every(m=>m.state==='sent'));
+  const rows=(await inspect()).messages.filter(m=>m.role==='user'&&m.text===text);
+  assert.deepEqual(rows.map(m=>m.inbox_id),ids);
+  assert.equal(rows[2].image_name,'note.png');
+  assert.ok(!requests.some(wire=>ids.some(id=>wire.includes(id))),'display correlation stays out of model input');
+});
 
 test('mission Memory lists separate project and Agent notes for the selected worker',options,async t=>{
   const f=await fixture(t);await f.worker('writer');await f.worker('reviewer');

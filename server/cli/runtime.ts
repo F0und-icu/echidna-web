@@ -835,7 +835,7 @@ export class Runtime {
     }
   }
 
-  send(input: string, image?: {path: string; name: string;kind?:Attachment['kind']},taskSelection=false) {
+  send(input: string, image?: {path: string; name: string;kind?:Attachment['kind']},taskSelection=false,inboxId?:string) {
     return this.exclusive(async () => {
       if (typeof input !== 'string' || !input.trim()) throw new BadRequest('Enter a message.');
       const normalized=input.replaceAll('\r\n','\n'),command=nativeCommand(normalized);
@@ -882,7 +882,7 @@ export class Runtime {
         }
         const auto=!command&&this.autoContext&&this.appliedHostText!==undefined&&this.appliedRuntime.task_selection&&!this.commandMap
           &&text!=='/end'&&!this.display.messages.some(row=>row.role==='user'&&!nativeCommand(row.text));
-        await this.writeInput(text, image?.name,taskSelection,auto);
+        await this.writeInput(text, image?.name,taskSelection,auto,inboxId);
       } catch (error) {
         // EOF clears a possibly queued image before another user's message can consume it.
         if (mayHaveImage) await this.close();
@@ -891,7 +891,7 @@ export class Runtime {
     });
   }
 
-  private async writeInput(text: string, imageName?: string,taskSelection=false,auto=false) {
+  private async writeInput(text: string, imageName?: string,taskSelection=false,auto=false,inboxId?:string) {
     let data = text + '\n';
     if (taskSelection||auto||text.includes('\n')) {
       this.paste = deferred<boolean>();
@@ -906,7 +906,7 @@ export class Runtime {
       this.binding = 'needed';
       this.agentId = this.effectiveScope = null;
     }
-    this.display.user(text, imageName);
+    this.display.user(text, imageName,inboxId);
     if(!nativeCommand(text)){
       this.turnInProgress=true;
       this.archive.title(this.session!, withoutModelContext(text));

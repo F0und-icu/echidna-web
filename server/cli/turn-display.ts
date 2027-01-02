@@ -55,10 +55,10 @@ export class TurnDisplay {
     this.messages.push(this.activity);
   }
 
-  user(text: string, imageName?: string) {
+  user(text: string, imageName?: string,inboxId?:string) {
     // Capacity actions have no task timing of their own.
     if(text!=='/context'&&text!=='/compact')this.checkpoints.clear();
-    this.messages.push({role:'user', text, time:now(), state:null, image_name:imageName});
+    this.messages.push({role:'user', text, time:now(), state:null, image_name:imageName,inbox_id:inboxId});
   }
 
   media(role:'user'|'assistant'|'tool',reference:MediaReference,call:string|null) {

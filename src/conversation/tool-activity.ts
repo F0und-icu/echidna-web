@@ -84,7 +84,7 @@ export function sameEvent(a: Message | Row | ActivityItem | undefined, b: Messag
   if (!a || !('text' in a) || a.role !== b.role || a.text !== b.text || a.time !== b.time || a.state !== b.state) return false;
   if ('media' in a || 'media' in b)if(JSON.stringify('media' in a?a.media:undefined)!==JSON.stringify('media' in b?b.media:undefined))return false;
   if (a.role === 'tool' && b.role === 'tool') return a.stage === b.stage && a.call_id === b.call_id && a.name === b.name;
-  if ((a.role === 'user'||a.role==='assistant') && (b.role === 'user'||b.role==='assistant')) return a.image_name === b.image_name && a.image_artifact === b.image_artifact&&a.audio_artifact===b.audio_artifact;
+  if ((a.role === 'user'||a.role==='assistant') && (b.role === 'user'||b.role==='assistant')) return a.inbox_id===b.inbox_id&&a.image_name === b.image_name && a.image_artifact === b.image_artifact&&a.audio_artifact===b.audio_artifact;
   return true;
 }
 

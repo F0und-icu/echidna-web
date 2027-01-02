@@ -102,6 +102,31 @@ export async function missionPickerChecks(workspace:Page,folder?:string){
     });
     assert.equal(await panel.locator('button[data-session=main-15]').count(),0,'archived history is omitted without changing the identity tree');
     assert.equal(await panel.locator('.mission-session-children>.mission-session-worker').count(),2);
+    await panel.locator('button[data-session=research-2]').focus();
+    await page.evaluate(()=>{
+      const target=window as unknown as Fixture,child=target.workers[1];
+      child.sessionStates['research-2']='archived';child.session=null;
+      target.picker.update(target.workers,target.selected.workerId,target.selected.session);
+    });
+    const child=panel.locator('.mission-session-worker[data-worker=research]');
+    assert.equal(await child.locator('button[data-current=true]').count(),0,'archiving does not leave a Not started placeholder');
+    assert.equal(await child.locator('button[data-session=research-2]').count(),0);
+    assert.ok(await main.evaluate(el=>el===document.activeElement),'keyboard focus stays in the picker when the focused child is archived');
+    await child.locator('summary').filter({hasText:'Research analyst'}).click();
+    assert.ok(await child.locator('button[data-session=research-1]').isVisible(),'other active history is still selectable');
+    await page.evaluate(()=>{
+      const target=window as unknown as Fixture;
+      target.workers[1].sessionStates['research-1']='archived';
+      target.picker.update(target.workers,target.selected.workerId,target.selected.session);
+    });
+    assert.equal(await child.count(),0,'an entirely archived child is omitted');
+    assert.ok(await panel.locator('button[data-worker=review]').isVisible(),'a never-started child is distinct from an archived one');
+    await page.evaluate(()=>{
+      const target=window as unknown as Fixture,child=target.workers[1];
+      child.sessionStates['research-2']='active';child.session='research-2';
+      target.picker.update(target.workers,target.selected.workerId,target.selected.session);
+    });
+    assert.ok(await child.locator('button[data-session=research-2]').isVisible(),'a restored child returns without a reload');
     await page.evaluate(()=>{const target=window as unknown as Fixture;target.picker.update([], '',null);});
     assert.equal(await trigger.isDisabled(),true);assert.equal(await panel.isVisible(),false);
   }catch(error){await screenshot(page,folder,'mission-picker-failure.png');throw error;}

@@ -550,7 +550,7 @@ export class Workbench {
   }
 
   send(id: unknown, text: string, image?: {path:string; name:string;kind?:'image'|'audio'}, beforeInput?:()=>Promise<void>,taskSelection=false,
-    sources?:{contract?:ReturnType<typeof missionContract>;knowledge:(enabled:boolean)=>Promise<KnowledgeBrief|undefined>|undefined}) {
+    sources?:{inboxId?:string;contract?:ReturnType<typeof missionContract>;knowledge:(enabled:boolean)=>Promise<KnowledgeBrief|undefined>|undefined}) {
     return this.exclusive(async () => {
       const session = this.active(id);
       if (!this.runtime.ready) throw new Conflict('Echidna is not ready for input.');
@@ -591,7 +591,7 @@ export class Workbench {
       }
       if(taskSelection&&!this.runtime.supportsMapSelection)throw new Conflict('This CLI does not support per-instruction context selection.');
       await beforeInput?.();
-      return this.runtime.send(text, image,taskSelection);
+      return this.runtime.send(text, image,taskSelection,sources?.inboxId);
     });
   }
 

@@ -318,7 +318,7 @@ export function createConversationRenderer(transcript: HTMLElement, options: Opt
           }
           const view = chatRow(item, onError,mediaSource);
           if(item.role==='assistant')view.querySelector('header')!.append(messageCopy(()=>(previous[i] as ChatMessage).text,onError));
-          if(item.role==='user')presentInput?.(view,item.text);
+          if(item.role==='user')presentInput?.(view,item);
           if (existing) existing.replaceWith(view);
           else transcript.append(view);
         }

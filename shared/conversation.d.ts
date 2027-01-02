@@ -8,6 +8,8 @@ interface MessageBase {
 
 export interface ChatMessage extends MessageBase {
   role: 'assistant' | 'user' | 'system';
+  /** Web inbox correlation on a live Mission input. Native history has no queue IDs. */
+  inbox_id?:string;
   restored?:true;
   image_name?: string;
   image_artifact?: string;

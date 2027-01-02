@@ -34,6 +34,7 @@ import {setupMissionWindows} from './windows.js';
 import {createMissionRequests} from './requests.js';
 import {setupMissionSessionPicker,workerStatus} from './session-picker.js';
 import {setupMissionPicker} from './mission-picker.js';
+import {MissionOutbox} from './outbox.js';
 import {sessionManagement} from '../session-management.js';
 
 const views=[['map','Task map','grid'],['conversation','Conversation','persona'],['sessions','All sessions','phases'],
@@ -52,7 +53,14 @@ const missionModels=(provider:string,worker?:string,refresh=false)=>api<CatalogM
   +new URLSearchParams({provider,...(worker?{worker}:{}),...(refresh?{refresh:'true'}:{})}));
 const missionSettings=(worker:string,catalogs?:'text'|'vision'|'media')=>api<ComposerSettings>('/api/missions/composer?'
   +new URLSearchParams({worker,...(catalogs?{catalogs}:{})}));
-const postCommand=(body:Record<string,unknown>)=>api('/api/missions/command','POST',{operation_id:crypto.randomUUID(),...body});
+const postCommand=<T=unknown>(body:Record<string,unknown>)=>api<T>('/api/missions/command','POST',{operation_id:crypto.randomUUID(),...body});
+
+function sendMessage(worker:string,session:string|null,text:string,file?:File) {
+  if(!file)return postCommand<{id:string}>({action:'worker.send',worker,session,text});
+  const form=new FormData();
+  form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
+  return api<{id:string}>('/api/missions/message?'+new URLSearchParams({worker}),'POST',form);
+}
 
 function field(name:string,title:string,multiline=false,value='',required=true) {
   const wrap=node('label','mission-field'),input=multiline?node('textarea'):node('input');
@@ -71,7 +79,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
   let savingModel=false,updateComposer:((worker?:WorkerView)=>void)|undefined;
-  const sidebar=at('#mission-sessions'),drafts=new Map<string,{text:string}>(),pendingSends=new Set<string>();let treeExpanded=true;
+  const sidebar=at('#mission-sessions'),drafts=new Map<string,{text:string}>();let treeExpanded=true;
+  let outbox:MissionOutbox|undefined;
   const configurationEditors=new Map<string,ReturnType<typeof createSessionConfiguration>>();
   let activeConfiguration:{editor:ReturnType<typeof createSessionConfiguration>;worker:string;session:string}|undefined;
   const header=node('div','mission-header'),toolbar=node('div','mission-toolbar'),content=node('div','mission-content');
@@ -553,7 +562,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
 
   function renderHeader(mission:Mission|undefined) {
     const context=inspectedIdentity(mission);
-    const revision=JSON.stringify([mission?.id,mission?.pendingStart,mission?.limits,mission?.acceptance,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,workerStatus(w)]),windows.maximized,
+    const revision=JSON.stringify([mission?.id,mission?.pendingStart,mission?.limits,mission?.acceptance,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,w.sessionStates,workerStatus(w)]),windows.maximized,
       ['map','reader','activity','overview'].map(id=>windows.isVisible(id))]);
     if(headerKey===revision)return;headerKey=revision;
     const query=new URLSearchParams();
@@ -907,7 +916,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const element=node('div','mission-transcript conversation-log'),source=new ConversationSource();
       const outputQuery=(call:string)=>new URLSearchParams({worker:worker.id,session:session!,call,preview:'1'});
       const access=commandAccess(element,'/api/missions/output?'+new URLSearchParams({worker:worker.id,session:session!,check:'1'}));
-      reader={worker:worker.id,session,element,source,access,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,presentInput,
+      reader={worker:worker.id,session,element,source,access,stage:transcriptStage(element),timing:turnClock(),top:0,again:false,render:createConversationRenderer(element,{onError,
+        presentInput(row,input){
+          presentInput(row,input.text);
+          if(outbox?.worker===worker.id&&outbox.session===session&&input.inbox_id)outbox.displayedInput(input.inbox_id);
+        },
         inspectCommand:access.inspectCommand,
         mediaSource:(source,blob)=>'/api/missions/media?'+new URLSearchParams({worker:worker.id,session:session!,source,...(blob?{blob}:{})}),
         onListChildren:call=>{const query=outputQuery(call);query.set('list','true');return api<ChildListReply>('/api/missions/output?'+query);},
@@ -954,7 +967,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         session:w.connected&&w.session===session?session:null,capacity:w.capacity,enabled:w.settings?.applied?.runtime.auto_compact,
         change:w.settings?.update,ready:w.ready,recovery:w.recovery,locked
       });
-      if(worker.commander&&session===worker.session){
+      if(outbox?.worker===worker.id&&outbox.session===session){
         const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),error=node('p','mission-form-error');
         error.setAttribute('role','alert');
         input.rows=1;input.placeholder='Message…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)?.text??'';send.type='submit';
@@ -972,7 +985,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         mediaButtons(options,(button,role)=>{void picker.open(button,worker.id,role).catch(onError);});
         row.append(input,capacity.element,send);composer.append(row,options,error);
         let current=worker;
-        const sending=()=>pendingSends.has(draftKey);
+        const delivery=outbox,sending=()=>delivery.sending;
         const attachment=setupAttachment(composer,{key:()=>session,disabled:sending,
           audio:()=>!!current.settings?.media?.transcription.provider,changed:()=>updateSend(),error:onError});
         const recovery=setupRecovery(composer,text=>{
@@ -1004,14 +1017,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
           if(send.disabled||!input.value.trim())return;
           const text=input.value,submitted=drafts.get(draftKey);
           if(document.activeElement===send)input.focus({preventScroll:true});
-          pendingSends.add(draftKey);updateComposer!();error.textContent='';
+          const file=current.recovery?undefined:attachment.file(session!);
+          delivery.start(text,file?.name);updateComposer!();error.textContent='';
+          let receipt:{id:string}|undefined;
           try{
-            const file=current.recovery?undefined:attachment.file(session!);
-            if(file){
-              const form=new FormData();form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
-              await api('/api/missions/message?'+new URLSearchParams({worker:worker.id}),'POST',form);
-              attachment.clear(session!);
-            }else await postCommand({action:'worker.send',worker:worker.id,session,text});
+            receipt=await sendMessage(worker.id,session,text,file);
+            if(file)attachment.clear(session!);
             // A replacement form may already hold a new draft, even with identical text.
             if(drafts.get(draftKey)===submitted){
               drafts.delete(draftKey);
@@ -1022,14 +1033,14 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
             else onError(cause);
             return;
           }finally{
-            pendingSends.delete(draftKey);
+            delivery.finish(receipt?.id);
             if(detailKey===key)updateComposer!();
           }
           // Start the visible Session's delta before the map read, without forcing layout after clearing the draft.
           if(current.ready&&!document.hidden&&composer.isConnected&&!composer.closest('[hidden]'))void renderSessionDetail(current).catch(onError);
           void refresh();
         };
-        conversation.append(composer);
+        conversation.append(delivery.element,composer);
       }else {
         const hint=node('p','mission-output-hint',worker.commander?'Viewing a saved Session. Select the current Session to continue the main conversation.':'Viewing a child Session. Send new instructions through the main conversation.');
         const footer=node('div','mission-capacity-footer');
@@ -1092,7 +1103,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const stored=session&&worker.sessionStates[session];
     const phase=workerStatus(worker);
     const caption=stored&&stored!=='active'?label(stored):!current?'Saved history':phase==='recovery'?'Recovery required':readable(phase);
-    const queued=current&&worker.commander?state!.inbox.filter(m=>m.worker===worker.id&&m.state==='queued').length:0;
+    const queued=outbox?.worker===worker.id&&outbox.session===session?outbox.queued:0;
     const summary=queued?caption+' · '+queued+' queued':caption;
     if(status.textContent!==summary)status.textContent=summary;
     status.title=current&&worker.commander&&(queued||!worker.ready)?'New messages wait for the next input boundary':'';
@@ -1220,6 +1231,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       refreshAgain=false;
       if(root.hidden)sidebarWorkers=(await api<MissionSidebar>('/api/missions/sidebar')).workers;
       else {state=await api<MissionSnapshot>('/api/missions');sidebarWorkers=state.workers;
+        const main=state.workers.find(w=>w.commander);
+        if(!main||main.session&&main.sessionStates[main.session]!=='active')outbox=undefined;
+        else {
+          if(outbox?.worker!==main.id||outbox.session!==main.session)outbox=new MissionOutbox(main.id,main.session);
+          outbox.sync(state.inbox);
+        }
         for(const [key,reader] of transcripts){const worker=state.workers.find(worker=>worker.id===reader.worker),status=reader.session&&worker?.sessionStates[reader.session];
           if(!worker||status==='deleted'||status==='deleting'){
             if(detail.contains(reader.element))inspection++;

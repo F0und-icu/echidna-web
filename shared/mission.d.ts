@@ -73,6 +73,7 @@ export interface GraphChange {
 export interface MissionEvent {sequence:number; time:string; mission:string | null; worker:string | null; item:string | null; kind:string; text:string}
 export interface InboxMessage {
   id:string;worker:string;text:string;kind:'operator'|'host'|'agent';state:'queued'|'sent'|'unknown'|'cancelled';created:string;
+  operatorSession?:string;
   graph?:{mission:string;item:string;outcome?:'claimed'|'unclaimed'|'interrupted';resolution?:string};
   awaitingReport?:string;
   task_selection?:boolean;

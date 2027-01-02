@@ -605,10 +605,33 @@
 }
 @keyframes read-status { from { opacity:0; } }
 .mission-detail[data-kind=session] .mission-transcript { flex:1; min-height:0; max-height:none; overflow:auto; margin-top:8px; padding:0 4px 8px 0; }
+/* Measure the latest exchange before a jump. Estimates for the previous rows
+   otherwise change the scroll limit after the browser reaches it. */
+.mission-transcript.conversation-log > :is(.chat-entry,.chat-activity):nth-last-child(-n+8) { content-visibility:visible; }
 .mission-session-results { min-height:0; flex:1; overflow:auto; padding:12px 5px 0 0; }
 .mission-output-hint { font-size:.83rem; color:var(--muted); line-height:1.5; padding:9px 0 0; margin:0; }
 .mission-capacity-footer { flex:none; padding:.6rem 0 .12rem; border-top:1px solid var(--line); }
 .mission-capacity-footer .mission-output-hint { flex:1; min-width:0; padding:0; overflow-wrap:anywhere; }
+.mission-outbox { flex:none; max-height:clamp(calc(var(--compact-size) + 2px),32%,9rem); overflow:auto; overflow-anchor:none; overscroll-behavior:contain; }
+.mission-outbox:empty { display:none; }
+.mission-pending { border:1px solid var(--line); border-radius:var(--control-radius); background:var(--tint); color:var(--sage); }
+.mission-pending+.mission-pending { margin-top:4px; }
+.mission-pending summary { display:flex; align-items:center; gap:7px; min-height:var(--compact-size); padding:5px 9px; font:12px/1.4 var(--sans); cursor:pointer; list-style:none; }
+.mission-pending summary::-webkit-details-marker { display:none; }
+.mission-pending summary:hover { background:var(--rail); border-radius:inherit; }
+.mission-pending summary:focus-visible { outline-offset:-2px; }
+.mission-pending .icon { width:14px; height:14px; flex:none; }
+.mission-pending[open] .icon:last-child { rotate:180deg; }
+.mission-pending strong { font:600 11px var(--sans); }
+.mission-pending-text,.mission-pending-file { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.mission-pending-text { flex:1; color:var(--ink); }
+.mission-pending-file { max-width:30%; padding:2px 5px; background:var(--panel); border-radius:5px; font-size:11px; color:var(--muted); }
+.mission-pending pre { margin:0; padding:7px 10px; border-top:1px solid var(--line); font:12px/1.5 var(--sans); color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
+.mission-pending:is([data-phase=unknown],[data-phase=cancelled]) { color:var(--walnut); }
+@media (prefers-reduced-motion:no-preference) {
+  .mission-pending:is([data-phase=sending],[data-phase=sent]) .icon:first-child { animation:mission-sync 1.4s ease-in-out infinite; }
+  @keyframes mission-sync { 50% { opacity:.42; } }
+}
 .mission-chat-composer.composer { margin:6px 0 0; padding:6px 8px; }
 @media (min-width:761px) {
   .mission-chat-composer { --control-size:var(--compact-size); }

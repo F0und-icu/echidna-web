@@ -11,7 +11,7 @@ export interface Options {
   onListChildren?: ListChildren;
   inspectCommand?: (node:ToolElement)=>void;
   mediaSource?:MediaSource;
-  presentInput?: (row:HTMLElement,text:string)=>void;
+  presentInput?: (row:HTMLElement,input:ChatMessage)=>void;
 }
 export interface SessionView { session: string | null; connected: boolean; ready: boolean }
 export interface ToolRecord { role: 'tool'; name: string; frames: ToolFrame[] }

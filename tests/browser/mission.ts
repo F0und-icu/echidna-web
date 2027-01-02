@@ -176,6 +176,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await page.getByText('Verify the actual artifact before accepting the report.',{exact:true}).waitFor();
   const children=page.locator('.mission-tree-children .mission-tree-item');
   assert.equal(await children.count(),0,'reviewed child Sessions leave the active tree');
+  assert.equal(await page.locator('#mission-session-picker .mission-session-children').count(),0,'archived workers leave no placeholder in the Session picker');
   // The live capacity and navigation checks below need the original two Sessions.
   const completed:MissionSnapshot=await(await page.request.get('/api/missions')).json();
   for(const worker of completed.workers.filter(w=>!w.commander)){
@@ -189,6 +190,7 @@ export async function missionChecks(page:Page,screenshots?:string) {
   }
   await children.nth(1).waitFor();assert.equal(await children.count(),2);
   await children.filter({hasText:'Research specialist'}).click();
+  await page.locator('#mission-session-picker .mission-session-children [data-current=true]').nth(1).waitFor({state:'attached'});
   assert.equal(await page.getByLabel('Message to main Session',{exact:true}).count(),0,'child Sessions are readers; user instructions go through the main Session');
   const childCapacity=page.locator('.mission-capacity-footer .context-capacity');
   await childCapacity.locator('.capacity-trigger').click();

@@ -79,6 +79,7 @@ export async function missionPerformanceChecks(page:Page) {
     const mainDraft=page.getByRole('textbox',{name:'Message to main Session',exact:true});await mainDraft.fill('Unsent main task');
     const sent=page.waitForRequest('**/api/missions/command');
     const submit=page.locator('.mission-chat-composer .mission-primary');
+    const outbox=page.locator('.mission-outbox'),previews=outbox.locator('.mission-pending');
     await mainDraft.press('Enter');
     await mainDraft.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,ctrlKey:true,bubbles:true})));
     assert.equal(await mainDraft.inputValue(),'Unsent main task\n');
@@ -87,11 +88,14 @@ export async function missionPerformanceChecks(page:Page) {
     const command=(await sent).postDataJSON();
     assert.equal(command.action,'worker.send');assert.equal(command.worker,main.id);assert.equal(command.session,main.session);
     assert.equal(command.text,'Unsent main task\n');
+    await waitText(outbox,'Sending');
+    assert.equal(await previews.locator('.mission-pending-text').textContent(),command.text);
     await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='main';});
     await transcript.evaluate(el=>{el.scrollTop=0;});
     await page.keyboard.press('Meta+k');
     const search=page.locator('#quick-switch input');
     await search.fill('mission '+child.session);await search.press('Enter');await fresh(child);
+    assert.equal(await outbox.count(),0,'a pending main input never appears in a child');
     await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='child';});
     await choose(main);
     assert.equal(await transcript.locator('.chat-entry').first().getAttribute('data-retained'),'main','A → B → A retains rendered Markdown');
@@ -101,8 +105,14 @@ export async function missionPerformanceChecks(page:Page) {
     await mainDraft.press('Control+Enter');
     await mainDraft.fill('Unsent main task');
     await mainDraft.fill(command.text);
+    // The conversation can reach the browser before the HTTP acknowledgement.
+    messages.get(main.session!)!.push({role:'user',text:command.text,inbox_id:'queued-1',time:null,state:null},
+      {role:'assistant',text:'## Early echo',time:null,state:null});
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await fresh(main);
     acceptSend();
     await page.locator('.mission-chat-composer [type=submit]:enabled').waitFor();
+    assert.equal(await previews.count(),0,'a late receipt cannot restore an already rendered preview');
     assert.equal(commands,1,'repeated shortcut while pending does not submit twice');
     assert.equal(await mainDraft.inputValue(),command.text,'typing the same text creates a new draft');
     await mainDraft.fill('Unsent main task');
@@ -166,7 +176,7 @@ export async function missionPerformanceChecks(page:Page) {
     assert.equal(await transcript.getByText('Fresh appended answer',{exact:true}).count(),1,'an invalidation after capture triggers a fresh serial delta without another poll');
     await transcript.evaluate(el=>{el.scrollTop=el.scrollHeight;});
     const bounds=await transcript.getByText('Fresh appended answer',{exact:true}).boundingBox(),reader=await transcript.boundingBox();
-    assert.ok(bounds&&reader&&bounds.y+ bounds.height>=reader.y&&bounds.y<=reader.y+reader.height,'the last message is visible after scrolling to the end');
+    assert.ok(bounds&&reader&&bounds.y>=reader.y&&bounds.y+bounds.height<=reader.y+reader.height,'the final message heading is fully visible after scrolling to the end');
 
     await choose(child);failed=main.session!;await tree(main).click();
     await page.getByRole('alert').filter({hasText:'fixture conversation read unavailable'}).waitFor();
@@ -207,20 +217,27 @@ export async function missionPerformanceChecks(page:Page) {
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
     await compact.waitFor({state:'hidden'});
     assert.ok(await submit.isEnabled());
+    messages.get(main.session!)!.push({role:'user',text:'/context',inbox_id:'queued-2',time:null,state:null},
+      {role:'assistant',text:'## Context inspected',time:null,state:null});
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await fresh(main);
 
     const fileRoute='**/api/missions/message?*';
     await page.route(fileRoute,route=>route.fulfill({status:409,json:{error:'Attachment rejected for this Session.'}}),{times:1});
     await submit.click();
     await page.locator('.mission-chat-composer [role=alert]').filter({hasText:'Attachment rejected'}).waitFor();
+    assert.equal(await previews.count(),0,'a rejected upload leaves no pending preview');
     assert.equal(await mainDraft.inputValue(),'Keep my draft');
     assert.ok(await page.locator('.mission-chat-composer .image-draft img').isVisible());
     assert.ok(await submit.isEnabled());
 
     // A stalled map must not delay acceptance of either kind of message.
+    const previousUsers=await transcript.locator('.chat-entry.user').count();
+    const receipts:string[]=[];
     for(const route of [fileRoute,'**/api/missions/command']) {
       if(route===fileRoute)await page.route(route,r=>{
         messages.get(main.session!)!.push({role:'assistant',text:'## Attachment received',time:null,state:null});
-        return r.fulfill({json:{ok:true}});
+        return r.fulfill({json:{ok:true,id:'queued-upload',state:'queued'}});
       },{times:1});
       let resume!:()=>void;
       const pause=new Promise<void>(resolve=>{resume=resolve;});
@@ -229,31 +246,59 @@ export async function missionPerformanceChecks(page:Page) {
       try {
         const [ack]=await Promise.all([page.waitForResponse(route),submit.click()]);
         assert.ok(ack.ok());await refresh;
+        receipts.push((await ack.json()).id);
         await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('.mission-chat-composer textarea')!.value==='');
         assert.ok(await submit.isEnabled());
         assert.ok(await mainDraft.evaluate(el=>el===document.activeElement),'click sends and returns focus to the input');
         assert.ok(await page.locator('.mission-chat-composer .image-draft').isHidden());
-        await mainDraft.fill('Next message');
+        assert.equal(await previews.count(),receipts.length);
+        await waitText(outbox,'Queued');
+        assert.equal(await previews.first().locator('.mission-pending-text').textContent(),'Keep my draft');
+        assert.equal(await outbox.locator('.mission-pending-file').textContent(),'review.png');
+        await mainDraft.fill('Keep my draft');
         await fresh(main);
-        assert.equal(await transcript.locator('.chat-entry.user').count(),0,'queue admission never invents a transcript entry');
+        assert.equal(await transcript.locator('.chat-entry.user').count(),previousUsers,'queue admission never invents a transcript entry');
       } finally {resume();}
       await (await refresh).response();
       await fresh(main);
     }
+    const showInput=async(id:string)=>{
+      messages.get(main.session!)!.push({role:'user',text:'Keep my draft',time:null,state:null,inbox_id:id},
+        {role:'assistant',text:'## Acknowledged '+id,time:null,state:null});
+      await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+      await fresh(main);
+    };
+    await showInput(receipts[1]);
+    assert.equal(await previews.count(),1,'only the matching ID can retire a preview with identical text');
+    assert.equal(await previews.locator('.mission-pending-file').textContent(),'review.png');
+    await showInput(receipts[0]);
+    assert.equal(await previews.count(),0);
+    assert.equal(await transcript.locator('.chat-entry.user').count(),previousUsers+2);
     const beforeQueue=await submit.boundingBox();
     await mainDraft.fill('First line\nSecond line\nThird line');
     assert.deepEqual(await submit.boundingBox(),beforeQueue,'growing the draft keeps the send button anchored');
     await mainDraft.fill('Next message');
     main.ready=false;
-    fixture.inbox.push({id:'queued',worker:main.id,text:'Waiting for input',kind:'operator',state:'queued',created:main.created});
+    fixture.inbox.push({id:'queued',worker:main.id,operatorSession:main.session!,text:'Waiting for input',kind:'operator',state:'queued',created:main.created});
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
     await waitText(page.locator('.mission-session-status'),'1 queued');
+    await waitText(outbox,'Waiting for input');
+    await previews.locator('summary').click();
+    await previews.locator('pre').filter({hasText:'Waiting for input'}).waitFor();
     assert.deepEqual(await submit.boundingBox(),beforeQueue,'queue updates never move the send button');
     assert.equal(await mainDraft.inputValue(),'Next message');
     assert.ok(await submit.isEnabled(),'the operator can queue a message while the commander is working');
+    fixture.inbox[0].state='unknown';
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await waitText(outbox,'Unconfirmed');
+    fixture.inbox[0].state='sent';
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await waitText(outbox,'Syncing');
+    assert.ok(await previews.locator('pre').isVisible(),'a write to the CLI cannot replace the visible preview before the matching transcript entry');
     await page.route('**/api/missions/command',route=>route.fulfill({status:409,json:{error:'The selected Session changed.'}}),{times:1});
     await mainDraft.press('Control+Enter');
     await page.locator('.mission-chat-composer [role=alert]').filter({hasText:'Session changed'}).waitFor();
+    assert.equal(await previews.count(),1,'failure leaves the earlier accepted message visible');
     assert.equal(await mainDraft.inputValue(),'Next message');
     assert.ok(await submit.isEnabled());
     main.ready=true;fixture.inbox=[];
@@ -265,6 +310,7 @@ export async function missionPerformanceChecks(page:Page) {
     held=undefined;release();await pending;
     await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     assert.equal(await transcript.locator('.chat-entry').count(),0,'a late response cannot restore deleted conversation content');
+    assert.equal(await previews.count(),0,'deleting a Session removes its queued previews');
     assert.deepEqual(failures,[]);
     console.log('Command navigation: long-history DOM/delta reuse, drafts, scroll, Back, freshness, coalescing, error/retry, cursor replacement, bounded eviction and deletion passed.');
   } finally {

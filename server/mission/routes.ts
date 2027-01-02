@@ -87,8 +87,8 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     if(reply.raw.destroyed)throw new Conflict('The caller disconnected before the model configuration step.');
   }));
   app.post<{Querystring:Record<string,unknown>}>('/api/missions/message',async request=>{
-    await withImage(request,data=>service(request).sendAttachment(text(request.query.worker,'a worker ID'),data.session,data.text,data.image).then(()=>{}));
-    return {ok:true};
+    const receipt=await withImage(request,data=>service(request).sendAttachment(text(request.query.worker,'a worker ID'),data.session,data.text,data.image));
+    return {ok:true,...receipt};
   });
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/capabilities',request=>{
     const {worker,session,...query}=request.query;
