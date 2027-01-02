@@ -68,7 +68,7 @@ test('accepted leaves ask once for a decision, merge adjacent findings and prese
   const result=await f.accept(f.rows);
   assert.equal(result.decision,'accepted');
   assert.equal(result.next.report,f.rows.id);
-  assert.match(result.next.instruction,/task_advance.*reframe=true.*stop=null.*tasks=null.*stop/);
+  assert.match(result.next.instruction,/task_advance.*mission_finish/);
   await f.accept(f.sort);
   assert.deepEqual(f.pending().map(r=>r.plan),[[f.rows.id,f.sort.id]]);
   assert.ok(!f.pending()[0].text.includes(f.read().missions[0].goal),'a reminder only expands when sent');
@@ -678,7 +678,7 @@ test('settled reports share a wake, retain evidence and drop only decisions made
   await f.command({action:'task.resolve',item:'d',outcome:'cancelled',reason:'Operator cancelled this task.'});
   assert.deepEqual(pending().map(row=>row.reviews),[[a.id,b.id,c.id]]);
   const notice=JSON.parse(pending()[0].text.split('\n')[1]);
-  assert.match(notice.instruction,/inspect --summary.*Only the owner.*task_advance.*reframe=true.*stop=null.*tasks=null/);
+  assert.match(notice.instruction,/inspect --summary.*Only the owner.*task_advance.*mission_finish/);
   assert.equal(notice.reports[0].artifactCount,2);
   assert.deepEqual(notice.reports[0].artifacts,[{path:artifact,hash:a.artifacts[0].hash,bytes:5}]);
   await writeFile(extra,'changed');
@@ -729,6 +729,9 @@ test('review delivery reads only complete verified cited worker text and accepta
   assert.equal(f.control.store.read().inbox[0].state,'sent');
   await writeFile(paths[0],contents[0]);
   await assert.rejects(f.command({action:'report.review',report:report.id,decision:'accepted',review:'Verified'}),/does not match/);
+  await rm(report.artifacts[7].snapshot);
+  await assert.rejects(f.command({action:'report.review',report:report.id,decision:'accepted',review:'Verified'}),/Missing evidence file/);
+  assert.equal(f.control.store.read().reports[0].integrity,undefined);
   await f.command({action:'report.review',report:report.id,decision:'returned',review:'Resubmit broken.md'});
 });
 

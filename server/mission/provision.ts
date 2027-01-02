@@ -63,5 +63,6 @@ export async function provision(root:string,binary:string,sourceConfig:string,in
 
 export async function writeContext(worker:Worker,origin:string,sourceProject:string) {
   await writeFile(join(worker.project,'command-context.json'),JSON.stringify({version:1,origin,worker:worker.id,
-    sourceProject,argv:[process.execPath,controlCli,'--context',resolve(worker.project,'command-context.json')]},null,2),{mode:0o600});
+    sourceProject,...(!worker.commander?{ptyEvidenceArgv:['python3',join(assets,'record-terminal.py')]}:{}),
+    argv:[process.execPath,controlCli,'--context',resolve(worker.project,'command-context.json')]},null,2),{mode:0o600});
 }

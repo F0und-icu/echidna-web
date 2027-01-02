@@ -68,10 +68,12 @@ export function checkPublication(data:MissionData,item:WorkItem,decision:RouteDe
 export function publishTask(data:MissionData,id:string,decision:RouteDecision|undefined) {
   const item=member(data.items,id,'task');
   checkPublication(data,item,decision);
+  const newlyPublished=!item.dispatched||item.state!=='queued'||item.blocker!==null;
   if(decision)(item.decisions??=[]).push(decision);
   if(item.eligibleWorkers)item.worker=null;
   item.state='queued';item.dispatched=true;item.blocker=null;
   follow(data,item.dependencies);
+  return newlyPublished&&item.dependencies.every(id=>member(data.items,id,'dependency').state==='accepted');
 }
 
 // A draft can be abandoned. Only published work carries the finding forward.
@@ -99,7 +101,7 @@ export function missionContract({goal,limits,acceptance}:Mission) {
   return {goal,limits,criteria:acceptance};
 }
 
-export const nextInstruction='Use task_advance to extend a check or test a different explanation with reframe=true. For a conflict compare both sides with synthesis. For repeated or inconclusive work change the check, consider independent context, or name the blocker. Publish tasks with stop=null. To close a side branch use tasks=null and stop (excluded, resolved or blocked with a reopen_condition). Preserve the user goal, permissions and criteria. When verified, call mission_finish alone with the final answer and exact report mappings. Yield after dispatch, finish, or name the blocker.';
+export const nextInstruction='Use task_advance when the accepted result calls for another check or closes a branch. When the evidence covers the mission criteria, call mission_finish alone.';
 
 // Prior results are observations. Only the commander chooses whether to change direction.
 export function planningSignals(data:MissionData,item:WorkItem,report:Report) {
@@ -137,7 +139,7 @@ export function queuePlan(data:MissionData,mission:Mission,sources:string[]) {
   const ids=sources.filter(id=>points.has(id)).map(id=>acceptedReport(data,member(data.items,id,'task'))!.id);
   if(!ids.length)return false;
   const pending=data.inbox.findLast(row=>row.worker===mission.commander&&row.state==='queued'&&row.plan);
-  if(pending?.plan)pending.plan.push(...ids);
+  if(pending?.plan)pending.plan=[...new Set([...pending.plan,...ids])];
   else data.inbox.push({id:randomUUID(),worker:mission.commander,kind:'host',state:'queued',
     created:new Date().toISOString(),plan:ids,text:'Choose the next step for the accepted findings.'});
   return true;

@@ -55,3 +55,30 @@ test('model operation inspection reads the original ledger without opening a wor
   assert.equal(read('one').result.revision,'first');
   assert.equal(read('two').status,'recorded_error');
 });
+
+test('commander change pages isolate missions and resume after the last delivered fact',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'echidna-graph-changes-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const read=(mission,after)=>MissionStore.graphChanges(root,mission,after);
+  const store=new MissionStore(join(root,'command','missions.sqlite3'));
+  try {
+    store.update('fixture','Two missions',{},data=>data.missions.push({id:'one'},{id:'two'}));
+    for(let i=0;i<60;i++)store.update('review','Long private explanation',{mission:i%2?'one':'two',
+      changes:[{kind:'accepted',item:String(i),report:'report-'+i}]},()=>{});
+    store.update('housekeeping','No graph change',{},()=>{});
+    const first=read('one',0),second=read('one',first.cursor);
+    assert.equal(first.more,true);assert.equal(second.more,false);
+    assert.equal(first.changes.length,25);assert.equal(second.changes.length,5);
+    assert.deepEqual([...first.changes,...second.changes].map(row=>row.item),Array.from({length:30},(_,i)=>String(i*2+1)));
+    assert.doesNotMatch(JSON.stringify(first),/Long private explanation/);
+    assert.deepEqual(read('one',second.cursor).changes,[]);
+    store.update('task.publish','Published two graph tasks',{changes:[
+      {kind:'unlocked',item:'a'},{kind:'unlocked',item:'b'}
+    ]},data=>data.items.push({id:'a',mission:'one'},{id:'b',mission:'two'}));
+    assert.deepEqual(read('one',second.cursor).changes,[{kind:'unlocked',item:'a'}]);
+    assert.deepEqual(read('two',second.cursor).changes,[{kind:'unlocked',item:'b'}]);
+    assert.throws(()=>read('one',store.revision+1),/ahead/);
+    assert.throws(()=>read('other',0),/Unknown mission/);
+  } finally {store.close();}
+  assert.equal(read('one',0).changes.length,25);
+});

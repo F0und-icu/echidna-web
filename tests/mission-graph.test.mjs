@@ -354,14 +354,14 @@ test('accepted evidence grows the next graph level through the native commander 
   assert.equal(board.missions[0].reportSession,board.workers.find(w=>w.commander).session);
   const summaryPath='/api/missions/inspect?summary=1&worker=reader&session='+board.attempts[0].session;
   const summary=await f.get(summaryPath);
-  assert.ok(summary.connected&&summary.ready&&summary.usage.records>0);
+  assert.equal(summary.connected,false);assert.ok(summary.usage.records>0);
   assert.ok(!('messages' in summary));
   assert.equal(prompts.length,1);
   assert.equal(prompts[0].findings[0].report,board.reports[0].id);
   assert.deepEqual(observations.map(task=>task.title),steps.map(row=>row[0]));
   assert.deepEqual(board.inbox.filter(row=>row.plan).map(row=>row.state),['sent','cancelled','cancelled','cancelled']);
   assert.equal(board.attempts.length,4);
-  assert.equal(new Set(board.attempts.map(row=>row.session)).size,1);
+  assert.equal(new Set(board.attempts.map(row=>row.session)).size,4);
   const ids=board.items.map(task=>task.id);
   for(const [i,task] of board.items.entries()){
     assert.deepEqual(task.dependencies,i?[ids[i-1]]:[]);
@@ -434,7 +434,7 @@ test('native graph tools claim on the first request, submit and review across a 
   assert.deepEqual(actions,Array(3).fill(['task_claim','report_submit','report_review']).flat());
   assert.deepEqual(corrections,[undefined,'Repeat with the corrected input.',undefined]);
   assert.deepEqual(board.reports.map(r=>r.decision),['returned','accepted','accepted']);
-  assert.equal(new Set(board.attempts.map(a=>a.session)).size,1);
+  assert.equal(new Set(board.attempts.map(a=>a.session)).size,3);
   assert.equal(new Set(board.inbox.filter(m=>m.graph).map(m=>JSON.parse(m.text.split('\n').slice(1).join('\n')).wake)).size,3);
   for(const [i,notice] of notices.entries()){
     const report=board.reports[i];
@@ -444,7 +444,7 @@ test('native graph tools claim on the first request, submit and review across a 
   }
 });
 
-test('a worker claims and submits linked tasks while keeping one Agent PTY alive',options,async t=>{
+test('review keeps a live PTY with its owner until settlement and starts the next task in a fresh Session',options,async t=>{
   let handle,claim;
   const seen=[],errors=[],selections=[];
   const drive=(wire,n)=>{
@@ -453,6 +453,7 @@ test('a worker claims and submits linked tasks while keeping one Agent PTY alive
       name,arguments:JSON.stringify(args)}},answer(n,'')[1]];
     if(latest.type!=='function_call_output'){
       if(latest.content.some(part=>part.text?.includes('[Echidna graph wake')))return call('task_claim',{});
+      if(latest.content.some(part=>part.text?.includes('Settle the calculator')))return call('tool_search',{query:'pty'});
       return answer(n,'Ready.');
     }
     const result=JSON.parse(latest.output),output=result.output;
@@ -461,7 +462,7 @@ test('a worker claims and submits linked tasks while keeping one Agent PTY alive
       checks:[{criterion:'Result checked',result:'passed',evidence:['session:'+claim.session]}]});
     const name=latest.call_id.split('-')[0];
     switch(name){
-      case 'task_claim':claim=output;return call('tool_search',{query:'pty'});
+      case 'task_claim':claim=output;return handle?submit('Final file checked.'):call('tool_search',{query:'pty'});
       case 'tool_search':return handle?call('list_ptys',{}):call('start_pty',{argv:['/bin/sh','-c','stty -echo; value=37; read extra; echo "sum=$((value+extra))"; read end']});
       case 'start_pty':handle=output.pty_session_id;seen.push([handle,output.pid]);return submit('Calculator started.');
       case 'list_ptys':seen.push(...output.terminals.map(t=>[t.pty_session_id,t.pid]));return call('input_pty',{pty_session_id:handle,input:'5\n'});
@@ -469,7 +470,7 @@ test('a worker claims and submits linked tasks while keeping one Agent PTY alive
       case 'poll_pty':
         if(!output.output.data.includes('sum=42'))errors.push(output);
         return call('stop_pty',{pty_session_id:handle});
-      case 'stop_pty':return submit('sum=42');
+      case 'stop_pty':return answer(n,'Settled calculator.');
       default:throw Error('Unexpected tool '+name);
     }
   };
@@ -485,15 +486,23 @@ test('a worker claims and submits linked tasks while keeping one Agent PTY alive
       assert.equal((await f.board()).inbox.find(row=>row.text==='/agent reload').state,'queued');
     }
     await f.accept(board.reports[i]);
+    if(i===0) {
+      const pending=await f.board();
+      assert.equal(pending.attempts.length,1);
+      assert.equal(pending.workers.find(w=>w.id==='calculator').session,claim.session);
+      await f.command({action:'worker.send',worker:'calculator',actor:'commander',text:'Settle the calculator in its owning Session.'});
+    }
   }
-  const board=await f.until(s=>s.inbox.some(row=>row.text==='/agent reload'&&row.state==='sent')&&s.workers.find(w=>w.id==='calculator').ready);
-  const inspection=await f.get('/api/missions/inspect?worker=calculator');
-  assert.ok(inspection.messages.some(m=>m.text?.includes('Agent `calculator` reloaded at definition')));
-  assert.deepEqual(board.reports.map(r=>r.summary),['Calculator started.','sum=42']);
+  const board=await f.until(s=>s.inbox.some(row=>row.text==='/agent reload'&&row.state==='sent')&&s.workers.find(w=>w.id==='calculator').session===null);
+  const inspection=await f.get('/api/missions/inspect?worker=calculator&session='+board.attempts[0].session);
+  assert.ok(inspection.messages.some(m=>m.role==='tool'&&m.name==='stop_pty'));
+  assert.deepEqual(board.reports.map(r=>r.summary),['Calculator started.','Final file checked.']);
   assert.equal(selections.length,1);
   assert.deepEqual(board.attempts.map(a=>a.configurations[0].task_selection),[true,false]);
-  assert.equal(board.attempts[0].configRevision,board.attempts[1].configRevision);
-  assert.equal(board.attempts[0].session,board.attempts[1].session);
+  const [first,second]=board.attempts;
+  assert.notEqual(first.configRevision,second.configRevision);
+  assert.deepEqual(await readFile(first.configPath),await readFile(second.configPath));
+  assert.notEqual(board.attempts[0].session,board.attempts[1].session);
   assert.ok(seen[0][1]>0);
   assert.deepEqual(seen,[seen[0],seen[0]]);
 });
@@ -652,14 +661,18 @@ test('native children claim a published DAG, retain wake usage and wait for repo
   assert.ok(attempt.usage.some(row=>row.input_tokens===400),'the request that emitted the claim tool belongs to its attempt');
   assert.equal(board.items.find(item=>item.id===dependent.id).state,'queued');
   assert.equal(board.inbox.filter(message=>message.graph).length,1,'the unaccepted dependency does not wake another child');
+  const changes=()=>f.get('/api/missions/graph-changes?mission='+f.mission.id+'&after=0');
+  assert.deepEqual((await changes()).changes.filter(change=>change.kind==='unlocked').map(change=>change.item),[first.id]);
   await f.command({action:'report.review',report:report.id,decision:'accepted',review:'Too early'},409);
   await f.command({action:'task.claim',actor:attempt.worker,mission:f.mission.id,item:first.id},409);
   f.release();await f.until(state=>state.attempts[0].ended!==null);await f.accept(report);
   board=await f.until(state=>state.reports.length===2&&state.attempts[1].ended!==null);
-  assert.equal(board.attempts[1].session,owner.session,'the eligible worker reuses its persistent native Session');
-  assert.equal(board.attempts[1].worker,attempt.worker);assert.ok(board.attempts[1].baselineAudits.length>0);
+  assert.notEqual(board.attempts[1].session,owner.session);
+  assert.equal(board.workers.find(w=>w.id===owner.id).sessionStates[owner.session],'archived');
+  assert.equal(board.attempts[1].worker,attempt.worker);assert.ok(board.attempts[1].usage.length>0);
   assert.equal(board.inbox.filter(message=>message.graph?.outcome==='claimed').length,2);
   await f.accept(board.reports[1]);
+  assert.deepEqual((await changes()).changes.filter(change=>change.kind==='unlocked').map(change=>change.item),[first.id,dependent.id]);
   const graph=await f.get('/api/missions/graph?mission='+f.mission.id);
   assert.equal(graph.items.length,2);assert.equal(graph.claims.length,2);assert.equal(graph.reports.length,2);
   assert.ok(graph.items.every(item=>item.state==='accepted'));

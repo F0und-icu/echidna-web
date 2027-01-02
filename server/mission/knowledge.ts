@@ -112,7 +112,7 @@ const shareable=(n:KnowledgeNode)=>current(n)&&!!(n.evidence.length||n.artifact?
 // Free-form summaries and working hypotheses stay with their originating mission.
 const reusable=(n:KnowledgeNode)=>shareable(n)&&(n.artifact?.indexed||n.status==='reviewed'||
   !!n.criterion&&(n.kind==='fact'||n.kind==='observation'));
-const clip=(s:string,bytes:number)=>Buffer.byteLength(s)<=bytes?s:Buffer.from(s).subarray(0,bytes-3).toString('utf8').replace(/\uFFFD$/,'')+'…';
+export const clip=(s:string,bytes:number)=>Buffer.byteLength(s)<=bytes?s:Buffer.from(s).subarray(0,bytes-3).toString('utf8').replace(/\uFFFD$/,'')+'…';
 function emptyCost():KnowledgeCost {
   return {requests:0,usageReports:0,input:0,output:0,firstOutputMs:0,outputs:0,firstDeltaMs:0,deltas:0,offered:0,selected:0,offeredBytes:0,selectedBytes:0};
 }
@@ -409,7 +409,7 @@ export class KnowledgeIndex {
       .sort((a,b)=>Number(b.kind==='question')-Number(a.kind==='question')||b.origins.at(-1)!.time.localeCompare(a.origins.at(-1)!.time)):this.ranked(term);
     const entries=nodes.slice(0,6).map(n=>({
       id:n.id,subject:clip(n.subject,128),kind:n.kind,version:n.version,condition:n.condition,status:n.status,
-      conclusion:n.conclusion,disposition:n.disposition,criterion:n.criterion,verifiedBy:n.verifiedBy,
+      ...(n.kind==='question'?{conclusion:n.conclusion,disposition:n.disposition,criterion:n.criterion,verifiedBy:n.verifiedBy}:{}),
       statement:clip(n.statement,480),evidence:n.evidence.slice(0,3),disputed:n.disputed,limit:n.limit&&clip(n.limit,128)
     }));
     return {entries};

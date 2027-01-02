@@ -360,7 +360,7 @@ before releasing dependent work. A return requires explicit republication.
 **Path** groups ideas by dependency depth. Each step links back to its task
 and shows the route decision and accepted finding when available. On completion,
 the graph traces each criterion from the reports in `mission.finish.verification`
-through their actual prerequisites. `graph --mission ID` exposes these as
+through their actual prerequisites. `graph --mission ID --full` exposes these as
 `paths` with the directly cited `ends` and the full set of `items`. Filtering a
 criterion keeps other branches accessible. Independent tasks stay parallel,
 including in older missions whose only recorded links are final citations.
@@ -396,7 +396,9 @@ and results windows remain available.
 The current operating guide teaches the graph protocol to retained identities
 without replacing their personalized source files or memory. New identities
 also receive updated commander/worker templates. `help` is the current command
-reference; `graph --mission ID` is a compact current view.
+reference; `graph --mission ID` pages new commander events. The CLI remembers
+its delivered cursor per mission. An explicit `--after N` leaves that cursor
+alone. Use `--full` for a snapshot, including work from before event tracking.
 
 ## Original graph verification and limits
 

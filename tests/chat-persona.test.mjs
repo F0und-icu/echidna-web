@@ -195,7 +195,7 @@ test('first-task fixture authors and checks persona, queues native reload, then 
   const userInputs=wire=>wire.input.filter(item=>item.role==='user').flatMap(item=>item.content??[]).map(part=>part.text);
   for(const wire of wires.filter(wire=>wire.tools?.length)) {
     assert.match(wire.instructions,/use the six dimensions above to author a substantive, task-grounded persona/);
-    assert.match(wire.instructions,/Saved, checked, applied and behaviorally useful are distinct claims/);
+    assert.match(wire.instructions,/Source edits and validation do not apply changes to this running Session/);
     assert.match(wire.instructions,/Change only persona.md for initialization/);
     const reference=data((await bench.operatingGuide(chat.session)).text).persona_reference;
     assert.ok(wire.instructions.includes(reference),'actual primary requests expose the packaged reference path');

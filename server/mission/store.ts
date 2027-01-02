@@ -1,8 +1,9 @@
 import {existsSync, mkdirSync, openSync, closeSync, chmodSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import type {MissionData, MissionEvent, Worker} from '../../shared/mission.js';
-import {Conflict} from '../errors.js';
+import type {GraphChange,MissionData, MissionEvent, Worker} from '../../shared/mission.js';
+import {BadRequest,Conflict} from '../errors.js';
+import {member} from './input.js';
 
 const empty = (): MissionData => ({missions:[], workers:[], items:[], attempts:[], reports:[], lessons:[], evaluations:[],inbox:[]});
 function workers(db:DatabaseSync):Worker[] {
@@ -61,19 +62,42 @@ export class MissionStore {
   workers() {return workers(this.db);}
   get revision() { return Number((this.db.prepare('SELECT coalesce(max(sequence),0) AS n FROM events').get() as {n:number}).n); }
   events(after=0,mission?:string):MissionEvent[] {
-    return (this.db.prepare(`SELECT sequence,data FROM events WHERE sequence > ?
+    return (this.db.prepare(`SELECT sequence,json_remove(data,'$.graph') AS data FROM events WHERE sequence > ?
       AND (? IS NULL OR json_extract(data,'$.mission') IS NULL OR json_extract(data,'$.mission')=?) ORDER BY sequence LIMIT 100`)
       .all(after,mission??null,mission??null) as {sequence:number;data:string}[])
       .map(row => ({...JSON.parse(row.data),sequence:row.sequence}));
   }
-  update(kind:string,text:string,refs:{mission?:string;worker?:string;item?:string}, mutate:(data:MissionData)=>void) {
+  static graphChanges(directory:string,mission:string,after:number) {
+    const page=this.readOnly(directory,undefined,db=>{
+      const exists=db.prepare("SELECT 1 FROM state,json_each(data,'$.missions') m WHERE json_extract(m.value,'$.id')=?").get(mission);
+      if(!exists)return;
+      const {revision}=db.prepare('SELECT coalesce(max(sequence),0) AS revision FROM events').get() as {revision:number};
+      if(after>revision)throw new Conflict('Graph cursor is ahead of this workspace.');
+      const rows=db.prepare(`SELECT sequence,g.value AS changes FROM events,json_each(events.data,'$.graph') g
+        WHERE sequence>? AND sequence<=? AND g.key=?
+        ORDER BY sequence LIMIT 26`).all(after,revision,mission) as {sequence:number;changes:string}[];
+      const more=rows.length>25;
+      if(more)rows.pop();
+      return {mission,cursor:more?rows.at(-1)!.sequence:revision,more,
+        changes:rows.flatMap(row=>JSON.parse(row.changes) as GraphChange[])};
+    });
+    if(!page)throw new BadRequest('Unknown mission: '+mission);
+    return page;
+  }
+  update(kind:string,text:string,refs:{mission?:string;worker?:string;item?:string;changes?:GraphChange[]}, mutate:(data:MissionData)=>void) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const data=this.read();
       mutate(data);
+      // A single publication can release tasks in several missions atomically.
+      const graph:Record<string,GraphChange[]>=Object.create(null);
+      for(const change of refs.changes??[]) {
+        const mission=refs.mission??member(data.items,change.item,'task').mission;
+        (graph[mission]??=[]).push(change);
+      }
       this.db.prepare('UPDATE state SET data=? WHERE id=1').run(JSON.stringify(data));
       this.db.prepare('INSERT INTO events(data) VALUES (?)').run(JSON.stringify({time:new Date().toISOString(),kind,text,
-        mission:refs.mission??null,worker:refs.worker??null,item:refs.item??null}));
+        graph:refs.changes?.length?graph:undefined,mission:refs.mission??null,worker:refs.worker??null,item:refs.item??null}));
       this.db.exec('COMMIT');
     } catch(error) { this.db.exec('ROLLBACK'); throw error; }
   }

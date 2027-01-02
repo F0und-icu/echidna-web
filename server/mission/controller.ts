@@ -3,7 +3,7 @@ import {copyFile,chmod,mkdir,realpath,writeFile,rm} from 'node:fs/promises';
 import {constants,fsyncSync,realpathSync} from 'node:fs';
 import {join,dirname,basename,extname,isAbsolute} from 'node:path';
 import {stringify} from 'smol-toml';
-import type {Attempt,InboxMessage,Lesson,Mission,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
+import type {Attempt,GraphChange,InboxMessage,Lesson,Mission,MissionData,MissionSidebar,MissionSnapshot,TaskGraph,Worker,WorkItem,WorkState} from '../../shared/mission.js';
 import type {ConversationCursor} from '../../shared/conversation.js';
 import type {ContextMode} from '../../shared/knowledge.js';
 import type {MissionRequests} from '../../shared/mission-requests.js';
@@ -51,9 +51,10 @@ const live=(attempt:Attempt)=>!terminal.has(attempt.state)&&attempt.state!=='que
 const executing=(attempt:Attempt)=>live(attempt)&&attempt.ended===null;
 const nativeControls=new Set(['/resume','/context','/agent reload']);
 const sessionScope=(worker:Worker)=>worker.session?worker.sessionScopes?.[worker.session]:undefined;
-function rotateForTask(worker:Worker,item:WorkItem) {
+function rotateForTask(worker:Worker,item:WorkItem,data:MissionData) {
   const scope=sessionScope(worker);
-  return worker.session!==null&&(restricted(item.context_mode)||!!scope?.isolation||scope?.mission!==item.mission);
+  return worker.session!==null&&(restricted(item.context_mode)||!!scope?.isolation||scope?.mission!==item.mission||
+    data.attempts.some(a=>a.worker===worker.id&&a.session===worker.session&&terminal.has(a.state)));
 }
 function assignment(item:WorkItem) {
   if(!restricted(item.context_mode))return item;
@@ -142,8 +143,11 @@ export class MissionControl {
         if(item.state==='queued')item.blocker='Workspace restarted before the child claimed this task. Inspect its Session, then publish explicitly.';
       }
     });
+    if(saved.workers.some(w=>w.pendingArchive))void this.queue(()=>this.archiveReviewedSessions(this.store.read())).catch(error=>{
+      if(!this.closing)this.update('scheduler.error',errorMessage(error),{},()=>{});
+    });
   }
-  private update(kind:string,message:string,refs:{mission?:string;worker?:string;item?:string},mutate:(data:MissionData)=>void) {
+  private update(kind:string,message:string,refs:{mission?:string;worker?:string;item?:string;changes?:GraphChange[]},mutate:(data:MissionData)=>void) {
     this.store.update(kind,message,refs,mutate);
     this.workbench.events.changed();
     for(const wake of [...this.waiters])wake();
@@ -436,7 +440,10 @@ export class MissionControl {
   private async changeSession(worker:Worker,input:SessionLifecycleInput,reason?:string) {
     const {id,action}=input;
     if(!worker.sessions.includes(id))throw new BadRequest('This Session does not belong to the selected worker.');
-    if(action!=='restore') {
+    const pending=action==='archive'&&worker.pendingArchive?.session===id;
+    if(pending) {
+      if(!this.canArchiveReviewed(worker,this.store.read()))throw new Conflict('The reviewed Session still owns active work, pending input or recovery.');
+    } else if(action!=='restore') {
       const data=this.store.read();
       if(data.missions.some(mission=>mission.state!=='completed'&&(mission.commander===worker.id||
         data.items.some(item=>item.mission===mission.id&&(item.worker===worker.id||item.eligibleWorkers?.includes(worker.id)))))) {
@@ -459,6 +466,7 @@ export class MissionControl {
       if(action==='delete'){this.history(worker).forget(id);this.outputs.delete(worker.id);this.ledgers.delete(JSON.stringify([worker.id,id]));}
       this.update('session.'+result.status,'Session '+id+' '+result.status+(reason?': '+reason:''),{worker:worker.id},data=>{
         const current=member(data.workers,worker.id,'worker');
+        if(action!=='restore'&&current.pendingArchive?.session===id)delete current.pendingArchive;
         if(action!=='restore'&&current.session===id)current.session=null;
         if(action==='restore'&&current.session===null&&current.sessions.at(-1)===id)current.session=id;
         if(action==='delete'&&current.defaultsSyncSession===id)delete current.defaultsSyncSession;
@@ -538,7 +546,7 @@ export class MissionControl {
     return connection;
   }
   private async openTask(worker:Worker,item:WorkItem) {
-    const rotate=rotateForTask(worker,item);
+    const rotate=rotateForTask(worker,item,this.store.read());
     const connection=this.connections.get(worker.id);
     if(!rotate&&connection?.runtime.active&&connection.runtime.session===worker.session)return connection;
     return this.open(worker,rotate,item.context_mode);
@@ -706,7 +714,8 @@ export class MissionControl {
       else if(!runtime.active)state='unknown';
       if(state) {
         const usage=runtime.state().usage.filter(row=>!attempt.baselineAudits.includes(row.audit_id));
-        this.update('attempt.'+state,'Execution '+state,{worker:id,item:attempt.item},next=>{
+        this.update('attempt.'+state,'Execution '+state,{worker:id,item:attempt.item,mission:member(data.items,attempt.item,'task').mission,
+          changes:state==='failed'||state==='unknown'?[{kind:state,item:attempt.item}]:undefined},next=>{
           const row=member(next.attempts,attempt.id,'attempt');row.state=state;row.usage=usage;row.ended=now();
           if(runtime.turnCost)(row.turns??=[]).push(runtime.turnCost);
           // The next CLI input clears its turn-local result, even on an in-scope continuation.
@@ -838,7 +847,10 @@ export class MissionControl {
     return null;
   }
   private workerReason(id:string,data:MissionData,claim=false):string|null {
-    if(member(data.workers,id,'worker').defaultsSyncSession!==undefined)return defaultsSyncMessage;
+    const worker=member(data.workers,id,'worker');
+    if(worker.defaultsSyncSession!==undefined)return defaultsSyncMessage;
+    if(worker.pendingArchive&&worker.pendingArchive.session===worker.session)
+      return worker.pendingArchive.error??'Waiting for the owning child to settle its Session before archival.';
     if(data.attempts.some(a=>a.worker===id&&live(a)))return 'Resolve or review the child’s current attempt.';
     const runtime=this.connections.get(id)?.runtime;
     if(needsRecovery(runtime))return 'The child requires explicit recovery.';
@@ -865,7 +877,7 @@ export class MissionControl {
     const current=this.store.read();
     if(member(current.inbox,message.id,'message').graph!.outcome)return;
     const item=member(current.items,message.graph!.item,'task');
-    this.update('graph.unclaimed',reason,{mission:item.mission,item:item.id,worker:message.worker},data=>{
+    this.update('graph.unclaimed',reason,{mission:item.mission,item:item.id,worker:message.worker,changes:[{kind:'blocked',item:item.id,reason:reason.slice(0,240)}]},data=>{
       member(data.inbox,message.id,'message').graph!.outcome='unclaimed';
       const task=member(data.items,item.id,'task');if(task.state==='queued')task.blocker=reason;
     });
@@ -886,11 +898,33 @@ export class MissionControl {
     return !item.eligibleWorkers&&item.worker!==null&&this.taskReason(item,data)===null&&this.reservedReason(item,data)===null&&this.available(item.worker,item,data);
   }
   private keepsProcess(id:string,item:WorkItem,data:MissionData) {
-    return this.connections.get(id)?.runtime.activeProcesses&&rotateForTask(member(data.workers,id,'worker'),item);
+    return this.connections.get(id)?.runtime.activeProcesses&&rotateForTask(member(data.workers,id,'worker'),item,data);
   }
   private available(id:string,item:WorkItem,data:MissionData) {
     return this.workerReason(id,data)===null&&!this.pendingInput(id,data)&&!this.keepsProcess(id,item,data);
   }
+  private async archiveReviewedSessions(data:MissionData) {
+    for(const worker of data.workers) {
+      const pending=worker.pendingArchive;
+      if(!pending||pending.error||!this.canArchiveReviewed(worker,data))continue;
+      try {await this.changeSession(worker,{action:'archive',id:pending.session});}
+      catch(error) {
+        const message=errorMessage(error);
+        this.update('session.archive_failed',message,{worker:worker.id},next=>{
+          member(next.workers,worker.id,'worker').pendingArchive!.error=message;
+        });
+      }
+    }
+  }
+  private canArchiveReviewed(worker:Worker,data:MissionData) {
+    if(worker.session!==worker.pendingArchive!.session)return true;
+    const runtime=this.connections.get(worker.id)?.runtime;
+    return worker.defaultsSyncSession===undefined&&!needsRecovery(runtime)&&!runtime?.activeProcesses&&
+      !(runtime?.active&&(!runtime.ready||runtime.turnInProgress))&&
+      !data.attempts.some(a=>a.worker===worker.id&&live(a))&&
+      !data.inbox.some(row=>row.worker===worker.id&&pendingMessage(row));
+  }
+
   private async pump() {
     let data=this.store.read();
     // A reply can release a waiting worker before we reserve slots for new work.
@@ -1011,6 +1045,7 @@ export class MissionControl {
       }
     }
     data=this.store.read();
+    await this.archiveReviewedSessions(data);
     for(const item of data.items) {
       if(this.eligible(item,this.store.read()))await this.dispatch(item);
     }
@@ -1083,7 +1118,7 @@ export class MissionControl {
       },item.task_selection,{contract,knowledge:()=>this.knowledge().forTask(item.id,item.task_selection)});
     } catch(error) {
       if(error instanceof AssignmentBlocked) {
-        this.update('attempt.failed',error.message,{mission:item.mission,item:item.id,worker:worker.id},data=>{
+        this.update('attempt.failed',error.message,{mission:item.mission,item:item.id,worker:worker.id,changes:[{kind:'failed',item:item.id}]},data=>{
           Object.assign(member(data.attempts,id,'attempt'),{state:'failed',ended:now(),error:error.message});
           Object.assign(member(data.items,item.id,'task'),{state:'failed',blocker:error.message});
         });
@@ -1091,7 +1126,7 @@ export class MissionControl {
         return;
       }
       const disconnected=member(this.store.read().attempts,id,'attempt').state==='unknown';
-      this.update(disconnected?'attempt.delivery_failed':'attempt.unknown',errorMessage(error),{mission:item.mission,item:item.id,worker:worker.id},data=>{
+      this.update(disconnected?'attempt.delivery_failed':'attempt.unknown',errorMessage(error),{mission:item.mission,item:item.id,worker:worker.id,changes:disconnected?undefined:[{kind:'unknown',item:item.id}]},data=>{
         const attempt=member(data.attempts,id,'attempt');attempt.state='unknown';attempt.error=errorMessage(error);
         member(data.items,item.id,'task').state='unknown';
       });
@@ -1364,7 +1399,7 @@ export class MissionControl {
         this.update(action,action==='mission.pause'?'Paused queued inputs and new dispatch':'Resumed dispatch',{mission:mission.id},data=>{
           member(data.missions,mission.id,'mission').state=action==='mission.pause'?'paused':'active';
         });
-        if(action==='mission.resume')this.addMessage(mission.commander,'[Echidna host event; not a new operator instruction]\nMission '+mission.id+' resumed. Check graph --mission '+mission.id+' for saved tasks and accepted findings marked needsPlan. Continue from those findings with task.advance or finish a verified goal. Never replay unknown attempts.','host');
+        if(action==='mission.resume')this.addMessage(mission.commander,'[Echidna host event; not a new operator instruction]\nMission '+mission.id+' resumed. Check graph --mission '+mission.id+' --full for saved tasks and accepted findings marked needsPlan. Continue from those findings with task.advance or finish a verified goal. Never replay unknown attempts.','host');
         return {ok:true};
       }
       case 'mission.finish': {
@@ -1404,7 +1439,7 @@ export class MissionControl {
         if(stop!=null) {
           if(input.tasks!=null)throw new BadRequest('Choose either follow-up tasks or a stop reason.');
           if(stop!=='excluded'&&stop!=='resolved'&&stop!=='blocked')throw new BadRequest('Stop as excluded, resolved or blocked.');
-          this.update(action,reason,{mission:mission.id},next=>{
+          this.update(action,reason,{mission:mission.id,changes:stop==='blocked'?sources.map(item=>({kind:'blocked',item,reason:reason.slice(0,240)})):undefined},next=>{
             if(stop==='blocked')closeDependents(next,sources);
             else if(next.items.some(i=>i.dispatched&&i.state!=='cancelled'&&i.dependencies.some(id=>sources.includes(id))))
               throw new Conflict('This finding already has downstream work. Resolve that work first.');
@@ -1423,7 +1458,7 @@ export class MissionControl {
         }));
         for(const task of tasks)if(task.worker&&member(data.workers,task.worker,'worker').defaultsSyncSession!==undefined)throw new Conflict(defaultsSyncMessage);
         await this.checkPublicationModels(tasks);
-        this.update(action,reason,{mission:mission.id},next=>{
+        this.update(action,reason,{mission:mission.id,changes:tasks.map(task=>({kind:'unlocked',item:task.id}))},next=>{
           if(reframe)retirePlans(next,sources);
           else follow(next,sources);
           const decision={reports,reason,time};
@@ -1452,8 +1487,9 @@ export class MissionControl {
           }
         }
         await this.checkPublicationModels(items);
-        this.update(action,'Published '+items.length+' graph tasks',{},next=>{
-          for(const id of ids)publishTask(next,id,decision);
+        const changes:GraphChange[]=[];
+        this.update(action,'Published '+items.length+' graph tasks',{changes},next=>{
+          for(const id of ids)if(publishTask(next,id,decision))changes.push({kind:'unlocked',item:id});
         });return {published:ids};
       }
       case 'task.claim':return this.claim(input);
@@ -1470,8 +1506,9 @@ export class MissionControl {
           await this.open(this.worker(item.worker),true);
         }
         await this.checkPublicationModels([item]);
-        this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker!},next=>{
-          publishTask(next,item.id,decision);
+        const changes:GraphChange[]=[];
+        this.update(action,'Queued '+item.title,{mission:item.mission,item:item.id,worker:item.worker!,changes},next=>{
+          if(publishTask(next,item.id,decision))changes.push({kind:'unlocked',item:item.id});
         });return {queued:true,item:item.id};
       }
       case 'task.block': {
@@ -1479,7 +1516,7 @@ export class MissionControl {
         if(input.actor!==undefined&&input.actor!=='commander'&&input.actor!==item.worker)throw new Conflict('Only the commander or claimed child can block a task.');
         if(!['queued','running','awaiting_report'].includes(item.state))throw new Conflict('Block queued work or an attempt that still needs a report.');
         if(item.state==='queued'&&input.actor!==undefined&&input.actor!=='commander')throw new Conflict('Only the commander can hold queued work.');
-        this.update(action,reason,{mission:item.mission,item:item.id,...(item.worker?{worker:item.worker}:{})},data=>{
+        this.update(action,reason,{mission:item.mission,item:item.id,changes:[{kind:'blocked',item:item.id,reason:reason.slice(0,240)}],...(item.worker?{worker:item.worker}:{})},data=>{
           const task=member(data.items,item.id,'task');task.blocker=reason;
           if(task.state==='queued') {
             task.dispatched=false;
@@ -1504,7 +1541,7 @@ export class MissionControl {
         if(wake&&this.connections.get(wake.worker)?.runtime.active&&!this.connections.get(wake.worker)!.runtime.ready)throw new Conflict('Wait for the graph wake turn to settle before resolving this task.');
         if(item.worker&&this.connections.get(item.worker)?.runtime.active&&!this.connections.get(item.worker)!.runtime.ready)throw new Conflict('Wait for the worker to stop before resolving its task.');
         if(item.state==='accepted'||closedBranch(item))throw new Conflict('An accepted or closed task cannot be resolved again.');
-        this.update(action,reason,{mission:item.mission,item:item.id},next=>{
+        this.update(action,reason,{mission:item.mission,item:item.id,changes:outcome==='cancelled'?undefined:[{kind:outcome,item:item.id,reason:reason.slice(0,240)}]},next=>{
           const resolved=member(next.items,item.id,'task');
           resolved.state=state;
           if(reopen){resolved.stop={kind:'blocked',reason,reopen_condition:reopen,time:now()};resolved.blocker=null;closeDependents(next,[item.id]);}
@@ -1517,6 +1554,8 @@ export class MissionControl {
             for(const message of next.inbox)if(message.state==='unknown'&&message.continuation?.attempt===attempt.id)message.continuation.resolution=reason;
             if(attempt.report)resolveReview(next,attempt.report);
             if(!terminal.has(attempt.state))Object.assign(attempt,{state,ended:attempt.ended??now(),error:reason});
+            const worker=member(next.workers,attempt.worker,'worker');
+            if(attempt.session&&worker.session===attempt.session)worker.pendingArchive={session:attempt.session};
           }
         });return {ok:true};
       }
@@ -1527,7 +1566,7 @@ export class MissionControl {
         const report=await submittedReport(data,input,join(this.root,'report-artifacts')),item=member(data.items,attempt.item,'task');
         try {
           if(report.knowledge)this.knowledge().checkRevisions(report.knowledge,item.mission);
-          this.update(action,'Report submitted',{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
+          this.update(action,'Report submitted',{mission:item.mission,item:item.id,worker:attempt.worker,changes:[{kind:'submitted',item:item.id,report:report.id}]},next=>{
             const row=member(next.attempts,attempt.id,'attempt');
             assertAwaitingReport(row); // The CLI can disconnect while evidence is being captured.
             next.reports.push(report);row.report=report.id;row.state='review';
@@ -1557,14 +1596,14 @@ export class MissionControl {
         if(input.verifies!=null&&decision!=='accepted')throw new BadRequest('Only an accepted report can verify another report.');
         const verifies=input.verifies==null?undefined:await independentVerification(data,report,input.verifies,
           attempt=>this.savedConfiguration(this.worker(attempt.worker),attempt.session).file);
-        if(decision==='accepted') {
-          await verifyReport(report,attempt);
-          if(item.inputPins)await verifyPins(item.inputPins);
-          if(report.knowledge)this.knowledge().checkRevisions(report.knowledge,item.mission);
-        }
+        const integrity=decision==='accepted'?await verifyReport(report,attempt,item.inputPins):undefined;
+        if(integrity&&report.knowledge)this.knowledge().checkRevisions(report.knowledge,item.mission);
+        const changes:GraphChange[]=[{kind:decision,item:item.id,report:report.id,...(decision==='returned'?{reason:review.slice(0,240)}:{})}];
         let needsPlan=false;
-        this.update(action,review,{mission:item.mission,item:item.id,worker:attempt.worker},next=>{
-          Object.assign(member(next.reports,report.id,'report'),{decision,review,...(verifies?{verifies}:{}),reviewedBy:input.actor===undefined?'operator':mission.commander,artifacts:report.artifacts});
+        this.update(action,review,{mission:item.mission,item:item.id,worker:attempt.worker,changes},next=>{
+          const worker=member(next.workers,attempt.worker,'worker');
+          if(worker.session&&worker.session===attempt.session)worker.pendingArchive={session:worker.session};
+          Object.assign(member(next.reports,report.id,'report'),{decision,review,integrity,...(verifies?{verifies}:{}),reviewedBy:input.actor===undefined?'operator':mission.commander,artifacts:report.artifacts});
           const state=decision==='accepted'?'accepted':'failed';member(next.attempts,attempt.id,'attempt').state=state;
           member(next.items,item.id,'task').state=state;
           if(decision==='accepted'&&item.replaces) {
@@ -1583,12 +1622,15 @@ export class MissionControl {
               member(next.items,item.id,'task').stop={kind:'excluded',reason:review,time:now()};
               closeDependents(next,[item.id]);
             }
-            else needsPlan=queuePlan(next,mission,[item.id]);
+            else {
+              for(const id of reviewImpact(next,item).unlocks)changes.push({kind:'unlocked',item:id});
+              needsPlan=queuePlan(next,mission,[item.id]);
+            }
           }
         });
         const signals=planningSignals(data,item,report);
-        return needsPlan?{decision,next:{mission:mission.id,item:item.id,report:report.id,instruction:nextInstruction,signals}}:
-          signals.length?{decision,signals}:{decision};
+        return {decision,...(integrity?{integrity}:{}),...(needsPlan?
+          {next:{mission:mission.id,item:item.id,report:report.id,instruction:nextInstruction,signals}}:signals.length?{signals}:{})};
       }
       case 'lesson.record': {
         if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('Only the commander or operator can record a reviewed lesson.');

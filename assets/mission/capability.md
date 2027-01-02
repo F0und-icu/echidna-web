@@ -16,7 +16,10 @@ They need no preliminary reads, command file or shell process.
 
 For other control actions read `command-context.json` in your execution Project for the absolute Node/CLI
 argv, current workspace endpoint, worker ID and source project. Use run_command
-with that argv. Append `graph --mission ID` for the compact task graph,
+with that argv. Append `graph --mission ID` for the next page of commander changes,
+`graph --mission ID --after N` to replay from an explicit cursor,
+`graph --mission ID --full` for the full graph (including older history),
+`handoff --id REPORT` for the reviewed paths, summary and limitations,
 `status` for the full board, `help` for this interface,
 or `command --file /absolute/command.json` for a mutation. Do not invent native
 Echidna slash commands for coordination.
@@ -262,8 +265,8 @@ reserved nodes directly. Task, claim/attempt, report and acceptance facts live
 in the existing coordinator store; do not duplicate them in a file-based queue.
 Graph reads are derived current views, not another authority. Published nodes
 unlock only after dependencies are accepted; report submission alone is not
-acceptance. An idle worker can reuse its Session for later nodes without being
-recreated. No model-powered idle polling is required.
+acceptance. After review the host archives an idle execution Session. Later nodes use the same
+identity and scoped memory in a fresh Session. A live job or PTY stays with its owner. No model-powered idle polling is required.
 
 Example envelopes (replace all IDs with values returned by control commands):
 
@@ -509,3 +512,17 @@ without inheriting earlier dependencies. Give a reason. Only cite accepted
 reports that informed the change, or use an empty reports array. Keep the
 original goal, limits and formal criteria. Existing work still requires a
 decision. No earlier result or permission is implied by the new route.
+
+## Recording terminal evidence
+
+Use a one-shot command for finite work. Its receipt records the exit code and
+whether displayed output was truncated. For interactive work, the owning child
+reads `ptyEvidenceArgv` from its command-context.json. In `start_pty.argv`,
+append an absolute, unused evidence filename, the program, and its individual
+arguments to that prefix. The parent directory must exist. On macOS and Linux
+this uses Python 3 and the system `script` utility to record terminal output
+from launch while the program still sees a terminal. A recording may contain
+prompts, echo and terminal control bytes. Keep secrets out of recorded input.
+Wait for exit or stop and collect the terminal outcome. Check the exit code
+or cancellation separately and submit the closed file by its absolute path.
+Only the owner settles its jobs and PTYs before worker.close.

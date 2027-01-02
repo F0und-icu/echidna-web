@@ -114,7 +114,8 @@ test('a generated map worker discovers PTYs and reports output and exit between 
     if(step===2){
       for(const name of ['start_pty','list_ptys','input_pty','poll_pty','resize_pty','stop_pty'])
         assert.ok(wire.tools.some(tool=>tool.name===name),name);
-      return call('start_pty',{argv:['/bin/sh','-c',
+      const {ptyEvidenceArgv}=JSON.parse(await readFile(join(worker.project,'command-context.json'),'utf8'));
+      return call('start_pty',{argv:[...ptyEvidenceArgv,join(worker.project,'monitor.log'),'/bin/sh','-c',
         'printf "initial"; while [ ! -f finish ]; do sleep .1; done; printf " final"; exit 7']});
     }
     const result=JSON.parse(wire.input.findLast(item=>item.type==='function_call_output').output);
@@ -138,6 +139,7 @@ test('a generated map worker discovers PTYs and reports output and exit between 
   assert.equal(Buffer.from(ended.preview.data,'base64').toString(),'initial final');
   assert.equal(f.requests,before);
   await f.command(closeInput(worker.id));
+  assert.match(await readFile(join(worker.project,'monitor.log'),'utf8'),/initial final/);
   // The final frame was volatile. No subsequent poll or stop recorded an exit.
   const history=await read();
   assert.equal(history.terminals[0].state,'unconfirmed');

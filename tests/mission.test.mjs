@@ -179,7 +179,14 @@ test('mission dispatch, native identity reuse, report freshness, sourced memory 
   await writeFile(path,'Changed after submission.');
   await f.send({action:'report.review',report:report.id,decision:'accepted',review:'Checked the file.'},409);
   await writeFile(path,'Verified offline artifact.');
-  await f.send({action:'report.review',report:report.id,decision:'accepted',review:'Read the artifact and verified its criterion.'});
+  const accepted=await f.send({action:'report.review',report:report.id,decision:'accepted',review:'Read the artifact and verified its criterion.'});
+  const {verifiedAt,...counts}=accepted.integrity;
+  assert.ok(Date.parse(verifiedAt)>0);
+  assert.deepEqual(counts,{algorithm:'sha256',originals:1,retainedCopies:1,inputPins:0,sourcePins:0});
+  const handoff=await f.get('/api/missions/handoff?report='+report.id);
+  assert.deepEqual(handoff.artifacts,[path]);
+  assert.equal(handoff.summary,report.summary);
+  assert.equal(handoff.session,attempt.session);
   await writeFile(path,'Later work replaced the source file.');
   assert.equal(await f.attachment(report.id),'Verified offline artifact.','accepted report downloads retain their submitted bytes');
   await writeFile(report.artifacts[0].snapshot,'Changed retained bytes.');
@@ -201,15 +208,16 @@ test('mission dispatch, native identity reuse, report freshness, sourced memory 
   const second=await f.item(mission.id,'writer',{dependencies:[first.id]});
   await f.send({action:'task.dispatch',item:second.id});
   const next=await f.submit(second);
-  assert.equal(next.attempt.session,attempt.session,'an identity reuses its previous Session');
+  assert.notEqual(next.attempt.session,attempt.session);
+  assert.equal(identity.sessionStates[attempt.session],'archived');
   await f.send({action:'report.review',report:next.report.id,decision:'accepted',review:'Verified the second artifact.'});
   const comparison=await f.send({action:'evaluation.record',worker:'writer',baseline:attempt.id,candidate:next.attempt.id,
     conclusion:'Same synthetic output and criteria; this is a fixture comparison, not a model-quality claim.'});
   assert.ok(comparison.baselineMetrics.reports>0);assert.ok(comparison.candidateMetrics.tokens>0);
   await f.send({action:'worker.open',actor:'commander',worker:'writer',new_session:true});
   const rotated=(await f.board()).workers.find(w=>w.id==='writer');
-  assert.notEqual(rotated.session,identity.session);assert.equal(rotated.sessions.length,2);
-  const history=await f.get('/api/missions/inspect?worker=writer&session='+identity.session);
+  assert.notEqual(rotated.session,identity.session);assert.equal(rotated.sessions.length,3);
+  const history=await f.get('/api/missions/inspect?worker=writer&session='+attempt.session);
   assert.ok(history.messages.some(m=>m.role==='user'&&m.text.includes(first.id)));
   await f.send({action:'mission.finish',mission:mission.id,report:'Both outputs were independently checked.',verification:[{criterion:mission.acceptance[0],reports:[report.id,next.report.id]}]});
   await f.restart();
@@ -310,7 +318,7 @@ command({action:'worker.close',worker:'native-writer',reason:'The report is acce
   assert.ok(commander.messages.some(m=>m.role==='tool'&&m.name==='run_command'));
   assert.ok(board.workers.find(w=>w.id==='native-writer').project!==board.workers.find(w=>w.id==='commander').project);
   assert.equal(board.workers.find(w=>w.id==='native-writer').connected,false,'the real commander closed its child through the control CLI');
-  const writer=await f.get('/api/missions/inspect?worker=native-writer');
+  const writer=await f.get('/api/missions/inspect?worker=native-writer&session='+board.attempts[0].session);
   const call=writer.messages.find(m=>m.role==='tool'&&m.name==='run_command').call_id;
   const query=new URLSearchParams({worker:'native-writer',session:writer.session,call});
   const output=await f.get('/api/missions/output?'+query);

@@ -4,7 +4,7 @@ import {basename,dirname} from 'node:path';
 import type {Workbench} from '../workbench.js';
 import {BadRequest,Conflict} from '../errors.js';
 import {MissionControl,savedSidebar} from './controller.js';
-import {reportArtifact,retainedArtifact} from './reports.js';
+import {reportArtifact,retainedArtifact,reviewHandoff} from './reports.js';
 import {MissionStore} from './store.js';
 import {KnowledgeIndex} from './knowledge.js';
 import {optionalText,text} from './input.js';
@@ -62,6 +62,13 @@ export function missionRoutes(app:FastifyInstance,workbench:()=>Workbench,shutdo
     service(request).request(text(request.query.worker,'a worker ID'),text(request.query.session,'a Session ID'),text(request.query.id,'a request ID'))
       ?? reply.code(404).send({error:'No request record belongs to this Session.'}));
   app.get('/api/missions',request=>service(request).snapshot());
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/graph-changes',request=>{
+    const cursor=request.query.after;
+    if(typeof cursor!=='string'||!/^\d+$/.test(cursor)||!Number.isSafeInteger(Number(cursor)))throw new BadRequest('Use a nonnegative graph cursor.');
+    return MissionStore.graphChanges(workbench().archive.directory,text(request.query.mission,'a mission ID'),Number(cursor));
+  });
+  app.get<{Querystring:Record<string,unknown>}>('/api/missions/handoff',request=>
+    reviewHandoff(MissionStore.snapshot(workbench().archive.directory).data,text(request.query.report,'a report ID')));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/graph',request=>service(request).graph(optionalText(request.query.mission,'a mission ID')));
   app.get('/api/missions/sidebar',()=>control?control.sidebar():savedSidebar(workbench().archive.directory));
   app.get<{Querystring:Record<string,unknown>}>('/api/missions/composer',request=>service(request).settings(

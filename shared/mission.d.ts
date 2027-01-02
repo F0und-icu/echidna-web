@@ -13,6 +13,7 @@ export interface Worker {
   id:string; name:string; purpose:string; commander:boolean; project:string; definition:string; config:string;
   session:string | null; sessions:string[]; created:string;
   defaultsSyncSession?:string;
+  pendingArchive?:{session:string;error?:string};
   sessionScopes?:Record<string,{mission:string;isolation?:'independent'|'evidence_only'}>;
 }
 export interface WorkItem {
@@ -52,6 +53,7 @@ export interface Report {
   review:string | null; reviewedBy?:string; verifies?:string;
   conclusion?:'supported'|'excluded'|'inconclusive';
   screenshotWarning?:boolean;
+  integrity?:{algorithm:'sha256';verifiedAt:string;originals:number;retainedCopies:number;sourcePins:number;inputPins:number};
 }
 export interface Lesson {
   author?:'operator'|'commander';
@@ -62,6 +64,10 @@ export interface Evaluation {
   id:string; worker:string; baseline:string; candidate:string; conclusion:string; created:string;
   baselineMetrics:{accepted:boolean; elapsedMs:number | null; reports:number; tokens:number};
   candidateMetrics:{accepted:boolean; elapsedMs:number | null; reports:number; tokens:number};
+}
+export interface GraphChange {
+  kind:'submitted'|'accepted'|'returned'|'blocked'|'unlocked'|'failed'|'unknown';
+  item:string; report?:string; reason?:string;
 }
 export interface MissionEvent {sequence:number; time:string; mission:string | null; worker:string | null; item:string | null; kind:string; text:string}
 export interface InboxMessage {
