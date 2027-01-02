@@ -1,7 +1,8 @@
 .conversation-log .chat-entry { padding: .1rem .42rem .75rem; }
 .turn-clock {
   display: inline-flex; align-items: center; gap: .33rem; padding: .32rem .52rem;
-  border: 0; border-radius: .45rem; background: var(--tint); color: var(--muted);
+  justify-content:center; flex:none; min-width:var(--compact-size); min-height:var(--compact-size);
+  border: 1px solid var(--line); border-radius:var(--control-radius); background: var(--tint); color: var(--muted);
   font: 550 .78rem/1.25 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .turn-clock .icon { width: 1.02rem; height: 1.02rem; }
@@ -46,7 +47,7 @@
 .chat-entry.user > header strong::before { content:""; width:.42rem; height:.42rem; rotate:45deg; background:#bf9045; }
 .chat-entry.assistant > header strong { display:flex; align-items:center; gap:.48rem; color:var(--accent-hover); font:600 1.15rem/1.25 var(--serif); letter-spacing:-.015em; }
 .chat-entry.assistant > header strong::before { content: ""; width: 1.6rem; height: 1.6rem; background: url('/mark.svg#workspace') center / cover; border-radius: .42rem; }
-.message-copy { display: inline-grid; place-items: center; padding: .32rem; border-radius: .42rem; background: transparent; color: var(--muted); border: 0; }
+.message-copy { display: inline-grid; place-items: center; min-width:var(--compact-size); min-height:var(--compact-size); padding: .32rem; border-radius: var(--control-radius); background: transparent; color: var(--muted); border: 0; }
 .message-copy .icon { width: 1.1rem; height: 1.1rem; }
 .message-copy:hover, .message-copy.copied { color: var(--sage); background: var(--tint); }
 .message-copy:not(.copied) .icon:last-child, .message-copy.copied .icon:first-child { display: none; }
@@ -205,10 +206,14 @@ html[data-show-reasoning=false] .reasoning-summary { display: none; }
 .capacity-actions button { flex:1; }
 .capacity-card .capacity-compact { background:var(--sage); color:white; }
 .capacity-card .capacity-compact:hover:enabled { background:var(--accent-hover); color:white; }
-.mission-capacity-footer { justify-content:space-between; padding:.3rem 0; }
 @container chat (max-width:26rem) {
   .composer .capacity-trigger { min-width:2.15rem; padding:0 .38rem; }
   .capacity-trigger span { display:none; }
+}
+@container composer (max-width:22rem) {
+  .composer-draft { gap:.28rem; }
+  .composer-draft textarea { padding-inline:.2rem; }
+  .composer .context-switch:not([data-queued]) { gap:.24rem; padding-inline:.4rem; }
 }
 @media (prefers-reduced-motion:no-preference) {
   .context-capacity[data-working] .capacity-trigger i { animation:capacity-spin 1.2s linear infinite; }

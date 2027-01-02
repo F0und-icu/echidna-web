@@ -6,7 +6,7 @@
 .mission-requests-identity { margin:0; color:var(--muted); font:.78rem/1.6 var(--mono); overflow-wrap:anywhere; }
 .mission-requests-status { margin:0; color:var(--walnut); }
 .mission-requests-status:empty { display:none; }
-.mission-request-inspector { display:grid; grid-template-columns:minmax(14rem,30%) minmax(0,1fr); min-height:28rem; height:65vh; max-height:60rem; border:1px solid var(--line); border-radius:.5rem; background:var(--paper,#fbf8f0); overflow:hidden; }
+.mission-request-inspector { display:grid; grid-template-columns:minmax(14rem,30%) minmax(0,1fr); min-height:28rem; height:65vh; max-height:60rem; border:1px solid var(--line); border-radius:var(--menu-radius); background:var(--panel); overflow:hidden; }
 .mission-request-inspector .request-sidebar { min-height:0; max-height:none; }
 .mission-request-inspector .request-item { grid-template-columns:auto minmax(0,1fr) auto; }
 @media(max-width:760px) {

@@ -38,10 +38,30 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     await page.locator('.request-item').first().waitFor();
     const current=await state(page);
     assert.ok(current.demo);
+    const geometry=await page.evaluate(()=>{
+      const box=(selector:string)=>document.querySelector(selector)!.getBoundingClientRect();
+      return {
+        heads:['.request-controls','.request-toolbar','.memory-toolbar'].map(selector=>box(selector).bottom),
+        tops:['#workspace-title','[data-panel=conversation]','#show-sidebar'].map(selector=>box(selector).left),
+        insets:[['.request-toolbar','.request-copy'],['.memory-toolbar','.memory-refresh'],['.memory-file','.memory-mode']]
+          .map(([bar,button])=>box(bar).right-box(button).right),
+      };
+    });
+    for(const [name,edges] of Object.entries(geometry))
+      assert.ok(Math.max(...edges)-Math.min(...edges)<=1,name+' align within a pixel: '+edges);
     const draft='整理一下今天的记录\n列出下一步';
     const singleLine=(await input.boundingBox())!.height;
     await input.fill(draft);
     assert.ok((await input.boundingBox())!.height>singleLine,'multiline drafts grow as you type');
+    assert.equal(await input.evaluate((field:HTMLTextAreaElement)=>{
+      const observer=new MutationObserver(()=>{});
+      observer.observe(field.form!,{attributes:true,childList:true,subtree:true});
+      field.value+='。';field.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      field.value=field.value.slice(0,-1);field.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      const changes=observer.takeRecords().filter(event=>event.target!==field);
+      observer.disconnect();
+      return changes.length;
+    }),0,'typing into a valid draft leaves the other controls untouched');
     await input.press('Meta+b');
     assert.ok(await sidebar.isHidden());
     assert.equal(await input.inputValue(),draft);
@@ -55,11 +75,14 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     await quick.getByRole('button',{name:'All',exact:true}).click();
     await quick.evaluate(dialog=>Promise.all(dialog.getAnimations().map(animation=>animation.finished)));
     const searchTop=(await search.boundingBox())!.y;
+    const destination=await quick.getByRole('option',{name:/Conversation/}).first().elementHandle();
     await search.fill('no such workspace page');
     assert.ok(await quick.locator('.quick-empty').isVisible());
     assert.equal((await search.boundingBox())!.y,searchTop,'the search field stays put when the list shrinks');
     await search.fill('conversation');
     assert.ok(await quick.getByRole('option',{name:/Conversation/}).isVisible());
+    assert.ok(await destination.evaluate(row=>row.isConnected&&row.checkVisibility()),'filtering reuses the original result');
+    assert.equal(await search.getAttribute('aria-activedescendant'),await destination.getAttribute('id'));
     await search.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
     assert.ok(await quick.isVisible(),'IME confirmation keeps the switcher open');
     await search.fill('');
@@ -108,6 +131,15 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     await inspector.getByRole('tab',{name:'Sent'}).press('ArrowRight');
     assert.ok(await inspector.locator('.request-response-view').isVisible());
     await page.getByRole('button',{name:'Back to overview'}).click();
+    await page.setViewportSize({width:320,height:844});
+    assert.ok(await inspector.locator('.request-list').evaluate(list=>{
+      const {left,right}=list.getBoundingClientRect();
+      const firstThree=Array.from(list.querySelectorAll('.request-item')).slice(0,3);
+      return firstThree.length===3&&firstThree.every(row=>{
+        const rect=row.getBoundingClientRect();
+        return rect.left>=left+3&&rect.right<=right-3;
+      });
+    }),'the three latest requests fit inside the narrow panel');
     await page.setViewportSize({width:390,height:844});
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.getByRole('button',{name:'Quick switch'}).click();
@@ -129,9 +161,18 @@ export async function workspaceFlow(workspace:Page,folder?:string) {
     await page.getByRole('button',{name:'Quick switch'}).click();
     await quick.getByRole('button',{name:'Map',exact:true}).click();
     await search.fill('Task map');
-    await search.press('Enter');
-    await page.waitForURL(url=>url.pathname==='/missions');
-    await page.locator('#mission-page').waitFor();
+    let releaseBoard!:()=>void;
+    const board=new Promise<void>(resolve=>{releaseBoard=resolve;});
+    await page.route('**/api/missions',async route=>{await board;await route.continue();},{times:1});
+    const create=page.getByRole('button',{name:'New mission',exact:true});
+    try{
+      await search.press('Enter');
+      await page.waitForURL(url=>url.pathname==='/missions');
+      await page.locator('#mission-page>.loading-preview').waitFor();
+      assert.ok(await create.isHidden(),'a pending first read never offers an uninitialized mission form');
+    }finally{releaseBoard();}
+    await create.click();
+    await page.getByLabel('Mission title',{exact:true}).waitFor();
     assert.deepEqual(errors,[]);
   } finally {await page.close();}
 }

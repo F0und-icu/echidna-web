@@ -177,8 +177,16 @@ export async function composerChecks(workspace: Page, folder?: string) {
     await page.waitForFunction(id => document.querySelector('#session-label')!.textContent === id, original.session);
     await page.setViewportSize({width:390,height:844});
     await page.getByRole('button', {name:'Expand Conversation', exact:true}).tap();
+    const optionBounds=()=>composer.locator('.composer-row button:visible').evaluateAll(buttons=>buttons.map(button=>{
+      const {left,right,top,bottom}=button.getBoundingClientRect();
+      return {left,right,top,bottom};
+    }));
+    const initial=await optionBounds();
+    assert.ok(initial.every((rect,i)=>rect.right-rect.left>=28&&rect.bottom-rect.top>=28&&
+      (i===0||rect.left-initial[i-1].right>=3)),'mobile actions are individually reachable on one row');
     await visionButton.tap();
     await visionPicker.getByRole('button', {name:'Use text model',pressed:true}).waitFor();
+    assert.deepEqual(await optionBounds(),initial,'opening vision keeps every action in place');
     const bounds = await visionPicker.boundingBox();
     assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 0 && bounds.y + bounds.height <= 844);
     await screenshot(page,folder,'composer-mobile-switch.png');
@@ -186,6 +194,7 @@ export async function composerChecks(workspace: Page, folder?: string) {
     assert.ok(controls&&(bounds.y+bounds.height<=controls.y||bounds.y>=controls.y+controls.height),JSON.stringify({bounds,controls}));
     await modelButton.tap();
     await defaultModel.waitFor();
+    assert.deepEqual(await optionBounds(),initial,'switching pickers keeps the same touch targets');
     assert.deepEqual((await state(page)).composer,original.composer,'another Session keeps its current model and effort after shared selection changes');
     assert.equal(await visionButton.getAttribute('aria-expanded'), 'false');
     assert.equal(await modelButton.getAttribute('aria-expanded'), 'true');

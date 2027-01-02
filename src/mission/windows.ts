@@ -16,9 +16,11 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
   onChange?:()=>void;
   storageKey?:string;
 }) {
-  const compact=matchMedia('(max-width: 760px)'),names=windows.map(window=>window.id);
+  const mobile=matchMedia('(max-width: 760px)'),names=windows.map(window=>window.id);
+  const shouldStack=(width:number)=>mobile.matches||width<680;
+  let compact=mobile.matches;
   const prefix=options.storageKey??'echidna.mission.windows.v1';
-  const storageKey=()=>prefix+(compact.matches?'.mobile':'.desktop');
+  const storageKey=()=>prefix+(mobile.matches?'.mobile':'.desktop');
   const defaults=()=>({...defaultLayout(names),visible:windows.filter(window=>window.initiallyVisible!==false).map(window=>window.id)});
   function readLayout():Layout {
     try {return localStorage.getItem(storageKey())===null?defaults():loadLayout(names,storageKey());}
@@ -47,7 +49,7 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
     panel.setAttribute('aria-labelledby',heading.id);panel.setAttribute('role','region');
     const move=control('move-panel mission-window-move','menu','Move '+window.title,()=>{});
     move.replaceChildren();move.setAttribute('aria-describedby',moveHelp.id);move.setAttribute('aria-keyshortcuts','ArrowUp ArrowDown ArrowLeft ArrowRight');
-    move.onkeydown=event=>{if(!compact.matches&&!maximized)canvas.keyboard(event,window.id,'move');};
+    move.onkeydown=event=>{if(!compact&&!maximized)canvas.keyboard(event,window.id,'move');};
     const expand=control('mission-window-control','expand','Maximize '+window.title,()=>maximized===window.id?restore():maximize(window.id));
     if(window.id==='map'){
       expand.setAttribute('aria-keyshortcuts','M');
@@ -61,20 +63,20 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
     const body=node('div','mission-window-body');body.append(window.element);
     head.append(move,icon(window.icon),heading,expand,close);panel.append(head,body);grid.append(panel);
     panels.set(window.id,panel);headers.set(window.id,heading);expanders.set(window.id,expand);
-    panel.addEventListener('pointerdown',()=>{if(!compact.matches&&!maximized)canvas.raise(window.id);});
+    panel.addEventListener('pointerdown',()=>{if(!compact&&!maximized)canvas.raise(window.id);});
     head.addEventListener('pointerdown',event=>{
       const target=event.target as Element;
-      if(compact.matches||maximized||(target.closest('button')&&target.closest('button')!==move))return;
+      if(compact||maximized||(target.closest('button')&&target.closest('button')!==move))return;
       canvas.pointer(event,window.id,'move');
     });
     head.addEventListener('dblclick',event=>{if(!(event.target as Element).closest('button'))maximized===window.id?restore():maximize(window.id);});
-    installResizeHandles(panel,window.title,(event,edge)=>{if(!compact.matches&&!maximized)canvas.pointer(event,window.id,edge);},
-      event=>{if(!compact.matches&&!maximized)canvas.keyboard(event,window.id,'se');});
+    installResizeHandles(panel,window.title,(event,edge)=>{if(!compact&&!maximized)canvas.pointer(event,window.id,edge);},
+      event=>{if(!compact&&!maximized)canvas.keyboard(event,window.id,'se');});
     panel.querySelector('[data-edge=se]')!.setAttribute('aria-describedby',resizeHelp.id);
   }
 
   function render(notify=true){
-    host.classList.toggle('is-compact',compact.matches);stage.classList.toggle('is-maximized',maximized!==null);
+    stage.classList.toggle('is-maximized',maximized!==null);
     for(const [id,panel] of panels){
       panel.hidden=maximized?id!==maximized:!layout.visible.includes(id);
       const expand=expanders.get(id)!,title=headers.get(id)!.textContent!;
@@ -90,7 +92,11 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
   }
   function refresh(){
     if(applied||!stage.getClientRects().length)return;
-    canvas.show(compact.matches||maximized?null:layout.canvas);applied=true;
+    // The sidebar can leave less than two readable columns on a tablet.
+    // Stack them temporarily without switching or rewriting layout profiles.
+    compact=shouldStack(host.clientWidth);
+    host.classList.toggle('is-compact',compact);
+    canvas.show(compact||maximized?null:layout.canvas);applied=true;
   }
   function setVisible(id:string,visible:boolean){
     if(layout.visible.includes(id)===visible)return;
@@ -121,8 +127,12 @@ export function setupMissionWindows(host:HTMLElement, windows:MissionWindow[], o
   host.addEventListener('keydown',event=>{
     if(event.key==='Escape'&&maximized&&!document.querySelector('dialog:modal, :popover-open')){event.preventDefault();event.stopPropagation();restore();}
   });
-  compact.addEventListener('change',()=>{layout=readLayout();render();});
-  new ResizeObserver(refresh).observe(stage);
+  mobile.addEventListener('change',()=>{layout=readLayout();render();});
+  new ResizeObserver(([entry])=>{
+    if(!entry.contentRect.width)return;
+    if(compact!==shouldStack(entry.contentRect.width))applied=false;
+    refresh();
+  }).observe(host);
   render(false);
   return {
     setVisible,maximize,restore,reset,refresh,

@@ -129,17 +129,20 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   let travel:Animation|undefined,lastWidth=0,lastHeight=0;
   function transform(animate=false){
     const start=animate&&!matchMedia('(prefers-reduced-motion: reduce)').matches?world.getCTM():null;
+    lastWidth=stage.clientWidth;lastHeight=stage.clientHeight;
     travel?.cancel();
     world.setAttribute('transform',`translate(${pan.x} ${pan.y}) scale(${scale})`);
-    lastWidth=stage.clientWidth;lastHeight=stage.clientHeight;
     const zoomText=Math.round(scale*100)+'%';
     canvas.classList.toggle('is-distant',scale<.68);
     canvas.classList.toggle('is-small',scale<.51);
     canvas.classList.toggle('is-index',scale<.295);
     mini.classList.toggle('is-covered',pan.x+bounds.x*scale>=0&&pan.y+bounds.y*scale>=0&&
-      pan.x+(bounds.x+bounds.width)*scale<=stage.clientWidth&&pan.y+(bounds.y+bounds.height)*scale<=stage.clientHeight);
+      pan.x+(bounds.x+bounds.width)*scale<=lastWidth&&pan.y+(bounds.y+bounds.height)*scale<=lastHeight);
     if(zoomLabel.textContent!==zoomText)zoomLabel.textContent=zoomText;
-    for(const [name,value] of Object.entries({x:-pan.x/scale,y:-pan.y/scale,width:stage.clientWidth/scale,height:stage.clientHeight/scale}))viewport.setAttribute(name,String(value));
+    viewport.setAttribute('x',String(-pan.x/scale));
+    viewport.setAttribute('y',String(-pan.y/scale));
+    viewport.setAttribute('width',String(lastWidth/scale));
+    viewport.setAttribute('height',String(lastHeight/scale));
     if(start){
       travel=world.animate([
         {transform:`translate(${start.e}px,${start.f}px) scale(${start.a})`},
@@ -438,8 +441,8 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   }
   let drag:{pointer:number;start:Point;origin:Point;item?:MapNode;moved:boolean}|null=null;
   const touches=new Map<number,Point>();
-  function pinch(){
-    const [a,b]=touches.values(),box=canvas.getBoundingClientRect();
+  function pinch(box:DOMRect){
+    const [a,b]=touches.values();
     return {x:(a.x+b.x)/2-box.left,y:(a.y+b.y)/2-box.top,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
   }
   canvas.onpointerdown=event=>{
@@ -454,13 +457,15 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
   };
   canvas.onpointermove=event=>{
     if(touches.has(event.pointerId)){
-      const before=touches.size===2?pinch():null;
-      touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
-      if(before){
-        const after=pinch();
+      const point={x:event.clientX,y:event.clientY};
+      if(touches.size===2){
+        const box=canvas.getBoundingClientRect(),before=pinch(box);
+        touches.set(event.pointerId,point);
+        const after=pinch(box);
         pan.x+=after.x-before.x;pan.y+=after.y-before.y;
         zoomAt(scale*after.distance/before.distance,after);return;
       }
+      touches.set(event.pointerId,point);
     }
     if(!drag||event.pointerId!==drag.pointer)return;const dx=event.clientX-drag.start.x,dy=event.clientY-drag.start.y;
     if(Math.hypot(dx,dy)>4)drag.moved=true;if(!drag.moved)return;viewMode='manual';
@@ -528,6 +533,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       missionId=mission.id;drag=miniDrag=null;touches.clear();toggleList(false);positions.clear();
       needsView=true;viewMode='auto';search.value='';matchIndex=-1;filter='all';
     }
+    const wasEmpty=!tasks.length;
     selection=selected;graph=[];links=[];lanes=[];tasks=data.items.filter(task=>task.mission===mission.id);
     selectedTaskId=selection?.kind==='task'?selection.id:selection?.kind==='report'?data.attempts.find(attempt=>attempt.report===selection!.id)?.item:undefined;
     taskLookup=new Map(tasks.map(task=>[task.id,task]));
@@ -536,19 +542,25 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     const attempts=new Map(data.attempts.map(attempt=>[attempt.item,attempt])),reports=new Map(data.reports.map(report=>[report.id,report]));
     // Graph admission owns cycle/reference validation; the view resolves order-independent depth.
     function rank(id:string):number{if(ranks.has(id))return ranks.get(id)!;const value=Math.max(0,...taskLookup.get(id)!.dependencies.map(dependency=>rank(dependency)+1));ranks.set(id,value);return value;}
-    for(const task of tasks)rank(task.id);
     const commander=workers.get(mission.commander)!,status=workerStatus(commander);
     const waking=new Map(data.graph.workers.filter(worker=>worker.state==='waking').map(worker=>[worker.item,worker]));
-    const rows=new Map<number,Set<number>>(),placed=new Map<string,number>();
+    const rows=new Map<number,{taken:Set<number>;next:number}>(),placed=new Map<string,number>();
+    const ownedCounts=new Map<string,number>(),eligibleCounts=new Map<string,number>();
     const paths=data.graph.paths.filter(p=>p.mission===mission.id);
     verified=new Set(paths.flatMap(p=>p.items));endpoints=new Set(paths.flatMap(p=>p.ends));
     const steps:PathStep[]=[];
     for(const task of tasks){
-      const depth=ranks.get(task.id)!,taken=rows.get(depth)??new Set<number>();
+      if(task.worker!==null)ownedCounts.set(task.worker,(ownedCounts.get(task.worker)??0)+1);
+      else if(task.state==='queued')for(const id of task.eligibleWorkers??[])eligibleCounts.set(id,(eligibleCounts.get(id)??0)+1);
+      const depth=rank(task.id),lane=rows.get(depth)??{taken:new Set<number>(),next:0};
       const parent=task.dependencies.find(id=>ranks.get(id)===depth-1);
-      let row=parent?placed.get(parent)??0:0;
-      if(taken.has(row)){row=0;while(taken.has(row))row++;}
-      taken.add(row);rows.set(depth,taken);placed.set(task.id,row);
+      // Prefer the parent's row, then the first free row. Each occupied
+      // slot is passed only once even when many siblings share a parent.
+      const preferred=parent?placed.get(parent):undefined;
+      const row=preferred!==undefined&&!lane.taken.has(preferred)?preferred:lane.next;
+      lane.taken.add(row);
+      while(lane.taken.has(lane.next))lane.next++;
+      rows.set(depth,lane);placed.set(task.id,row);
       const x=400+depth*laneGap,y=firstRow+row*rowGap,attempt=attempts.get(task.id),report=attempt?.report?reports.get(attempt.report):undefined;
       const ready=readiness.get(task.id),owner=task.worker?workers.get(task.worker):undefined,wake=waking.get(task.id);
       const phase=task.state==='queued'?(ready?.ready&&!wake?'ready':'waiting'):task.state==='running'?'running':['review','awaiting_report'].includes(task.state)?'review':
@@ -569,7 +581,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
       }
       if(report){graph.push({key:key('report',report.id),kind:'report',id:report.id,x:x+197,y:y+4,label:'Report',subtitle:label(report.decision),state:report.decision,width:46,height:62});links.push({from:key('task',task.id),to:key('report',report.id),kind:'report',active:false});}
     }
-    for(const [depth,taken] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count:taken.size,x:258+depth*laneGap});
+    for(const [depth,lane] of [...rows].sort(([a],[b])=>a-b))lanes.push({depth,count:lane.taken.size,x:258+depth*laneGap});
     graph.push({key:key('commander',commander.id),kind:'commander',id:commander.id,x:100,y:165,label:'Main Session',subtitle:mission.unmet_criteria?.length?'Closed with unmet criteria':mission.state==='completed'?'Mission complete':label(status),state:status,width:128,height:146},
       {key:key('memory',commander.id),kind:'memory',id:commander.id,x:100,y:365,label:'Command memory',subtitle:data.lessons.filter(lesson=>lesson.worker===commander.id).length+' sourced lessons',state:'ready',width:54,height:52});
     links.push({from:key('commander',commander.id),to:key('memory',commander.id),kind:'memory',active:false});
@@ -587,8 +599,13 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
         trail.update(mission,steps,paths);
         const entering=new Set(tasks.filter(task=>!needsView&&!lookup.has(key('task',task.id))).map(task=>task.id));
         draw(entering);
-        if(viewMode==='overview'&&!entering.size)fit();
-        else if(entering.size)viewMode='manual';
+        // The initial empty board is framed around the commander. Frame the
+        // first tasks once, then keep the camera still as branches arrive.
+        if(viewMode==='auto'&&wasEmpty&&entering.size)initialView();
+        if(viewMode==='overview'){
+          if(entering.size)viewMode='manual';
+          else fit();
+        }
       }else markSelection();
       selectionRevision=focus;
     }else if(search.value)highlight();
@@ -607,7 +624,7 @@ export function createMissionMap(onSelect:(selection:MapSelection)=>void,inspect
     const cards=data.workers.filter(worker=>!worker.commander).map(worker=>{
       const member=members.get(worker.id),state=workerStatus(worker),claimed=member?.item?taskLookup.get(member.item):undefined;
       const workerState=state==='recovery'?state:member?.state??state;
-      const owned=tasks.filter(task=>task.worker===worker.id).length,eligible=tasks.filter(task=>task.worker===null&&task.state==='queued'&&task.eligibleWorkers?.includes(worker.id)).length;
+      const owned=ownedCounts.get(worker.id)??0,eligible=eligibleCounts.get(worker.id)??0;
       const relation=selectedTask?.worker===worker.id?'owner':selectedTask?.worker===null&&selectedTask.state==='queued'&&selectedTask.eligibleWorkers?.includes(worker.id)?'eligible':undefined;
       return {id:worker.id,name:worker.name,workerState,claimed:claimed?.title,owned,eligible,relation,
         selected:selection?.kind==='worker'&&selection.id===worker.id};

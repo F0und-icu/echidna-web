@@ -85,6 +85,8 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const pageNotice=node('p','mission-empty');pageNotice.hidden=true;
   const contextBar=node('div','mission-context-bar'),windowHost=node('div'),summary=node('div');
   const loading=loadingPreview('Loading command workspace…');
+  // Only a loaded snapshot can distinguish an empty board from an existing mission.
+  header.hidden=contextBar.hidden=content.hidden=true;
   root.append(loading,header,toolbar,contextBar,content,pageNotice,readerPage,requestPage,profilesPage,terminalPage,dialog);
   const missionChooser=setupMissionPicker(root,mission=>{
     selectedMission=mission.id;selectedTask=null;selectedReport=null;mapSelection=null;detailKey='';navigate(view,mission.commander,null);
@@ -176,14 +178,25 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   const start=button('',newMission,'mission-primary');start.append(icon('plus'),node('span','','New mission'));
   intro.append(mapContours('intro-contour'),illustration,node('h2','','Plan your first mission'),
     node('p','','Set a goal and define what counts as done. The commander can assign tasks to Sessions. Follow their progress here and review the reports.'),start);
-  content.append(intro,windowHost);summary.append(overview,finalReport);timeline.open=true;
+  content.append(intro,windowHost);summary.append(overview,finalReport);
+  const timelineRows=node('div');
+  let timelineRevision:number|undefined,timelineMission:string|null;
+  let displayedReport:Mission|undefined;
+  timeline.append(node('summary','','Mission timeline · latest 50 events'),timelineRows);
+  timeline.open=true;
+  timeline.ontoggle=()=>{if(timeline.open&&state)renderTimeline();};
   detail.setAttribute('aria-label','Task and Session details');
   const windows=setupMissionWindows(windowHost,[
     {id:'map',title:'Task map',icon:'grid',element:surface},
     {id:'reader',title:'Conversation & results',icon:'persona',element:detail},
     {id:'activity',title:'Mission activity',icon:'phases',element:timeline,initiallyVisible:false},
     {id:'overview',title:'Mission overview',icon:'work',element:summary,initiallyVisible:false},
-  ],{onError,onChange:()=>{if(state)renderHeader(state.missions.find(m=>m.id===selectedMission));}});
+  ],{onError,onChange:()=>{
+    if(!state||root.hidden)return;
+    const mission=state.missions.find(m=>m.id===selectedMission);
+    renderHeader(mission);
+    renderSidePanels(mission);
+  }});
   const map=createMissionMap(selection=>{
     mapSelection=selection;detailKey='';
     windows.setVisible('reader',true);
@@ -539,22 +552,23 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
   function pair(name:string,value:string){const row=node('div','mission-pair');row.append(node('span','',name),node('strong','',value));return row;}
 
   function renderHeader(mission:Mission|undefined) {
-    const context=inspectedIdentity(mission),query=new URLSearchParams();
+    const context=inspectedIdentity(mission);
+    const revision=JSON.stringify([mission?.id,mission?.limits,mission?.acceptance,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,workerStatus(w)]),windows.maximized,
+      ['map','reader','activity','overview'].map(id=>windows.isVisible(id))]);
+    if(headerKey===revision)return;headerKey=revision;
+    const query=new URLSearchParams();
     if(context){query.set('worker',context.worker.id);if(context.session)query.set('session',context.session);}
     if(mission)query.set('mission',mission.id);
     for(const link of navigation.querySelectorAll<HTMLAnchorElement>('a')){
       const id=link.dataset.missionView!;link.href=(id==='map'?'/missions':'/missions/'+id)+(query.size?'?'+query:'');
       if(id===view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
     }
-    const revision=JSON.stringify([mission,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,workerStatus(w)]),windows.maximized,
-      ['map','reader','activity','overview'].map(id=>windows.isVisible(id))]);
-    if(headerKey===revision)return;headerKey=revision;
     const briefOpen=header.querySelector<HTMLDetailsElement>('.mission-brief')?.open??false;
     header.replaceChildren();const title=node('div','mission-heading');
     const empty=state!.missions.length===0;
     header.hidden=empty&&view==='map';
     intro.hidden=!header.hidden;
-    title.append(node('span','mission-kicker','MISSION'),node('h2','',mission?.title??(empty?'No mission yet':'Choose a mission')));
+    title.append(node('h2','',mission?.title??(empty?'No mission yet':'Choose a mission')));
     if(mission){const brief=node('details','mission-brief'),caption=node('summary');brief.open=briefOpen;
       caption.setAttribute('aria-label','Mission brief');caption.append(icon('work'),node('span','',mission.goal));
       const terms=node('div','mission-contract');
@@ -579,18 +593,21 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const controls=node('div','mission-actions mission-toolbar-tools');
     const manage=button('',()=>sessionManager.open());
     manage.title='Manage Sessions';manage.setAttribute('aria-label',manage.title);
-    manage.append(icon('archive'),node('span','',manage.title));controls.append(manage);
+    manage.classList.add('mission-manage');
+    manage.append(icon('archive'),node('span','','Manage'));
+    tabs.append(manage);
     if(context){
-      const {worker,session}=context,caption=node('span','mission-toolbar-context',worker.name+' · '+(session?'Session '+(worker.sessions.indexOf(session)+1):'Not started'));
+      const {worker,session}=context,caption=node('span','mission-toolbar-context');
+      caption.append(node('strong','',worker.name),node('span','',session?'Session '+(worker.sessions.indexOf(session)+1):'Not started'));
       caption.title=worker.id+' · '+(session??'Not started');
       const settings=button('',()=>readerViews.includes(view)?navigate('configuration',worker.id,session):configuration(worker,session)),
         receipt=button('',()=>readerViews.includes(view)?navigate('billing',worker.id,session):billing(worker,session!));
-      settings.append(icon('settings'));receipt.append(icon('billing'));settings.title='Configuration';receipt.title='Billing';
+      settings.append(icon('settings'));receipt.append(icon('billing'));settings.title='Configuration · '+worker.name;receipt.title='Billing · '+worker.name;
       settings.setAttribute('aria-label','Open configuration for '+worker.name);receipt.setAttribute('aria-label','Open billing for '+worker.name);receipt.disabled=session===null;
       controls.append(caption,settings,receipt);
     }
     if((view!=='map'||mission)&&!sessionViews.includes(view)){
-      const menu=node('details','mission-window-menu'),caption=node('summary');caption.append(icon('grid'),node('span','','Panels'),icon('chevron'));menu.append(caption);
+      const menu=node('details','mission-window-menu'),caption=node('summary');caption.title='Panels';caption.append(icon('grid'),node('span','','Panels'),icon('chevron'));menu.append(caption);
       const choices=node('div','mission-window-choices');
       for(const [id,name,symbol] of [['map','Task map','grid'],['reader','Conversation & results','persona'],['activity','Mission activity','phases'],['overview','Mission overview','work']]){
         const choice=node('label'),input=node('input');input.type='checkbox';input.checked=windows.isVisible(id);
@@ -627,9 +644,30 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const worker=state!.workers.find(worker=>worker.id===id);
     return worker?{worker,session:session??worker.session}:undefined;
   }
+  function renderSidePanels(mission:Mission|undefined) {
+    if(!summary.closest('[hidden]'))renderOverview(mission);
+    if(timeline.open)renderTimeline();
+  }
+  function renderTimeline(){
+    const {revision,events}=state!;
+    // The snapshot revision is the sequence of the last stored event.
+    if(timeline.closest('[hidden]')||timelineRevision===revision&&timelineMission===selectedMission)return;
+    const rows=document.createDocumentFragment();
+    for(let i=events.length-1;i>=0&&rows.childElementCount<50;i--){
+      const event=events[i];
+      if(selectedMission&&event.mission&&event.mission!==selectedMission)continue;
+      const row=node('div','mission-event');
+      row.append(node('time','',new Date(event.time).toLocaleTimeString()),node('span','',event.kind),node('p','',event.text));
+      rows.append(row);
+    }
+    timelineRows.replaceChildren(rows);
+    timelineRevision=revision;timelineMission=selectedMission;
+  }
   function renderOverview(mission:Mission|undefined) {
-    overview.replaceChildren();finalReport.replaceChildren();if(!mission)return;
-    const tasks=state!.items.filter(i=>i.mission===mission.id),attempts=state!.attempts.filter(a=>tasks.some(i=>i.id===a.item));
+    renderReport(mission);
+    overview.replaceChildren();if(!mission)return;
+    const tasks=state!.items.filter(i=>i.mission===mission.id),ids=new Set(tasks.map(item=>item.id));
+    const attempts=state!.attempts.filter(a=>ids.has(a.item));
     const accepted=tasks.filter(i=>i.state==='accepted').length,commander=state!.workers.find(w=>w.id===mission.commander)!;
     const commandCard=node('div','mission-command-card'),identity=node('div');
     const status=workerStatus(commander);
@@ -646,11 +684,18 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     }
     if(view!=='map')overview.append(commandCard);
     overview.append(stats);
-    if(mission.report){
-      const report=node('details','mission-final-report');report.append(node('summary','',mission.unmet_criteria?.length?'Final report · unmet criteria':'Final mission report'),prose(mission.report));
-      if(mission.unmet_criteria?.length)report.append(pair('Unmet criteria',mission.unmet_criteria.join(' · ')));
-      finalReport.append(report);
-    }
+  }
+  function renderReport(mission:Mission|undefined) {
+    const sameMission=displayedReport?.id===mission?.id;
+    if(sameMission&&displayedReport?.report===mission?.report&&
+       JSON.stringify(displayedReport?.unmet_criteria)===JSON.stringify(mission?.unmet_criteria))return;
+    displayedReport=mission;
+    if(!mission?.report){finalReport.replaceChildren();return;}
+    const report=node('details','mission-final-report');
+    report.open=sameMission&&!!finalReport.querySelector('details')?.open;
+    report.append(node('summary','',mission.unmet_criteria?.length?'Final report · unmet criteria':'Final mission report'),prose(mission.report));
+    if(mission.unmet_criteria?.length)report.append(pair('Unmet criteria',mission.unmet_criteria.join(' · ')));
+    finalReport.replaceChildren(report);
   }
   function renderMap(mission:Mission|undefined) {
     surface.className='mission-surface mission-map-host';
@@ -905,7 +950,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       });
       if(worker.commander&&session===worker.session){
         const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),note=node('p','mission-composer-note'),error=node('p','mission-form-error');
-        input.rows=1;input.placeholder='Message the main Session…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';send.type='submit';
+        input.rows=1;input.placeholder='Message…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';send.type='submit';
         send.title='Send (⌘ Enter / Ctrl Enter)';
         send.setAttribute('aria-keyshortcuts','Meta+Enter Control+Enter');
         input.onkeydown=event=>{
@@ -933,7 +978,11 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
           const blocked=attachment.needsVision(current.recovery?undefined:route,sending||savingModel);
           send.disabled=sending||savingModel||blocked||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
         };
-        input.oninput=()=>{drafts.set(draftKey,input.value);updateSend();};
+        input.oninput=()=>{
+          drafts.set(draftKey,input.value);
+          // Only recovery mode restricts the text to specific commands.
+          if(current.recovery)updateSend();
+        };
         updateComposer=(next=current)=>{
           current=next;
           options.inert=savingModel;
@@ -1018,9 +1067,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     updateComposer?.(worker);
     const stored=session&&worker.sessionStates[session];
     const phase=workerStatus(worker);
-    status.textContent=stored&&stored!=='active'?label(stored):!current?'Saved history':phase==='recovery'?'Recovery required':readable(phase);
-    status.dataset.state=current&&worker.connected?phase:'history';
-    detail.querySelector('.mission-history-picker')!.append(sessionPicker.button);
+    const caption=stored&&stored!=='active'?label(stored):!current?'Saved history':phase==='recovery'?'Recovery required':readable(phase);
+    if(status.textContent!==caption)status.textContent=caption;
+    const tone=current&&worker.connected?phase:'history';
+    if(status.dataset.state!==tone)status.dataset.state=tone;
+    const history=detail.querySelector('.mission-history-picker')!;
+    if(sessionPicker.button.parentElement!==history)history.append(sessionPicker.button);
     sessionPicker.update(state!.workers,worker.id,session);
     const conversation=detail.querySelector<HTMLElement>('.mission-session-conversation')!,results=detail.querySelector<HTMLElement>('.mission-session-results')!;
     const changed=conversation.hidden===(sessionTab==='conversation');
@@ -1066,7 +1118,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     if(!selectedMission)selectedMission=state.missions.at(-1)?.id??null;
     const mission=state.missions.find(m=>m.id===selectedMission);
     if(mapSelection?.kind==='task'&&!state.items.some(item=>item.id===mapSelection!.id&&item.mission===mission?.id))mapSelection=null;
-    renderHeader(mission);renderOverview(mission);
+    renderHeader(mission);
     content.dataset.view=view;
     const pageView=sessionViews.includes(view);
     if(lastWorkspaceView!==view){
@@ -1135,11 +1187,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       const worker=state.workers.find(w=>w.id===(selectedWorker??mission?.commander));
       if(worker){selectedWorker=worker.id;void renderSessionDetail(worker).catch(onError);}else{detail.hidden=false;detail.replaceChildren(node('p','mission-empty','Start a mission to talk with its main Session.'));}
     }else if(view==='map')renderMap(mission);else if(view==='sessions')renderSessions();else renderExperience();
-    const open=timeline.open;timeline.replaceChildren(node('summary','','Mission timeline · latest 50 events'));
-    for(const event of state.events.filter(e=>!mission||!e.mission||e.mission===mission.id).slice(-50).reverse()){
-      const row=node('div','mission-event');row.append(node('time','',new Date(event.time).toLocaleTimeString()),node('span','',event.kind),node('p','',event.text));timeline.append(row);
-    }
-    timeline.open=open;
+    renderSidePanels(mission);
   }
   function refresh():Promise<void> {
     refreshAgain=true;if(document.hidden)return Promise.resolve();if(fetching)return fetching;

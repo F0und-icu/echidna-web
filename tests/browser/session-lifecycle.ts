@@ -223,7 +223,7 @@ export async function missionSessionLifecycleChecks(workspace:Page,folder?:strin
   const row=manager.locator(`.session-manager-row[data-session="${id}"][data-group="${worker.id}"]`);
   try {
     await page.goto('/missions/sessions?'+new URLSearchParams({worker:worker.id,session:id}));
-    await page.locator('#mission-page .mission-toolbar-tools').getByRole('button',{name:'Manage Sessions',exact:true}).click();
+    await page.getByRole('navigation',{name:'Command workspace views'}).getByRole('button',{name:'Manage Sessions',exact:true}).click();
     await row.waitFor();
     assert.match(await row.locator('xpath=parent::section').getByRole('heading').innerText(),/Child of .* · /,'the manager retains the main/child relationship');
     await lifecycle(page,'/api/missions/session/lifecycle','archive',()=>row.getByRole('button',{name:'Archive',exact:true}).click());

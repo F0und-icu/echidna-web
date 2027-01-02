@@ -68,12 +68,22 @@ export async function missionChecks(page:Page,screenshots?:string) {
   page.off('request',observeThinkingWrite);
   await page.getByRole('button',{name:'Task map',exact:true}).click();
   await page.locator('.mission-task[data-state=accepted]').nth(1).waitFor({timeout:90000});
-  await page.getByText('Final mission report',{exact:true}).waitFor({state:'attached'});
+  await page.locator('.mission-choice-card[data-state=completed]').waitFor({state:'attached'});
+  assert.equal(await page.locator('.mission-final-report,.mission-event').count(),0,'closed panels defer reports and events');
   await page.locator('.mission-session-status[data-state=ready]').waitFor();
   assert.equal(await page.locator('.mission-model-controls .context-switch').count(),0,'Only the commander chooses per instruction.');
   const readerHeight=(await page.locator('[data-mission-window=reader]').boundingBox())!.height;
   const transcriptHeight=(await page.locator('.mission-transcript').boundingBox())!.height;
   assert.ok(transcriptHeight>=readerHeight*.6,'the normal Session reader devotes most of its height to conversation output');
+  const desktop=page.viewportSize()!;
+  await page.setViewportSize({width:960,height:720});
+  assert.ok(await page.locator('#mission-page').evaluate(el=>el.scrollHeight<=el.clientHeight+1),
+    'the default pair of panels fits a short desktop without an outer scroll');
+  const composerBox=(await page.locator('.mission-chat-composer').boundingBox())!;
+  assert.ok(composerBox.y+composerBox.height<=720,'the full input toolbar stays in view');
+  assert.ok((await page.locator('.mission-canvas').boundingBox())!.height>=128,
+    'there is still room for a task card below the graph controls');
+  await page.setViewportSize(desktop);
   await page.getByRole('button',{name:'Main Session controls',exact:true}).click();
   await dialog.getByRole('button',{name:'Reopen Session',exact:true}).waitFor();
   assert.equal((await page.locator('.mission-transcript').boundingBox())!.height,transcriptHeight,'opening management controls does not shrink the transcript');
@@ -93,6 +103,17 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await panels.click();
   await page.getByRole('checkbox',{name:'Mission overview',exact:true}).click();
   await page.getByText('Final mission report',{exact:true}).waitFor();
+  const report=page.locator('.mission-final-report');
+  await report.locator('summary').click();
+  const originalReport=await report.elementHandle();
+  await panels.click();
+  await page.getByRole('checkbox',{name:'Mission activity',exact:true}).click();
+  const events=page.locator('.mission-event');
+  await events.first().waitFor();
+  assert.ok(await events.count()<=50);
+  assert.ok(await originalReport!.evaluate(el=>el.isConnected&&(el as HTMLDetailsElement).open),'opening another panel keeps the expanded report');
+  await panels.click();
+  await page.getByRole('checkbox',{name:'Mission activity',exact:true}).click();
   await panels.click();
   await page.getByRole('checkbox',{name:'Mission overview',exact:true}).click();
   const cards=page.locator('.mission-task');assert.equal(await cards.count(),2);

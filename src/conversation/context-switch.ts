@@ -22,13 +22,18 @@ export function contextSwitch(refresh:()=>Promise<void>,onError:(error:Error)=>v
     const pending=change.status==='queued'||change.status==='applying';
     const queued=pending&&change.taskSelection!==undefined&&change.taskSelection!==enabled;
     button.disabled=saving||locked||change.status!=='applied';
-    button.setAttribute('aria-checked',String(enabled));
-    button.setAttribute('aria-busy',String(saving||queued));
+    const busy=String(saving||queued);
+    if(button.ariaChecked!==String(enabled))button.ariaChecked=String(enabled);
+    if(button.ariaBusy!==busy)button.ariaBusy=busy;
     button.toggleAttribute('data-queued',queued);
-    detail.textContent=queued?(change.taskSelection?'On next turn':'Off next turn'):enabled?'On':'Off';
-    button.setAttribute('aria-description',detail.textContent);
-    button.title=change.status!=='applied'?change.message:
+    const text=queued?(change.taskSelection?'On next turn':'Off next turn'):enabled?'On':'Off';
+    if(detail.textContent!==text){
+      detail.textContent=text;
+      button.ariaDescription=text;
+    }
+    const title=change.status!=='applied'?change.message:
       'On selects relevant context when available. A fresh Chat with no context to choose can start directly. Off continues locally. Changes apply on the next turn.';
+    if(button.title!==title)button.title=title;
     button.onclick=async()=>{
       saving=true;
       button.disabled=true;

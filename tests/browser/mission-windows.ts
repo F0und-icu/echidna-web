@@ -91,6 +91,15 @@ export async function missionWindowChecks(workspace:Page,folder?:string){
     await page.reload();await mount();
     assert.deepEqual(await rectangle(),arranged,'desktop arrangement survives reload');
     assert.equal(await page.locator('[data-mission-window=events]').isVisible(),false);
+    const host=page.locator('#window-test');
+    await host.evaluate(el=>{el.style.width='570px';});
+    await page.locator('.mission-windows.is-compact').waitFor();
+    const narrowMap=(await map.boundingBox())!;
+    assert.ok((await reader.boundingBox())!.y>=narrowMap.y+narrowMap.height,
+      'a narrow workspace stacks the two windows even on a desktop viewport');
+    await host.evaluate(el=>{el.style.removeProperty('width');});
+    await page.locator('.mission-windows:not(.is-compact)').waitFor();
+    assert.deepEqual(await rectangle(),arranged,'widening a workspace restores the desktop positions');
     await page.setViewportSize({width:390,height:844});
     await page.locator('.mission-windows.is-compact').waitFor();
     const mobileMap=(await map.boundingBox())!,mobileReader=(await reader.boundingBox())!;

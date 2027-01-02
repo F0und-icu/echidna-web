@@ -86,6 +86,17 @@ function sidebarControls() {
   byId('collapse-sidebar').setAttribute('aria-expanded',String(drawer.matches?visible:!layout.collapsed));
 }
 
+function renderSidebar() {
+  document.body.classList.toggle('sidebar-collapsed',layout.collapsed);
+  document.body.classList.toggle('sidebar-hidden',layout.sidebarHidden);
+  sidebarControls();
+  const button=byId('collapse-sidebar');
+  const label=drawer.matches?'Close sidebar':layout.collapsed?'Expand sidebar':'Collapse sidebar';
+  button.title=label;
+  button.setAttribute('aria-label',label);
+  button.querySelector('span')!.textContent=label;
+}
+
 function setDrawer(open: boolean) {
   const sidebar = byId("sidebar");
   const focusWasInSidebar = sidebar.contains(document.activeElement);
@@ -113,9 +124,7 @@ function render() {
   document.body.classList.toggle("focused-view", Boolean(focusView) && !page);
   byId("workspace-panels").hidden = Boolean(page);
   for (const [name, surface] of pages) surface.hidden = page !== name;
-  document.body.classList.toggle("sidebar-collapsed", layout.collapsed);
-  document.body.classList.toggle("sidebar-hidden", layout.sidebarHidden);
-  sidebarControls();
+  renderSidebar();
   const pageTitle = page ? byId("sidebar").querySelector<HTMLElement>(`[data-view="${page}"]`)!.title :
     focusView ? title(focusView) : "Session workspace";
   byId("workspace-title").textContent = pageTitle;
@@ -125,11 +134,6 @@ function render() {
   byId("add-panel").hidden = Boolean(focusView);
   byId("edit-layout").setAttribute("aria-pressed", String(layout.editing));
   byId("edit-layout").querySelector("span")!.textContent = layout.editing ? "Done editing" : "Edit layout";
-  const collapseButton = byId("collapse-sidebar");
-  const collapseLabel = drawer.matches ? "Close sidebar" : layout.collapsed ? "Expand sidebar" : "Collapse sidebar";
-  collapseButton.title = collapseLabel;
-  collapseButton.setAttribute("aria-label", collapseLabel);
-  collapseButton.querySelector("span")!.textContent = collapseLabel;
   document.querySelectorAll<HTMLElement>(".workspace-nav > [data-view]").forEach(button => {
     if(button.dataset.missionView)return;
     if (button.dataset.view === (focusView || "overview")) button.setAttribute("aria-current", "page");
@@ -139,7 +143,7 @@ function render() {
   byId("empty-layout").hidden = Boolean(shown.length);
   for (const [id, panel] of panels) {
     const index = shown.indexOf(id);
-    panel.hidden = index < 0;
+    if(panel.hidden!==(index<0))panel.hidden=index<0;
     byId<HTMLInputElement>("show-" + id).checked = layout.visible.includes(id);
     if (index < 0) continue;
     const row = index < split ? 0 : 1;
@@ -284,7 +288,7 @@ function changeSidebar(key:'collapsed'|'sidebarHidden') {
   const left=main.getBoundingClientRect().left;
   if(byId('sidebar').contains(document.activeElement)&&key==='sidebarHidden')sidebarToggle.focus();
   layout[key]=!layout[key];
-  render();
+  renderSidebar();
   // Lay out text and the map once at the new width, then move only the surface.
   if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
     main.animate({translate:[(left-main.offsetLeft)+'px 0','0 0'],zIndex:['6','6']},

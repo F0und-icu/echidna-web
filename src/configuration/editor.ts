@@ -766,8 +766,22 @@ export function setupConfiguration(root: HTMLElement) {
   const project=mcpInventory('/api/mcp/servers',true);
   empty.append(node('h2', '', 'No active session'), node('p', '', 'Open a session to see its connections and edit its settings.'),project.root);
   let id: string | null | undefined, current: ReturnType<typeof createSessionConfiguration> | undefined;
+  let description:[string|undefined,boolean,ConfigurationUpdate|null|undefined];
   const drafts = new Map<string, ReturnType<typeof createSessionConfiguration>>();
   root.replaceChildren(loadingPreview('Loading session…'));
+
+  function show() {
+    root.hidden=false;
+    if(id===undefined)return;
+    if(id===null){root.replaceChildren(empty);void project.load();return;}
+    if(!current){
+      current=drafts.get(id)??createSessionConfiguration(id);
+      drafts.delete(id);
+      root.replaceChildren(current.root);
+    }
+    current.show();
+    current.describe(...description);
+  }
 
   window.addEventListener('keydown', event => {
     if (root.hidden || !current || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
@@ -778,26 +792,21 @@ export function setupConfiguration(root: HTMLElement) {
     if (current?.dirty || current?.signingIn || [...drafts.values()].some(draft => draft.dirty || draft.signingIn)) { event.preventDefault(); event.returnValue = ''; }
   });
   return {
+    show,
     setSession(next: string | null, title?: string, ready = false, update?:ConfigurationUpdate|null, connectionsChanged=false) {
-      if (next !== id) {
-        // An in-flight reply can only update the editor for its originating session.
-        current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close();
-        if (id && (current?.dirty || current?.signingIn)) drafts.set(id, current);
-        id = next;
-        current = id ? drafts.get(id) ?? createSessionConfiguration(id) : undefined;
-        if (id) drafts.delete(id);
-        root.replaceChildren(current?.root ?? empty);
-        if (!root.hidden) {
-          if(current)current.show();
-          else void project.load();
-        }
+      description=[title,ready,update];
+      if(next===id){
+        if(!root.hidden)current?.describe(...description,connectionsChanged);
+        return;
       }
-      current?.describe(title, ready,update,connectionsChanged);
-    },
-    show() {
-      root.hidden = false;
-      if(current)current.show();
-      else if(id===null)void project.load();
+      // Detach the previous editor immediately. A hidden page needs only
+      // the new identity until opened, never another Session's draft.
+      current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close();
+      if (id && (current?.dirty || current?.signingIn)) drafts.set(id, current);
+      current=undefined;
+      id=next;
+      if(root.hidden)root.replaceChildren();
+      else show();
     },
     hide() { current?.root.querySelector<HTMLDialogElement>('dialog[open]')?.close(); root.hidden = true; },
   };

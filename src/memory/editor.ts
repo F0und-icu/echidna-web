@@ -29,7 +29,10 @@ function dirty(doc: EditorDocument): doc is EditorDocument & {base: MemoryDoc} {
 
 export function setupMemory(root: HTMLElement, api: MemoryApi) {
   root.innerHTML = `
-    <div class="panel-tabs" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button><button type="button" class="memory-refresh" aria-label="Refresh memory" title="Refresh memory"></button></div>
+    <div class="memory-toolbar">
+      <div class="panel-tabs" role="group" aria-label="Memory scope"><button type="button" data-scope="project" aria-pressed="true">Project</button><button type="button" data-scope="agent" aria-pressed="false">Agent</button></div>
+      <button type="button" class="small-button memory-refresh" aria-label="Refresh memory" title="Refresh memory"></button>
+    </div>
     <div class="memory-document-list"></div>
     <div class="memory-file"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 1.5h7l5 5v12H4zM11 1.5v5h5M7 10h6m-6 3h6"/></svg><span class="memory-path">core.md</span>
       <button type="button" class="small-button memory-mode" hidden>Edit</button></div>

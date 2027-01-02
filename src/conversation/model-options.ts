@@ -23,9 +23,10 @@ export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vis
   const prefix=applied?'Active · ':'Saved · ';
   function label(role:ModelRole,name:string,detail:string,title:string) {
     const button=options.querySelector<HTMLButtonElement>(`[data-role=${role}]`)!;
-    button.querySelector('.composer-option-label')!.textContent=name;
-    button.querySelector('.composer-option-detail')!.textContent=detail;
-    button.title=prefix+title;
+    const caption=button.querySelector('.composer-option-label')!,info=button.querySelector('.composer-option-detail')!;
+    if(caption.textContent!==name)caption.textContent=name;
+    if(info.textContent!==detail)info.textContent=detail;
+    if(button.title!==prefix+title)button.title=prefix+title;
   }
   const effort=text.effort?effortLabel(text.effort):'Default effort';
   label('text',text.model,effort,'Text model · '+text.model+' · '+effort);
@@ -33,9 +34,10 @@ export function renderModelLabels(options:HTMLElement,text:ComposerSelection,vis
   const detail=shared?'Text model':vision?.route==='unavailable'?'Unavailable':vision?.model?'Vision':'Off';
   label('vision',shared?'Vision':vision?.model??'Vision',detail,
     shared?'Vision · Shared with text model · '+text.model+' · '+effort:'Vision model · '+(vision?.model??detail));
+  let status=options.querySelector<HTMLElement>('.composer-configuration-status');
+  if(status&&options.dataset.update===update.status&&status.title===update.message)return;
   options.dataset.queued=String(update.status==='queued');
   options.dataset.update=update.status;
-  let status=options.querySelector<HTMLElement>('.composer-configuration-status');
   if(!status){status=node('span','composer-configuration-status');status.setAttribute('role','status');options.prepend(status);}
   const labels:Record<ConfigurationUpdate['status'],string>={saved:'Saved only',queued:'Update queued',applying:'Applying…',applied:'Applied',
     rejected:'Not applied',failed:'Update failed',pending_reopen:'Reopen needed'};
@@ -138,7 +140,8 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
   const previousList=root.querySelector<HTMLElement>('.picker-models');
   let limit=Number(previousList?.dataset.limit??pageSize);
   const modality=role==='vision'?'image':'text';
-  const candidates:{item:ComposerProvider;model:CatalogModel;active:boolean;compatible:boolean;terms:string}[]=[];
+  type Candidate={item:ComposerProvider;model:CatalogModel;active:boolean;compatible:boolean;terms:string;card?:HTMLButtonElement};
+  const candidates:Candidate[]=[];
   for(const item of providers) {
     const models:CatalogModel[]=item.catalog?catalogs[item.id]??[]:[{slug:item.model,display_name:item.model}];
     for(const model of models) {
@@ -167,7 +170,11 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
       note.setAttribute('role','status');if(pending.has(item.id))note.prepend(waitMark());
       content.append(note);
     }
-    for(const {item,model,active,compatible} of matches.slice(0,limit)) {
+    // A catalogue read owns its cards and their selection handlers. Only
+    // materialize visible matches and keep them while this directory is open.
+    for(const row of matches.slice(0,limit)) {
+      if(row.card){content.append(row.card);continue;}
+      const {item,model,active,compatible}=row;
       const levels=model.supported_reasoning_levels??[];
       const preferred=active?selection!.effort:item.effort;
       const effort=!item.catalog||preferred===null||levels.some(level=>level.effort===preferred)?preferred:
@@ -185,6 +192,7 @@ function modelList(root:HTMLElement,providers:ComposerProvider[],selected:string
       if(item.retained){meta.append('Session only');button.disabled=true;button.title='This connection is retained only in this Session.';}
       if(!compatible){button.disabled=true;button.title='This model does not accept '+modality+' input.';}
       if(meta.hasChildNodes())button.append(meta);
+      row.card=button;
       content.append(button);
     }
     if(matches.length>limit) {

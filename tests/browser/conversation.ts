@@ -121,6 +121,15 @@ export async function markdownReasoningChecks(page: Page, screenshots?: string) 
     await jump.waitFor({state:'hidden',timeout:3000});
     await toggle.evaluate(button=>(button as HTMLButtonElement).click());
     await jump.waitFor();
+    const resize=async(height:number)=>fixture.evaluate(async(log,height)=>{
+      log.parentElement!.style.height=height+'px';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return {top:log.scrollTop,gap:log.scrollHeight-log.clientHeight-log.scrollTop};
+    },height);
+    assert.equal((await resize(370)).top,0,'resizing preserves the position when reading history');
+    await fixture.evaluate(log=>{log.scrollTop=log.scrollHeight;});
+    await jump.waitFor({state:'hidden'});
+    assert.ok((await resize(220)).gap<2,'a shorter reader keeps the newest reply in view');
     assert.deepEqual(writes,[],'Show thinking never writes model settings');
   } finally { page.off('request',observeWrite);await fixture.evaluate(element => element.parentElement!.remove()); }
 }

@@ -1,6 +1,6 @@
 .config-stage {
   display: flex; flex: 1; min-width: 0; min-height: 0;
-  padding: 1.15rem clamp(.85rem, 2.3vw, 2.3rem) 1.35rem;
+  padding: var(--page-top) var(--workspace-inset) 1.35rem;
   background: var(--paper);
 }
 .mcp-address { flex:1 1 10rem; font:.8rem/1.45 var(--mono); color:var(--muted); overflow-wrap:anywhere; }
@@ -200,7 +200,7 @@
   .config-nav-item, .config-segments span { transition: background-color var(--motion-fast), box-shadow var(--motion-fast); }
 }
 .config-sheet .config-text-action {
-  padding: .3rem .42rem; min-height: 1.85rem; border: 0; background: transparent;
+  padding: .3rem .42rem; min-height: var(--compact-size); border: 0; background: transparent;
   color: var(--sage); font-size: .79rem;
 }
 .config-sheet .config-text-action:enabled:hover { background: var(--tint); }
@@ -214,7 +214,7 @@
   align-items: start; gap: .65rem 1.65rem; border-top: 1px solid var(--line); padding: .85rem 0;
 }
 .config-row > label, .config-caption { padding-top: .42rem; }
-.config-row label { font: 560 .91rem/1.45 var(--sans); overflow-wrap: anywhere; }
+.config-row label, .config-row > .config-caption { font: 560 .91rem/1.45 var(--sans); overflow-wrap: anywhere; }
 .config-caption small, .config-values > small {
   display: block; margin-top: .2rem; color: var(--muted); font: .79rem/1.45 var(--sans);
   overflow-wrap: anywhere;
@@ -259,7 +259,7 @@
 .config-percent-number input:focus-visible { outline: none; }
 .config-percent-meta, .config-percent-error { grid-column: 1 / -1; font: .76rem/1.4 var(--sans); }
 .config-percent-meta { display: flex; align-items: baseline; gap: .42rem; color: var(--muted); }
-.config-percent-meta .config-text-action { min-height: auto; padding: .1rem .12rem; text-decoration: underline; }
+.config-percent-meta .config-text-action { text-decoration: underline; text-underline-offset:.2em; }
 .config-percent-error { color: #8b3a2d; }
 .config-sheet :is(.config-add,.config-remove,.config-reload,.config-save) { display:inline-flex; align-items:center; justify-content:center; gap:.36rem; }
 .config-sheet :is(.config-entities,.config-reload,.config-save) .icon { flex:none; width:1rem; height:1rem; }
@@ -287,11 +287,10 @@
 .config-block .config-control:has(input[type=password]) button { white-space:nowrap; }
 .config-entities>.config-segments { max-height:8.5rem; overflow:auto; scrollbar-width:thin; }
 .config-model-status:empty { display:none; }
-.config-block .config-model-refresh { margin:0 0 0 auto; padding:0 .2rem; min-height:1.3rem; }
+.config-block .config-model-refresh { margin-left:auto; }
 .config-control select[aria-label="Available models"] { margin-top:.4rem; }
 .config-mapping-info,.config-endpoint { display:flex; gap:.4rem; margin-top:.38rem; align-items:baseline; overflow-wrap:anywhere; color:var(--muted); font:.78rem/1.48 var(--sans); }
 .config-mapping-info { justify-content:space-between; flex-wrap:wrap; }
-.config-mapping-info .config-text-action,.config-endpoint .config-text-action { padding:.08rem; min-height:1.35rem; }
 .config-endpoint span { font-family:var(--mono); }
 .config-endpoint strong { padding:.04rem .3rem; font:600 .72rem/1.45 var(--mono); border-radius:.3rem; background:var(--sage-soft); color:var(--sage); }
 .config-advanced { border-block:none; margin-top:.75rem; }
@@ -349,7 +348,7 @@
 @media (max-width: 560px) {
   .budget-rows { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
   .config-percent-number input { font-size: 16px; }
-  .config-stage { padding: .65rem; }
+  .config-stage { padding-bottom: var(--workspace-inset); }
   .config-filebar, .config-footer { gap: .55rem; padding: .65rem .75rem; }
   .config-file-icon { display: none; }
   .config-reload { flex: none; }

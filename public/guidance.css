@@ -1,5 +1,5 @@
 .guidance-stage {
-  flex: 1; min-height: 0; overflow: auto; padding: 1.15rem 1.7rem 2rem;
+  flex: 1; min-height: 0; overflow: auto; padding: var(--page-top) var(--workspace-inset) 2rem;
   background: var(--paper);
 }
 .guidance-layout { margin: 0 auto; max-width: 56rem; }
@@ -36,7 +36,8 @@
 .guidance-availability { flex-basis: 100%; margin: 0; color: var(--muted); font: .83rem/1.5 var(--sans); }
 .guidance-availability:empty { display: none; }
 .guidance-rsi { flex-basis:100%; color:var(--muted); font:.8rem/1.5 var(--sans); }
-.guidance-rsi summary { cursor:pointer; width:fit-content; }
+.guidance-rsi summary { cursor:pointer; width:fit-content; line-height:var(--compact-size); border-radius:var(--control-radius); }
+.guidance-rsi summary:hover { color:var(--sage); }
 .guidance-rsi p { margin:.3rem 0 0; }
 .guidance-document { overflow: hidden; }
 .guidance-document > header, .guidance-document > footer {
@@ -68,10 +69,10 @@
 .guidance-save:enabled:hover { background: var(--accent-hover); }
 .guidance-save:disabled { opacity: .55; }
 @media (max-width: 600px) {
-  .guidance-stage { padding: .7rem .8rem 1.2rem; }
+  .guidance-stage { padding-bottom:1.2rem; }
   .guidance-directory { column-gap: .55rem; }
   .guidance-directory h2 { width: 100%; border: 0; }
-  .guidance-icon { min-width: 44px; min-height: 44px; }
+  .guidance-icon { flex:1 0 auto; min-width: 44px; min-height: 44px; }
   .guidance-entry { min-height: 36px; }
   .guidance-document > header, .guidance-document > footer, #guidance-text { padding-inline: .85rem; }
   .guidance-document > header { flex-wrap: wrap; }

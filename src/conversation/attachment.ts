@@ -17,7 +17,7 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
   draft.replaceChildren(image,audio,name,remove);draft.hidden=true;form.prepend(draft,hint,input);
   function needsVision(route:VisionSelection['route']|undefined,locked:boolean) {
     const blocked=!draft.hidden&&!image.hidden&&(route==='disabled'||route==='unavailable');
-    hint.hidden=!blocked;
+    if(hint.hidden===blocked)hint.hidden=!blocked;
     if(blocked){
       const message=route==='disabled'?'Vision is off for this Session. Enable image input here to send this attachment.':'Image input is unavailable with this model.';
       if(reason.textContent!==message)reason.textContent=message;
@@ -26,13 +26,18 @@ export function setupAttachment(form:HTMLFormElement,options:{key:()=>string|nul
     return blocked;
   }
   if(!button.parentElement)(form.querySelector('.composer-row,.mission-compose-input')??form).prepend(button);
+  let renderedUrl:string|undefined;
   function render() {
     const key=options.key(),current=key?drafts.get(key):undefined;
-    draft.hidden=!current;button.disabled=options.disabled();
-    input.accept='image/png,image/jpeg'+(options.audio()?',audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,audio/flac,audio/webm':'');
+    button.disabled=options.disabled();
+    const accept='image/png,image/jpeg'+(options.audio()?',audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,audio/flac,audio/webm':'');
+    if(input.accept!==accept)input.accept=accept;
+    if(renderedUrl===current?.url)return;
+    renderedUrl=current?.url;
+    draft.hidden=!current;
     const isAudio=!!current?.file.type.startsWith('audio/');image.hidden=isAudio;audio.hidden=!isAudio;
     const preview=isAudio?audio:image,other=isAudio?image:audio;
-    if(current&&preview.getAttribute('src')!==current.url){
+    if(current){
       if(!isAudio){
         image.className='image-pending';
         image.onerror=()=>{image.className='';name.textContent='Preview unavailable · '+current.file.name;};

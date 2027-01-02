@@ -197,7 +197,9 @@ export function updateSelectionProgress(element: HTMLElement, {messages, session
     current.provider_role === 'task selection' && current.state === 'started');
 }
 
-export const atLatest=(log:HTMLElement)=>log.scrollHeight-log.clientHeight-log.scrollTop<56;
+const bottomGap=(log:HTMLElement)=>log.scrollHeight-log.clientHeight-log.scrollTop;
+const jumpDistance=56;
+export const atLatest=(log:HTMLElement)=>bottomGap(log)<jumpDistance;
 
 export function restoreTranscriptScroll(log:HTMLElement,top:number) {
   log.scrollTop=top;
@@ -219,8 +221,13 @@ export function transcriptStage(log:HTMLElement) {
     log.focus({preventScroll:true});
     log.scrollTo({top:log.scrollHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
   };
+  let pinnedRow:Element|null=null;
   const position=()=>{
-    const hidden=atLatest(log);
+    // Start following at the bottom. Reflow of estimated rows may move the
+    // browser's scroll anchor slightly before the resize callback arrives.
+    const gap=bottomGap(log),hidden=gap<jumpDistance;
+    if(gap<1)pinnedRow=log.lastElementChild;
+    else if(!hidden||pinnedRow!==log.lastElementChild)pinnedRow=null;
     if(jump.hidden!==hidden)jump.hidden=hidden;
   };
   log.addEventListener('scroll',position);
@@ -236,7 +243,13 @@ export function transcriptStage(log:HTMLElement) {
     });
   });
   log.addEventListener('transitionend',event=>{if(event.propertyName==='block-size'||event.propertyName==='height')position();});
-  new ResizeObserver(position).observe(log);
+  // A resize can coincide with replacing the transcript. Follow only the
+  // same last row, never a newly opened Session or a restored history offset.
+  new ResizeObserver(([entry])=>{
+    if(!entry.contentRect.height){pinnedRow=null;return;}
+    if(pinnedRow&&pinnedRow===log.lastElementChild)log.scrollTop=log.scrollHeight;
+    position();
+  }).observe(log);
   stage.append(log,jump);
   return stage;
 }

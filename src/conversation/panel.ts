@@ -86,6 +86,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     },
   });
   mediaButtons(options,(button,role)=>{void openPicker(button,role);});
+  const mediaControls=options.querySelectorAll<HTMLButtonElement>('.composer-media-option');
   for (const button of [model, vision]) button.onclick = event => {event.preventDefault();void openPicker(button,button===model?'text':'vision');};
   async function openPicker(button:HTMLButtonElement,role:ModelRole) {
     const session = state?.session;
@@ -114,16 +115,17 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     for(const audio of view.transcript.querySelectorAll('audio'))audio.pause();
   }
   function showView(next:ReturnType<typeof createView>) {
+    // Read the old offset before changing the header or the draft size.
+    if(view!==next&&!conversation.closest('[hidden]'))view.scrollTop=view.transcript.scrollTop;
     const title=state?.sessions.find(row=>row.id===next.session)?.title??'';
     if(subject.textContent!==title)subject.textContent=subject.title=title;
     if(view!==next) {
-      if(!conversation.closest('[hidden]'))view.scrollTop=view.transcript.scrollTop;
       pause();
       view.stage.replaceWith(next.stage);view=next;
-      if(view.scrollTop)restoreTranscriptScroll(view.transcript,view.scrollTop);
       if(!view.source)revealPaperContent(view.stage);
       input.value=view.session?inputDrafts.get(view.session)||'':'';
       resizeDraft();
+      if(view.scrollTop&&!previewSession)restoreTranscriptScroll(view.transcript,view.scrollTop);
     }
     if(next.session&&(next.source||!previewSession)) {
       views.delete(next.session);views.set(next.session,next);
@@ -147,7 +149,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   input.oninput = () => {
     inputDrafts.set(previewSession??state!.session!, input.value);
     resizeDraft();
-    controls();
+    updateSend();
   };
   input.onkeydown = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
@@ -173,7 +175,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       inputDrafts.delete(id);
       input.value='';
       resizeDraft();
-      controls();
+      updateSend();
       return;
     }
     if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
@@ -200,6 +202,15 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
   };
 
 
+  // Keystrokes change only the draft. The session and attachment controls
+  // own the other send conditions, including the preview acknowledgement.
+  let canSend=false,visionBlocked=false;
+  function updateSend() {
+    const text=input.value.trim();
+    const disabled=!canSend||!text||!acceptsDraft(state?.recovery,input.value)
+      ||visionBlocked&&!/^\/capabilities(?:\s|$)/.test(text);
+    if(send.disabled!==disabled)send.disabled=disabled;
+  }
   function controls() {
     // A preview owns only the target's local draft. Sending, attachments
     // and model changes still need the selected driver's acknowledgement.
@@ -209,21 +220,25 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
     attachment.render();
     const mode=online&&previewSession===null&&state?.connected?state.recovery:undefined;
     recovery(mode,!input.disabled&&!!state?.ready,view.transcript,state?.capacity);
-    const blocked=attachment.needsVision(previewSession===null&&!mode?state?.vision?.route:undefined,input.disabled||saving);
-    send.disabled = previewSession!==null || input.disabled || saving || !state?.ready || !input.value.trim() || !acceptsDraft(mode,input.value)
-      || blocked&&!/^\/capabilities(?:\s|$)/.test(input.value.trim());
-    send.hidden=!!state?.turnInProgress&&state.connected&&!state.ready&&previewSession===null;
-    stop.hidden=!send.hidden;
+    visionBlocked=attachment.needsVision(previewSession===null&&!mode?state?.vision?.route:undefined,input.disabled||saving);
+    canSend=previewSession===null&&!input.disabled&&!saving&&!!state?.ready;
+    updateSend();
+    const stopping=!!state?.turnInProgress&&state.connected&&!state.ready&&previewSession===null;
+    if(send.hidden!==stopping){
+      send.hidden=stopping;
+      stop.hidden=!stopping;
+    }
     stop.disabled=input.disabled;
     model.disabled = vision.disabled = input.disabled || saving || previewSession!==null;
     if(state)selection.update(previewSession===null?state.session:null,state.taskSelection,state.configurationUpdate,model.disabled||!!state.recovery);
     if(state)capacity.update({session:previewSession===null&&state.connected?state.session:null,capacity:state.capacity,
       enabled:state.autoCompact,change:state.configurationUpdate,ready:state.ready,recovery:state.recovery,locked:model.disabled});
-    for(const button of options.querySelectorAll<HTMLButtonElement>('.composer-media-option'))button.disabled=model.disabled;
+    for(const button of mediaControls)button.disabled=model.disabled;
     options.hidden=!state?.composer;
     options.toggleAttribute('data-preview',previewSession!==null);
-    input.placeholder = previewSession!==null?'Write a draft while this session opens…':!state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
+    const placeholder = previewSession!==null?'Write a draft while this session opens…':!state ? 'Connecting…' : !state.session ? 'Start a new session to chat…' : !state.connected
       ? 'Session disconnected' : attachment.file(state.session) ? 'Ask about this attachment…' : 'Message Echidna…';
+    if(input.placeholder!==placeholder)input.placeholder=placeholder;
     if (!online) selectionProgress.hidden = true;
   }
   function pruneViews(next:WorkspaceState) {
@@ -251,13 +266,10 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       showView(next.session===view.session?view:next.session?views.get(next.session)??createView(next.session):emptyView);
       view.source=source;
       timing.update(next.timings);
-      options.hidden = !next.composer;
-      selection.update(next.session,next.taskSelection,next.configurationUpdate,model.disabled||!!next.recovery);
       if (next.composer) {
         renderModelLabels(options,next.composer,next.vision,next.configurationUpdate!,true);
         mediaLabelsUpdate(options,next.media);
       }
-      attachment.render();
       updateSelectionProgress(selectionProgress, next, live);
       view.render(next.messages, {switched:false, ready:next.ready, connected:next.connected, session:next.session});
   }
@@ -272,7 +284,7 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
         return;
       }
       const cached=views.get(session);
-      previewSession=session;picker.close();selection.button.hidden=true;
+      previewSession=session;picker.close();
       const next=cached??createView(session);
       showView(next);timing.update(undefined);
       if(!cached){
@@ -282,6 +294,11 @@ export function setupConversation(conversation: HTMLElement, busy: (value:boolea
       restoreNotice.textContent='Preview · '+session;
       restoreNotice.title='Restoring session · '+session+'. Showing the last viewed conversation.';
       restoreNotice.hidden=!cached;selectionProgress.hidden=true;
+      // Preview controls settle synchronously in the caller. Restore once
+      // at their final size, before paint and only for the selected view.
+      if(next.scrollTop)queueMicrotask(()=>{
+        if(view===next)restoreTranscriptScroll(next.transcript,next.scrollTop);
+      });
     },
     selection(next: WorkspaceState, live: boolean) { pruneViews(next);if(previewSession===null)updateSelectionProgress(selectionProgress, next, live); },
     availability(live: boolean, locked: boolean) { online = live; acting = locked; controls(); },

@@ -3,16 +3,16 @@
   min-height: 0;
   overflow: auto;
   background: var(--paper);
-  padding: 18px clamp(12px, 3vw, 36px) 48px;
+  padding: var(--page-top) var(--workspace-inset) 48px;
 }
 .billing-views {
   display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:fit-content; max-width:100%;
-  gap: 2px; padding: 3px; margin: 0 auto clamp(18px, 2.5vw, 30px);
-  background: var(--panel); border: 1px solid var(--line); border-radius: .85rem; box-shadow: var(--shadow);
+  gap: 3px; padding: 3px; margin: 0 auto clamp(18px, 2.5vw, 30px);
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--tab-radius); box-shadow: var(--shadow);
 }
 .billing-views a {
   display:inline-flex; align-items:center; justify-content:center; text-align:center; text-wrap:balance; gap:.45em; padding: .55rem clamp(.52rem, 1.2vw, 1rem);
-  border-radius: var(--control-radius); color: var(--muted); font: 550 13px/1.4 var(--sans); text-decoration: none;
+  min-height:var(--control-size); border-radius: var(--control-radius); color: var(--muted); font: 550 13px/1.4 var(--sans); text-decoration: none;
 }
 .billing-views .icon { width: 1.24em; height: 1.24em; }
 .billing-views a:hover { background: var(--tint); color: var(--sage); }
@@ -157,10 +157,13 @@
   .billing-views { width:100%; }
   .billing-views a { flex-direction:column; padding:.58rem .12rem; gap:.36rem; font-size:clamp(10px,2.95vw,12px); }
   .billing-views .icon { width:1.4rem; height:1.4rem; }
-  .billing-stage { padding: 12px 12px 24px; }
+  .billing-stage { padding-bottom: 24px; }
   .billing-paper { padding: 21px 19px; font-size: 12px; }
   .statement-ranges { margin-bottom: 12px; }
-  .statement-ranges label span { padding: 6px 9px; }
+  .statement-ranges label span {
+    display:grid; place-items:center; min-height:var(--compact-size);
+    padding:6px clamp(3px,1.3vw,7px); font-size:clamp(11px,3.3vw,12px);
+  }
   .receipt-brand strong { font-size: 28px; }
   .receipt-brand img { width: 36px; height: 36px; }
   .statement-entry summary { gap: 5px; }
@@ -185,15 +188,15 @@
   margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 1rem;
   background: var(--panel); box-shadow: var(--shadow);
 }
-.daily-date-row { display: flex; align-items: stretch; gap: .15rem; padding: .45rem; }
+.daily-date-row { display: flex; align-items: stretch; gap: .28rem; padding: .45rem; }
 .day-arrow, .daily-dates button { background: transparent; border: 0; border-radius: .55rem; }
 .day-arrow { flex: 0 0 2rem; color: var(--sage); font: 1.65rem/1 var(--serif); }
 .day-arrow:disabled { opacity: .25; }
 .daily-dates {
-  position: relative; flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: thin;
+  position: relative; flex: 1; min-width: 0; display: flex; gap: .25rem; overflow-x: auto; scrollbar-width: thin;
 }
 .daily-dates button {
-  flex: 0 0 calc(100% / 7); min-width: 2.4rem; display: grid; justify-items: center;
+  flex: 0 0 calc((100% - 6 * .25rem) / 7); min-width: 2.4rem; display: grid; justify-items: center;
   gap: .15rem; padding: .4rem 0; color: var(--muted); font: 560 1.1rem/1 var(--mono);
 }
 .daily-dates button small { font: .76rem/1.3 var(--sans); }

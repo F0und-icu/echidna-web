@@ -1,4 +1,4 @@
-import type {MemoryDoc, WorkspaceState, WorkspaceUpdate} from '../shared/workbench.js';
+import type {MemoryDoc, SessionSummary, WorkspaceState, WorkspaceUpdate} from '../shared/workbench.js';
 import type {ConversationUpdate} from '../shared/conversation.js';
 import {api} from './api.js';
 import {at, icon, node, waitMark, loadingPreview} from './dom.js';
@@ -37,6 +37,10 @@ let sessionChange: SessionChange | null = null;
 let switchingRevision: number | undefined;
 let conversationSource=new ConversationSource();
 const recent = at('#recent-sessions'), start = at<HTMLButtonElement>('#new-session');
+const recents=new Map<string,{button:HTMLButtonElement;item:SessionSummary}>();
+const emptyRecents=node('p','recents-empty','No recent sessions');
+const backgroundLabels={running:'Running',jobs:'Jobs',done:'Done',cancelled:'Stopped',attention:'Review',disconnected:'Offline'};
+let recentsDisabled=true,pendingButton:HTMLButtonElement|undefined;
 const sessionManager=sessionManagement(document.body,async()=>{
   const {sessions,session,project,resetToken}=await api<WorkspaceState&{resetToken:string}>('/api/state');
   return {
@@ -129,10 +133,16 @@ function controls() {
       preview.hidden=stateFailed;
   }
   start.disabled = !online || acting;
-  for (const btn of recent.querySelectorAll('button')) {
-    btn.disabled = !online || (acting&&!sessionChange?.id);
-    const pending=btn.dataset.id===sessionChange?.id?'true':null;
-    if(btn.ariaBusy!==pending)btn.ariaBusy=pending;
+  const disabled=!online||(acting&&!sessionChange?.id);
+  if(recentsDisabled!==disabled){
+    recentsDisabled=disabled;
+    for(const {button} of recents.values())button.disabled=disabled;
+  }
+  const pending=sessionChange?.id?recents.get(sessionChange.id)?.button:undefined;
+  if(pending!==pendingButton){
+    if(pendingButton)pendingButton.ariaBusy=null;
+    if(pending)pending.ariaBusy='true';
+    pendingButton=pending;
   }
   conversation.availability(online, acting);
   const [kind, label] = stateFailed || (!realtime && state) ? ['offline', 'Reconnecting'] :
@@ -140,7 +150,8 @@ function controls() {
     !state ? ['connecting', 'Connecting'] : !missionPage.hidden ? ['connected', 'Workspace connected'] : !state.connected ? ['offline', 'Disconnected'] :
     state.ready&&state.recovery ? ['recovery',state.recovery==='resume'?'Turn stopped':'Context limit'] :
     state.ready ? ['connected', 'Connected'] : ['busy', conversation.selecting ? 'Selecting context' : 'Processing'];
-  at('#connection-status').dataset.state = kind;
+  const status=at('#connection-status');
+  if(status.dataset.state!==kind)status.dataset.state=kind;
   const connection = at('#connection-label'), text = state?.demo ? 'Offline demo · ' + label : label;
   if (connection.textContent !== text) connection.textContent = text;
 }
@@ -214,30 +225,53 @@ function relative(value: string | null) {
   return minutes < 1440 ? Math.floor(minutes / 60) + 'h' : Math.floor(minutes / 1440) + 'd';
 }
 function renderSessions(next: WorkspaceState) {
-  const fragment = document.createDocumentFragment();
-  const active=next.sessions.filter(item=>item.status==='active');
-  for (const item of active) {
-    const btn = node('button', 'recent-session');
-    btn.dataset.id = item.id;
-    btn.type = 'button';
-    btn.setAttribute('aria-current', String(item.id === next.session));
-    btn.title = item.title + ' · ' + item.id;
-    const time = node('time', '', relative(item.updated));
-    if (item.updated) { time.dateTime = item.updated; time.title = new Date(item.updated).toLocaleString(); }
-    btn.append(node('span', 'recent-name', item.title || item.id));
-    if(item.background){
-      const labels={running:'Running',jobs:'Jobs',done:'Done',cancelled:'Stopped',attention:'Review',disconnected:'Offline'};
-      btn.dataset.background=item.background;
-      btn.append(node('small','',labels[item.background]));
-      btn.title+=' · '+labels[item.background];
-    }else btn.append(time);
-    fragment.append(btn);
+  const active=new Map(next.sessions.filter(item=>item.status==='active').map(item=>[item.id,item]));
+  for(const [id,row] of recents)if(!active.has(id)){
+    row.button.remove();
+    recents.delete(id);
   }
-  if (!active.length) fragment.append(node('p', 'recents-empty', 'No recent sessions'));
-  recent.replaceChildren(fragment);
+  if(!active.size){recent.append(emptyRecents);return;}
+  emptyRecents.remove();
+  const focused=document.activeElement;
+  let cursor=recent.firstElementChild;
+  for(const [id,item] of active){
+    const previous=recents.get(id),old=previous?.item;
+    const button=previous?.button??node('button','recent-session');
+    if(!previous){
+      button.type='button';button.dataset.id=id;button.disabled=recentsDisabled;
+      button.append(node('span','recent-name'));
+    }
+    if(!old||old.title!==item.title||old.background!==item.background){
+      button.firstElementChild!.textContent=item.title||id;
+      button.title=item.title+' · '+id;
+      if(item.background){
+        button.dataset.background=item.background;
+        button.title+=' · '+backgroundLabels[item.background];
+      }else delete button.dataset.background;
+    }
+    if(!old||old.background!==item.background||(!item.background&&old.updated!==item.updated)){
+      button.children[1]?.remove();
+      if(item.background)button.append(node('small','',backgroundLabels[item.background]));
+      else{
+        const time=node('time','',relative(item.updated));
+        if(item.updated){time.dateTime=item.updated;time.title=new Date(item.updated).toLocaleString();}
+        button.append(time);
+      }
+    }
+    const current=String(id===next.session);
+    if(button.ariaCurrent!==current)button.ariaCurrent=current;
+    recents.set(id,{button,item});
+    if(button!==cursor){
+      recent.insertBefore(button,cursor);
+      if(button===focused)button.focus({preventScroll:true});
+    }else cursor=button.nextElementSibling;
+  }
 }
 setInterval(() => {
-  for (const time of recent.querySelectorAll<HTMLTimeElement>('time[datetime]')) time.textContent = relative(time.dateTime);
+  for (const time of recent.querySelectorAll<HTMLTimeElement>('time[datetime]')) {
+    const label=relative(time.dateTime);
+    if(time.textContent!==label)time.textContent=label;
+  }
 }, 60000);
 
 function rowsChanged<T>(previous: T[], next:T[], keys:(keyof T)[]) {
@@ -294,8 +328,8 @@ function applyState(next: WorkspaceState) {
   const switched = !old || old.session !== next.session;
   if(!capabilityPage.hidden && (switched || next.ready && !old.ready ||
     JSON.stringify(old.configurationUpdate)!==JSON.stringify(next.configurationUpdate)))void capabilities.show();
-  at('#project-name').textContent = next.project;
-  at('#session-label').textContent = at('#session-label').title = next.session || '';
+  if(next.project!==old?.project)at('#project-name').textContent = next.project;
+  if(switched)at('#session-label').textContent = at('#session-label').title = next.session || '';
   const connectionsChanged=!switched&&!configurationPage.hidden&&
     (old.connected!==next.connected||rowsChanged(old.sessions,next.sessions,['background']));
   configuration.setSession(next.session, next.sessions.find(row => row.id === next.session)?.title,
@@ -305,8 +339,10 @@ function applyState(next: WorkspaceState) {
   if (!guidancePage.hidden && !switched && ((!old.ready && next.ready)
     || JSON.stringify(old.agentReload) !== JSON.stringify(next.agentReload))) void guidance.show();
   if (!old || rowsChanged(old.sessions, next.sessions, ['id','title','updated','status','background'])) renderSessions(next);
-  else if(switched)for(const button of recent.querySelectorAll('button'))
-    button.setAttribute('aria-current',String(button.dataset.id===next.session));
+  else if(switched){
+    if(old.session)recents.get(old.session)?.button.setAttribute('aria-current','false');
+    if(next.session)recents.get(next.session)?.button.setAttribute('aria-current','true');
+  }
   if (!workspacePanels.hidden) refreshPanels(next);
   else conversation.selection(next, realtime);
   const reportsChanged = switched || next.project !== old.project

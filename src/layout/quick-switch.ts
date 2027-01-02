@@ -1,6 +1,7 @@
 import {at,icon,node} from '../dom.js';
 
 type Destination={key:string;label:string;group:string;symbol:string;control:HTMLElement;scope:'page'|'chat'|'mission'};
+type Result={key:string;text:string;option:HTMLElement;control:HTMLElement};
 
 // Reuse the sidebar's current destinations and their normal navigation handlers.
 function destinations(scope:string) {
@@ -26,12 +27,25 @@ export function setupQuickSwitch() {
   const input=at<HTMLInputElement>('input',dialog),list=at('#quick-results'),empty=at('.quick-empty',dialog);
   at('kbd',trigger).textContent=/Mac|iPhone|iPad/.test(navigator.platform)?'⌘ K':'Ctrl K';
   const scopes=dialog.querySelectorAll<HTMLButtonElement>('[data-scope]');
-  let scope='all',entries:Destination[]=[],matches:Destination[]=[],selected=-1;
+  let scope='all',entries:Result[]=[],matches:Result[]=[],selected:Result|undefined;
+  // Reset an actually scrolled list without forcing layout on every keystroke.
+  let scrolled=false;
+  list.onscroll=()=>{scrolled=list.scrollTop>0;};
 
   function filter(value:string) {
     scope=value;
     for(const button of scopes)button.setAttribute('aria-pressed',String(button.dataset.scope===scope));
-    entries=destinations(scope);
+    entries=destinations(scope).map((row,index)=>{
+      const option=node('div','quick-option');
+      option.id='quick-result-'+index;
+      option.setAttribute('role','option');
+      option.title=row.control.title;
+      option.dataset.scope=row.scope;
+      option.append(icon(row.symbol),node('span','',row.label),node('small','',row.group),icon('return'));
+      option.onclick=()=>open(row.key);
+      return {key:row.key,text:[row.label,row.group,row.key].join(' ').toLocaleLowerCase(),option,control:row.control};
+    });
+    list.replaceChildren(...entries.map(entry=>entry.option));
     render();
   }
   for(const button of scopes)button.onclick=()=>{
@@ -39,40 +53,35 @@ export function setupQuickSwitch() {
     input.focus({preventScroll:true});
   };
 
-  function select(index:number) {
-    list.children[selected]?.setAttribute('aria-selected','false');
-    selected=index;
-    if(index<0){input.removeAttribute('aria-activedescendant');return;}
-    const option=list.children[index];
-    option.setAttribute('aria-selected','true');
-    input.setAttribute('aria-activedescendant',option.id);
-    option.scrollIntoView({block:'nearest'});
+  function select(next:Result|undefined) {
+    if(next===selected)return;
+    selected?.option.setAttribute('aria-selected','false');
+    selected=next;
+    if(!selected){input.removeAttribute('aria-activedescendant');return;}
+    selected.option.setAttribute('aria-selected','true');
+    input.setAttribute('aria-activedescendant',selected.option.id);
   }
   function render() {
+    if(scrolled)list.scrollTop=0;
     const words=input.value.trim().toLocaleLowerCase().split(/\s+/);
-    matches=entries.filter(row=>{
-      const text=[row.label,row.group,row.key].join(' ').toLocaleLowerCase();
-      return words.every(word=>text.includes(word));
+    matches=entries.filter(({text,option,control})=>{
+      const hidden=!words.every(word=>text.includes(word));
+      if(option.hidden!==hidden)option.hidden=hidden;
+      if(hidden)return false;
+      const disabled=String(control.matches(':disabled'));
+      if(option.ariaDisabled!==disabled)option.ariaDisabled=disabled;
+      return true;
     });
-    const fragment=document.createDocumentFragment();
-    for(const [index,row] of matches.entries()) {
-      const option=node('div','quick-option');
-      option.id='quick-result-'+index;
-      option.setAttribute('role','option');
-      option.title=row.control.title;
-      option.dataset.scope=row.scope;
-      option.setAttribute('aria-disabled',String(row.control.matches(':disabled')));
-      option.append(icon(row.symbol),node('span','',row.label),node('small','',row.group),icon('return'));
-      option.onclick=()=>open(index);
-      fragment.append(option);
+    const noMatches=matches.length===0;
+    if(list.hidden!==noMatches){
+      list.hidden=noMatches;
+      empty.hidden=!noMatches;
     }
-    list.replaceChildren(fragment);
-    empty.hidden=matches.length>0;
-    select(matches.length?0:-1);
+    select(matches[0]);
   }
-  function open(index:number) {
+  function open(key:string) {
     // A Session can disappear or become busy while the dialog is open.
-    const target=destinations(scope).find(row=>row.key===matches[index].key)?.control;
+    const target=destinations(scope).find(row=>row.key===key)?.control;
     if(!target||target.matches(':disabled')){filter(scope);return;}
     dialog.close();
     target.click();
@@ -88,14 +97,17 @@ export function setupQuickSwitch() {
   at('button',dialog).onclick=()=>dialog.close();
   input.oninput=render;
   input.onkeydown=event=>{
-    if(event.isComposing||event.keyCode===229||!matches.length)return;
+    if(event.isComposing||event.keyCode===229||!selected)return;
     if(event.key==='Enter'){
-      const view=open(selected);
+      const view=open(selected.key);
       if(view==='conversation')at('#message-text').focus({preventScroll:true});
       if(view==='requests')at('#requests-content .request-controls input').focus({preventScroll:true});
     }
     else if(event.key==='ArrowDown'||event.key==='ArrowUp'){
-      select((selected+(event.key==='ArrowDown'?1:-1)+matches.length)%matches.length);
+      const index=matches.indexOf(selected)+(event.key==='ArrowDown'?1:-1);
+      const next=matches[(index+matches.length)%matches.length];
+      select(next);
+      next.option.scrollIntoView({block:'nearest'});
     }else return;
     event.preventDefault();
   };

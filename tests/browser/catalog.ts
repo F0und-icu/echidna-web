@@ -51,7 +51,9 @@ export async function catalogChecks(workspace:Page,folder?:string) {
     assert.equal(await picker.getByRole('button',{name:'Custom model ID…',exact:true}).count(),1);
     assert.equal(await picker.getByRole('button',{name:'Ultra',exact:true}).count(),0);
     const search=picker.getByRole('searchbox',{name:'Search models'});
+    const imageChoice=await picker.getByRole('button',{name:'catalog-image',exact:true}).elementHandle();
     await search.fill('advertised image');
+    assert.ok(await imageChoice.evaluate(row=>row.isConnected),'matching model cards survive a query change');
     assert.deepEqual(await picker.locator('.picker-models button').evaluateAll(rows=>rows.map(row=>row.getAttribute('aria-label'))),['catalog-image']);
     await search.press('ArrowDown');
     assert.ok(await picker.getByRole('button',{name:'catalog-image'}).evaluate(button=>document.activeElement===button));

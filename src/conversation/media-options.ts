@@ -18,8 +18,13 @@ export function mediaLabelsUpdate(options:HTMLElement,settings:MediaSettings|und
     const detail=role!=='image'?settings?.[role].model??'Off':
       !settings?.image_capabilities.generation?settings?.image_capabilities.editing?'Edit only':'Unavailable':
       settings.image_route==='codex'?'Built-in':settings.image_route==='text_model'?'Text model':settings.image.model!;
-    button.title=mediaLabels[role]+' · '+detail;button.dataset.active=String(role==='image'?!!settings&&settings.image_route!=='unavailable':!!settings?.[role].model);
-    if(role==='image')button.querySelector('.composer-option-detail')!.textContent=detail;
+    const active=String(role==='image'?!!settings&&settings.image_route!=='unavailable':!!settings?.[role].model);
+    if(button.dataset.active!==active)button.dataset.active=active;
+    const title=mediaLabels[role]+' · '+detail;
+    if(button.title!==title){
+      button.title=title;
+      if(role==='image')button.querySelector('.composer-option-detail')!.textContent=detail;
+    }
   }
 }
 
