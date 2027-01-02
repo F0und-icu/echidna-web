@@ -71,7 +71,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     stage:HTMLElement;timing:ReturnType<typeof turnClock>;render:ReturnType<typeof createConversationRenderer>;reading?:Promise<Message[]>;again:boolean}>();
   let sessionTab:'conversation'|'results'='conversation',selectedReport:string|null=null;
   let savingModel=false,updateComposer:((worker?:WorkerView)=>void)|undefined;
-  const sidebar=at('#mission-sessions'),drafts=new Map<string,string>();let treeExpanded=true;
+  const sidebar=at('#mission-sessions'),drafts=new Map<string,{text:string}>(),pendingSends=new Set<string>();let treeExpanded=true;
   const configurationEditors=new Map<string,ReturnType<typeof createSessionConfiguration>>();
   let activeConfiguration:{editor:ReturnType<typeof createSessionConfiguration>;worker:string;session:string}|undefined;
   const header=node('div','mission-header'),toolbar=node('div','mission-toolbar'),content=node('div','mission-content');
@@ -921,6 +921,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       leaveSessionDetail();
       detailKey=key;detail.replaceChildren();
       const head=node('header','mission-session-head'),heading=node('h3','sr-only',worker.name),status=node('span','mission-badge mission-session-status');
+      status.setAttribute('role','status');
       const history=node('div','mission-history-picker');
       head.append(heading,history,status);
       const quick=node('div','mission-session-quick');
@@ -949,8 +950,9 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         change:w.settings?.update,ready:w.ready,recovery:w.recovery,locked
       });
       if(worker.commander&&session===worker.session){
-        const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),note=node('p','mission-composer-note'),error=node('p','mission-form-error');
-        input.rows=1;input.placeholder='Message…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)??'';send.type='submit';
+        const composer=node('form','mission-chat-composer composer'),input=node('textarea'),send=node('button','mission-primary','Send'),error=node('p','mission-form-error');
+        error.setAttribute('role','alert');
+        input.rows=1;input.placeholder='Message…';input.setAttribute('aria-label','Message to main Session');input.value=drafts.get(draftKey)?.text??'';send.type='submit';
         send.title='Send (⌘ Enter / Ctrl Enter)';
         send.setAttribute('aria-keyshortcuts','Meta+Enter Control+Enter');
         input.onkeydown=event=>{
@@ -963,47 +965,64 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
         for(const role of ['text','vision'] as const){const choose=node('button','composer-option');choose.type='button';choose.dataset.role=role;choose.setAttribute('aria-label',role==='text'?'Text model':'Vision model');choose.setAttribute('aria-haspopup','dialog');choose.setAttribute('aria-expanded','false');choose.append(icon(role),node('span','composer-option-label'),node('span','composer-option-detail'));choose.onclick=()=>{void picker.open(choose,worker.id,role).catch(onError);};options.append(choose);}
         options.append(reasoningDisplayToggle(onError));
         mediaButtons(options,(button,role)=>{void picker.open(button,worker.id,role).catch(onError);});
-        row.append(input,capacity.element,send);composer.append(row,options,note,error);
-        let sending=false,current=worker;
-        const attachment=setupAttachment(composer,{key:()=>session,disabled:()=>sending,
+        row.append(input,capacity.element,send);composer.append(row,options,error);
+        let current=worker;
+        const sending=()=>pendingSends.has(draftKey);
+        const attachment=setupAttachment(composer,{key:()=>session,disabled:sending,
           audio:()=>!!current.settings?.media?.transcription.provider,changed:()=>updateSend(),error:onError});
         const recovery=setupRecovery(composer,text=>{
           reader.element.scrollTop=reader.element.scrollHeight;
-          return command({action:'worker.send',worker:worker.id,text});
+          return command({action:'worker.send',worker:worker.id,session,text});
         },onError);
         const updateSend=()=>{
-          const {settings}=current;
-          updateCapacity(current,sending||savingModel);
+          const {settings}=current,locked=sending()||savingModel;
+          updateCapacity(current,locked);
           const route=(settings?.queued?settings:settings?.applied??settings)?.vision.route;
-          const blocked=attachment.needsVision(current.recovery?undefined:route,sending||savingModel);
-          send.disabled=sending||savingModel||blocked||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
+          const blocked=attachment.needsVision(current.recovery?undefined:route,locked);
+          send.disabled=locked||blocked||!acceptsDraft(current.recovery,input.value)||(!!current.recovery&&!current.ready);
         };
         input.oninput=()=>{
-          drafts.set(draftKey,input.value);
+          drafts.set(draftKey,{text:input.value});
           // Only recovery mode restricts the text to specific commands.
           if(current.recovery)updateSend();
         };
         updateComposer=(next=current)=>{
           current=next;
           options.inert=savingModel;
-          recovery(current.recovery,current.ready&&!savingModel,reader.element,current.capacity);
+          send.ariaBusy=String(sending());
+          attachment.render();
+          recovery(current.recovery,current.ready&&!savingModel&&!sending(),reader.element,current.capacity);
           updateSend();
         };
-        composer.onsubmit=async event=>{event.preventDefault();if(send.disabled||!input.value.trim())return;sending=send.disabled=true;error.textContent='';const text=input.value;
+        composer.onsubmit=async event=>{
+          event.preventDefault();
+          if(send.disabled||!input.value.trim())return;
+          const text=input.value,submitted=drafts.get(draftKey);
+          if(document.activeElement===send)input.focus({preventScroll:true});
+          pendingSends.add(draftKey);updateComposer!();error.textContent='';
           try{
             const file=current.recovery?undefined:attachment.file(session!);
-            if(file){const form=new FormData();form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
-              await api('/api/missions/message?'+new URLSearchParams({worker:worker.id}),'POST',form);attachment.clear(session!);await refresh();}
-            else await command({action:'worker.send',worker:worker.id,text});
-            // Navigation can replace this form while the request is in flight.
-            if(drafts.get(draftKey)===text){
+            if(file){
+              const form=new FormData();form.set('session',session!);form.set('text',text);form.set(file.type.startsWith('audio/')?'audio':'image',file);
+              await api('/api/missions/message?'+new URLSearchParams({worker:worker.id}),'POST',form);
+              attachment.clear(session!);
+            }else await postCommand({action:'worker.send',worker:worker.id,session,text});
+            // A replacement form may already hold a new draft, even with identical text.
+            if(drafts.get(draftKey)===submitted){
               drafts.delete(draftKey);
               if(detailKey===key)at<HTMLTextAreaElement>('.mission-chat-composer textarea',detail).value='';
             }
           }catch(cause){
             if(detailKey===key)at('.mission-chat-composer .mission-form-error',detail).textContent=cause instanceof Error?cause.message:String(cause);
             else onError(cause);
-          }finally{sending=false;updateSend();}
+            return;
+          }finally{
+            pendingSends.delete(draftKey);
+            if(detailKey===key)updateComposer!();
+          }
+          // Start the visible Session's delta before the map read, without forcing layout after clearing the draft.
+          if(current.ready&&!document.hidden&&composer.isConnected&&!composer.closest('[hidden]'))void renderSessionDetail(current).catch(onError);
+          void refresh();
         };
         conversation.append(composer);
       }else {
@@ -1068,7 +1087,10 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const stored=session&&worker.sessionStates[session];
     const phase=workerStatus(worker);
     const caption=stored&&stored!=='active'?label(stored):!current?'Saved history':phase==='recovery'?'Recovery required':readable(phase);
-    if(status.textContent!==caption)status.textContent=caption;
+    const queued=current&&worker.commander?state!.inbox.filter(m=>m.worker===worker.id&&m.state==='queued').length:0;
+    const summary=queued?caption+' · '+queued+' queued':caption;
+    if(status.textContent!==summary)status.textContent=summary;
+    status.title=current&&worker.commander&&(queued||!worker.ready)?'New messages wait for the next input boundary':'';
     const tone=current&&worker.connected?phase:'history';
     if(status.dataset.state!==tone)status.dataset.state=tone;
     const history=detail.querySelector('.mission-history-picker')!;
@@ -1087,8 +1109,6 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
       renderSessionResults(results,state!,worker.id,session);
       if(selectedReport){const report=results.querySelector<HTMLElement>(`[data-report="${selectedReport}"]`);report?.scrollIntoView({block:'nearest'});selectedReport=null;}
     }
-    const note=detail.querySelector('.mission-composer-note');if(note){const queued=state!.inbox.filter(m=>m.worker===worker.id&&m.state==='queued').length;
-      note.textContent=queued?queued+' message(s) queued for the next input boundary':worker.ready?'':'Working · new messages wait for the next input boundary';}
     const options=detail.querySelector<HTMLElement>('.mission-model-controls');
     if(options)options.hidden=!worker.settings;
     if(options&&worker.settings){const settings=worker.settings;

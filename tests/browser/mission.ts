@@ -19,7 +19,9 @@ export async function missionChecks(page:Page,screenshots?:string) {
       await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
     }};
   }
-  const overviewSession=(await workspaceState(page)).session;
+  const workspace=await workspaceState(page);
+  assert.ok(workspace.demo,'Mission lifecycle checks require the offline demo');
+  const overviewSession=workspace.session;
   await page.getByRole('link',{name:'Command map',exact:true}).click();
   await page.getByRole('button',{name:'New mission',exact:true}).waitFor();
   assert.equal(await page.getByRole('button',{name:'Add worker',exact:true}).count(),0);
@@ -172,7 +174,20 @@ export async function missionChecks(page:Page,screenshots?:string) {
   await screenshot(page,screenshots,'mission-map.png');
   await page.getByRole('button',{name:'Experience',exact:true}).click();
   await page.getByText('Verify the actual artifact before accepting the report.',{exact:true}).waitFor();
-  const children=page.locator('.mission-tree-children .mission-tree-item');assert.equal(await children.count(),2);
+  const children=page.locator('.mission-tree-children .mission-tree-item');
+  assert.equal(await children.count(),0,'reviewed child Sessions leave the active tree');
+  // The live capacity and navigation checks below need the original two Sessions.
+  const completed:MissionSnapshot=await(await page.request.get('/api/missions')).json();
+  for(const worker of completed.workers.filter(w=>!w.commander)){
+    const id=worker.sessions.at(-1)!;
+    assert.equal(worker.sessionStates[id],'archived');
+    const restored=await page.request.post('/api/missions/session/lifecycle',{data:{worker:worker.id,id,action:'restore'}});
+    assert.ok(restored.ok(),await restored.text());
+    const reopened=await page.request.post('/api/missions/command',{data:{operation_id:crypto.randomUUID(),action:'worker.open',worker:worker.id,actor:'commander',new_session:false}});
+    assert.ok(reopened.ok(),await reopened.text());
+    assert.equal((await reopened.json()).session,id);
+  }
+  await children.nth(1).waitFor();assert.equal(await children.count(),2);
   await children.filter({hasText:'Research specialist'}).click();
   assert.equal(await page.getByLabel('Message to main Session',{exact:true}).count(),0,'child Sessions are readers; user instructions go through the main Session');
   const childCapacity=page.locator('.mission-capacity-footer .context-capacity');

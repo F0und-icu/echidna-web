@@ -613,17 +613,16 @@
 @media (min-width:761px) {
   .mission-chat-composer { --control-size:var(--compact-size); }
 }
-.mission-compose-input { display:flex; align-items:center; gap:var(--control-gap); }
-.mission-chat-composer textarea { min-height:32px; max-height:120px; flex:1; min-width:0; padding:5px 0; font:14px/1.5 var(--sans); color:var(--ink); }
+.mission-compose-input { display:flex; align-items:flex-end; gap:var(--control-gap); }
+.mission-compose-input .context-capacity { display:grid; align-items:center; min-height:var(--control-size); }
+.mission-chat-composer textarea { align-self:center; min-height:32px; max-height:120px; flex:1; min-width:0; padding:5px 0; font:14px/1.5 var(--sans); color:var(--ink); }
 @supports not (field-sizing: content) {
   .mission-chat-composer textarea:is(:focus,:not(:placeholder-shown)) { height:64px; }
 }
 @media (max-width:760px) { .mission-chat-composer textarea { font-size:16px; } }
 .mission-chat-composer .mission-model-controls { border-left:0; padding:var(--control-gap) 0 0; }
 .mission-chat-composer button[type=submit] { width:auto; padding:0 .92rem; flex:none; border-radius:var(--control-radius); font:600 .9rem var(--sans); }
-.mission-composer-note { font:10px/1.5 ui-monospace,monospace; color:var(--muted); margin:6px 0 0; }
 .mission-chat-composer .mission-form-error:empty { display:none; }
-.mission-composer-note:empty { display:none; }
 @container session-reader (max-width:340px) {
   .mission-session-tabs button { padding-inline:6px; }
   .mission-session-quick { gap:3px; }

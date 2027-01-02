@@ -13,7 +13,7 @@ export async function missionPerformanceChecks(page:Page) {
       definition:'/fixture/'+id+'/agent.toml',config:'/fixture/config.toml',session,sessions:[session],created:'2026-12-09T00:00:00Z',
       sessionStates:{[session]:'active'},connected:true,ready:true,recoveryRequired:false,activity:'Ready',activityTime:null,settings:snapshot.defaults};
   });
-  const fixture={...snapshot,workers,missions:[],items:[],attempts:[],reports:[],lessons:[],evaluations:[],inbox:[],events:[]};
+  const fixture:MissionSnapshot={...snapshot,workers,missions:[],items:[],attempts:[],reports:[],lessons:[],evaluations:[],inbox:[],events:[]};
   const messages=new Map(workers.map((worker,index)=>[worker.session!,Array.from({length:index<2?1200:2},(_,i):Message=>({
     role:i%2?'assistant':'user',text:`## ${worker.id} saved ${i}\n\nA **verified** paragraph with \`code\`.\n\n`
       +'A persistent research observation retains its source and limitations. '.repeat(12)+'\n\n- First\n- Second',time:null,state:null,
@@ -70,21 +70,22 @@ export async function missionPerformanceChecks(page:Page) {
   await page.route('**/api/missions/output?*',output);
   let acceptSend!:()=>void;
   const sending=new Promise<void>(resolve=>{acceptSend=resolve;});
-  const send=async(route:Route)=>{await sending;await route.fulfill({json:{}});};
+  let commands=0;
+  const send=async(route:Route)=>{commands++;await sending;await route.fulfill({json:{id:'queued-'+commands,state:'queued'}});};
   await page.route('**/api/missions/command',send);
   try {
     const [main,child]=workers;
     await page.goto('/missions/conversation?'+new URLSearchParams({worker:main.id,session:main.session!}));await fresh(main);
     const mainDraft=page.getByRole('textbox',{name:'Message to main Session',exact:true});await mainDraft.fill('Unsent main task');
     const sent=page.waitForRequest('**/api/missions/command');
-    const submittedButton=await page.locator('.mission-chat-composer .mission-primary').elementHandle();
+    const submit=page.locator('.mission-chat-composer .mission-primary');
     await mainDraft.press('Enter');
     await mainDraft.evaluate(el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,ctrlKey:true,bubbles:true})));
     assert.equal(await mainDraft.inputValue(),'Unsent main task\n');
-    assert.ok(await submittedButton!.isEnabled(),'newline and IME confirmation do not submit');
+    assert.ok(await submit.isEnabled(),'newline and IME confirmation do not submit');
     await mainDraft.press('Control+Enter');
     const command=(await sent).postDataJSON();
-    assert.equal(command.action,'worker.send');assert.equal(command.worker,main.id);
+    assert.equal(command.action,'worker.send');assert.equal(command.worker,main.id);assert.equal(command.session,main.session);
     assert.equal(command.text,'Unsent main task\n');
     await transcript.locator('.chat-entry').first().evaluate(row=>{(row as HTMLElement).dataset.retained='main';});
     await transcript.evaluate(el=>{el.scrollTop=0;});
@@ -95,9 +96,16 @@ export async function missionPerformanceChecks(page:Page) {
     await choose(main);
     assert.equal(await transcript.locator('.chat-entry').first().getAttribute('data-retained'),'main','A → B → A retains rendered Markdown');
     assert.equal(await mainDraft.inputValue(),command.text,'the pending text belongs to the main Session');
+    assert.ok(await submit.isDisabled(),'the pending send survives a round trip through a child Session');
+    assert.equal(await submit.getAttribute('aria-busy'),'true');
+    await mainDraft.press('Control+Enter');
     await mainDraft.fill('Unsent main task');
+    await mainDraft.fill(command.text);
     acceptSend();
-    await page.waitForFunction(button=>!(button as HTMLButtonElement).disabled,submittedButton!);
+    await page.locator('.mission-chat-composer [type=submit]:enabled').waitFor();
+    assert.equal(commands,1,'repeated shortcut while pending does not submit twice');
+    assert.equal(await mainDraft.inputValue(),command.text,'typing the same text creates a new draft');
+    await mainDraft.fill('Unsent main task');
     await choose(child);await choose(main);
     assert.equal(await mainDraft.inputValue(),'Unsent main task','a late send cannot clear a newer draft after navigation');
     assert.ok(await transcript.evaluate(el=>el.scrollTop<5),'returning retains the reader’s scroll position');
@@ -180,7 +188,6 @@ export async function missionPerformanceChecks(page:Page) {
     await compact.waitFor();
     await tree(main).locator('i[data-state=recovery]').waitFor();
     await page.locator('.mission-session-status[data-state=recovery]').waitFor();
-    const submit=page.locator('.mission-chat-composer .mission-primary');
     assert.ok(await submit.isDisabled());
     await mainDraft.fill('/context');assert.ok(await submit.isEnabled());
     const inspect=page.waitForRequest(request=>request.method()==='POST'&&request.url().includes('/api/missions/'));
@@ -200,6 +207,56 @@ export async function missionPerformanceChecks(page:Page) {
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
     await compact.waitFor({state:'hidden'});
     assert.ok(await submit.isEnabled());
+
+    const fileRoute='**/api/missions/message?*';
+    await page.route(fileRoute,route=>route.fulfill({status:409,json:{error:'Attachment rejected for this Session.'}}),{times:1});
+    await submit.click();
+    await page.locator('.mission-chat-composer [role=alert]').filter({hasText:'Attachment rejected'}).waitFor();
+    assert.equal(await mainDraft.inputValue(),'Keep my draft');
+    assert.ok(await page.locator('.mission-chat-composer .image-draft img').isVisible());
+    assert.ok(await submit.isEnabled());
+
+    // A stalled map must not delay acceptance of either kind of message.
+    for(const route of [fileRoute,'**/api/missions/command']) {
+      if(route===fileRoute)await page.route(route,r=>{
+        messages.get(main.session!)!.push({role:'assistant',text:'## Attachment received',time:null,state:null});
+        return r.fulfill({json:{ok:true}});
+      },{times:1});
+      let resume!:()=>void;
+      const pause=new Promise<void>(resolve=>{resume=resolve;});
+      await page.route('**/api/missions',async route=>{await pause;await board(route);},{times:1});
+      const refresh=page.waitForRequest('**/api/missions');
+      try {
+        const [ack]=await Promise.all([page.waitForResponse(route),submit.click()]);
+        assert.ok(ack.ok());await refresh;
+        await page.waitForFunction(()=>document.querySelector<HTMLTextAreaElement>('.mission-chat-composer textarea')!.value==='');
+        assert.ok(await submit.isEnabled());
+        assert.ok(await mainDraft.evaluate(el=>el===document.activeElement),'click sends and returns focus to the input');
+        assert.ok(await page.locator('.mission-chat-composer .image-draft').isHidden());
+        await mainDraft.fill('Next message');
+        await fresh(main);
+        assert.equal(await transcript.locator('.chat-entry.user').count(),0,'queue admission never invents a transcript entry');
+      } finally {resume();}
+      await (await refresh).response();
+      await fresh(main);
+    }
+    const beforeQueue=await submit.boundingBox();
+    await mainDraft.fill('First line\nSecond line\nThird line');
+    assert.deepEqual(await submit.boundingBox(),beforeQueue,'growing the draft keeps the send button anchored');
+    await mainDraft.fill('Next message');
+    main.ready=false;
+    fixture.inbox.push({id:'queued',worker:main.id,text:'Waiting for input',kind:'operator',state:'queued',created:main.created});
+    await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
+    await waitText(page.locator('.mission-session-status'),'1 queued');
+    assert.deepEqual(await submit.boundingBox(),beforeQueue,'queue updates never move the send button');
+    assert.equal(await mainDraft.inputValue(),'Next message');
+    assert.ok(await submit.isEnabled(),'the operator can queue a message while the commander is working');
+    await page.route('**/api/missions/command',route=>route.fulfill({status:409,json:{error:'The selected Session changed.'}}),{times:1});
+    await mainDraft.press('Control+Enter');
+    await page.locator('.mission-chat-composer [role=alert]').filter({hasText:'Session changed'}).waitFor();
+    assert.equal(await mainDraft.inputValue(),'Next message');
+    assert.ok(await submit.isEnabled());
+    main.ready=true;fixture.inbox=[];
     await choose(child);const deleting=hold(main.session!);await tree(main).click();await deleting;
     main.sessionStates[main.session!]='deleted';
     await page.evaluate(()=>document.dispatchEvent(new Event('workspace-page-change')));
