@@ -553,7 +553,7 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
 
   function renderHeader(mission:Mission|undefined) {
     const context=inspectedIdentity(mission);
-    const revision=JSON.stringify([mission?.id,mission?.limits,mission?.acceptance,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,workerStatus(w)]),windows.maximized,
+    const revision=JSON.stringify([mission?.id,mission?.pendingStart,mission?.limits,mission?.acceptance,state!.missions.map(m=>[m.id,m.title,m.goal,m.state]),view,context?.worker.id,context?.session,state!.workers.map(w=>[w.id,w.name,w.session,w.sessions,workerStatus(w)]),windows.maximized,
       ['map','reader','activity','overview'].map(id=>windows.isVisible(id))]);
     if(headerKey===revision)return;headerKey=revision;
     const query=new URLSearchParams();
@@ -582,7 +582,12 @@ export function setupMissions(root:HTMLElement,onError:(error:unknown)=>void) {
     const actions=node('div','mission-actions mission-header-actions');
     actions.append(missionChooser.button);
     const create=button('',newMission,'mission-primary');create.append(icon('plus'),node('span','','New mission'));actions.append(create);
-    if(mission&&mission.state!=='completed')actions.append(button(mission.state==='paused'?'Resume dispatch':'Pause dispatch',()=>command({action:'mission.'+(mission.state==='paused'?'resume':'pause'),mission:mission.id})));
+    if(mission?.pendingStart) {
+      const pending=mission.pendingStart;
+      title.append(node('p','',pending.error??(pending.requested?'Waiting for the current Session to settle.':'Awaiting mission start.')));
+      actions.append(button(pending.requested?'Hold start':'Start mission',()=>command({action:pending.requested?'mission.pause':'mission.resume',mission:mission.id})));
+      if(pending.error&&pending.selection)actions.append(button('Start with current settings',()=>command({action:'mission.resume',mission:mission.id,selection:null})));
+    } else if(mission&&mission.state!=='completed')actions.append(button(mission.state==='paused'?'Resume dispatch':'Pause dispatch',()=>command({action:'mission.'+(mission.state==='paused'?'resume':'pause'),mission:mission.id})));
     header.append(title,actions);
     missionChooser.update(state!.missions,mission?.id??null);
     toolbar.replaceChildren();const tabs=node('nav','mission-tabs');tabs.setAttribute('aria-label','Command workspace views');

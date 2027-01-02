@@ -426,3 +426,52 @@ test('native stop settles visibly; event waits and command errors retain their a
   await f.send(bad,400);await f.send(bad,409);
   const after=(await f.board()).revision;const timeout=await f.get('/api/missions/wait?after='+after+'&timeout=0');assert.deepEqual(timeout.events,[]);
 });
+
+test('a commander can register a user-requested mission from its running turn and settle its receipt before switching',options,async t=>{
+  let allowFinish,received;
+  const hold=new Promise(resolve=>{allowFinish=resolve;});
+  const operation_id=randomUUID(),create={operation_id,action:'mission.create',title:'Next sample',goal:'Read the next table.',acceptance:['Row count checked']};
+  const script=`const fs=require('node:fs'),cp=require('node:child_process'),path=require('node:path');
+    const ctx=JSON.parse(fs.readFileSync('command-context.json','utf8')),file=path.resolve('next-mission.json');
+    fs.writeFileSync(file,JSON.stringify(${JSON.stringify(create)}));
+    const cmd=()=>JSON.parse(cp.execFileSync(ctx.argv[0],[...ctx.argv.slice(1),'command','--file',file],{encoding:'utf8'}));
+    const first=cmd(),again=cmd();
+    if(first.id!==again.id||first.state!=='paused'||!first.pendingStart.requested)throw Error('Unexpected start acknowledgement');
+    console.log('Pending mission '+first.id);`;
+  const f=await fixture(t,async(wire,n)=>{
+    if(!wire.tools?.length)return demoEvents(wire,n);
+    const last=wire.input.findLast(row=>row.type==='function_call_output'||row.role==='user'&&row.content?.some(p=>p.text?.includes('Please register the next sample.')));
+    if(last?.type==='function_call_output'){
+      received=last.output;await hold;
+      return response(n,'The start request has been recorded.');
+    }
+    if(last?.content?.some(p=>p.text?.includes('Please register the next sample.')))
+      return [{type:'response.output_item.done',item:{type:'function_call',call_id:'create-next',name:'run_command',
+        arguments:JSON.stringify({argv:[process.execPath,'-e',script]})}},response(n,'')[1]];
+    return response(n,'Assignment received.');
+  });
+  const first=await f.mission();
+  await f.worker('reader');
+  const item=await f.item(first.id,'reader');
+  await f.send({action:'task.resolve',item:item.id,outcome:'blocked',reason:'Sample unavailable.',reopen_condition:'New sample arrives.'});
+  await f.send({action:'mission.finish',mission:first.id,report:'Closed pending a sample.',unmet_criteria:first.acceptance,verification:[]});
+  const before=await f.wait(s=>s.workers[0].ready),old=before.workers[0].session;
+  try {
+    await f.send({action:'worker.send',worker:'commander',text:'Please register the next sample.'});
+    await f.wait(()=>received!==undefined);
+    assert.match(received,/Pending mission /);
+    const pending=await f.board();
+    assert.equal(pending.workers[0].session,old);
+    assert.equal(pending.missions[1].pendingStart.requested,true);
+    assert.equal(pending.inbox.filter(m=>m.text.startsWith('Echidna mission assignment')).length,1);
+    await f.send({...create,operation_id:randomUUID()},409);
+  } finally {allowFinish();}
+  const after=await f.wait(s=>s.missions[1]?.state==='active'&&s.workers[0].ready&&s.inbox.at(-1).state==='sent');
+  assert.notEqual(after.workers[0].session,old);
+  assert.equal(after.workers[0].sessionScopes[after.workers[0].session].mission,after.missions[1].id);
+  assert.equal(after.missions[1].pendingStart,undefined);
+  assert.equal(after.inbox.filter(m=>m.text.startsWith('Echidna mission assignment')).length,2);
+  const previous=await f.get('/api/missions/inspect?worker=commander&session='+old);
+  assert.ok(previous.messages.some(m=>m.role==='tool'&&m.name==='run_command'));
+  assert.ok(previous.messages.some(m=>m.text==='The start request has been recorded.'));
+});

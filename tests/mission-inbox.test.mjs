@@ -896,3 +896,38 @@ test('commander may cancel its queued notifications but cannot cancel operator, 
   assert.deepEqual(f.deliveries,[{worker:'commander',text:'Retain the user instruction.'},{worker:'child',text:'Retain the child user instruction.'}]);
   assert.equal(f.control.store.events().filter(event=>event.kind==='message.cancelled').length,3);
 });
+
+test('a pending start can be held by the operator and remains paused across restart',async t=>{
+  const f=await fixture(t),runtime=f.control.connections.get('commander').runtime;
+  runtime.turnInProgress=true;
+  const create={action:'mission.create',title:'New table',goal:'Count rows',acceptance:['Count observed']};
+  await assert.rejects(f.command({...create,actor:'commander',selection:{model:'other'}}),/operator manages the main Session/);
+  const pending=await f.command({...create,actor:'commander'});
+  assert.equal(pending.pendingStart.requested,false);
+  await assert.rejects(f.command({action:'mission.resume',mission:pending.id,actor:'commander'}),/workbench/);
+  const toggle=action=>f.command({action,mission:pending.id});
+  await toggle('mission.resume');await toggle('mission.pause');
+  assert.equal(f.control.store.read().missions[0].pendingStart.requested,false);
+  await toggle('mission.resume');
+  assert.equal(f.control.store.read().missions[0].pendingStart.requested,true);
+  const reopened=await f.restart();
+  const data=reopened.store.read();
+  assert.equal(data.missions[0].id,pending.id);
+  assert.equal(data.missions[0].pendingStart.requested,false);
+  assert.equal(data.inbox.length,0);
+});
+
+test('losing the old connection holds the requested mission without sending an assignment',async t=>{
+  const f=await fixture(t),runtime=f.control.connections.get('commander').runtime;
+  runtime.turnInProgress=true;
+  const pending=await f.command({action:'mission.create',title:'Next sample',goal:'Read the new sample',acceptance:['Sample read']});
+  assert.equal(pending.pendingStart.requested,true);
+  runtime.active=false;
+  await f.control.pump();
+  await f.control.pump();
+  const data=f.control.store.read();
+  assert.match(data.missions[0].pendingStart.error,/Inspect the previous Session/);
+  assert.equal(data.missions[0].pendingStart.requested,false);
+  assert.equal(data.inbox.length,0);
+  assert.equal(f.control.store.events().filter(event=>event.kind==='mission.start_failed').length,1);
+});

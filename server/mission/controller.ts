@@ -43,7 +43,7 @@ import {checkTaskModel,currentModel,matchesChoice,selectModels,taskRequirements}
 // Thrown only inside the beforeInput callback. No task bytes have been sent.
 class AssignmentBlocked extends Conflict {}
 
-type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;
+type Connection={workbench:Workbench;runtime:Runtime;archive:Archive;observed?:string;operatorTurnSession?:string;
   claimWake?:{message:string;session:string;baselineAudits:string[];messageStart:number}};
 const now=()=>new Date().toISOString();
 const terminal=new Set<WorkState>(['accepted','failed','cancelled']);
@@ -120,8 +120,11 @@ export class MissionControl {
   constructor(private readonly workbench:Workbench,private readonly origin:string) {
     this.root=join(realpathSync(workbench.archive.directory),'command');
     this.store=new MissionStore(join(this.root,'missions.sqlite3'));
-    if(this.store.read().missions.some(m=>m.state==='active'))this.update('workspace.reopened','Resume the mission explicitly after inspecting saved Sessions.',{},data=>{
-      for(const mission of data.missions)if(mission.state==='active')mission.state='paused';
+    if(this.store.read().missions.some(m=>m.state==='active'||m.pendingStart?.requested))this.update('workspace.reopened','Resume the mission explicitly after inspecting saved Sessions.',{},data=>{
+      for(const mission of data.missions) {
+        if(mission.state==='active')mission.state='paused';
+        if(mission.pendingStart)mission.pendingStart.requested=false;
+      }
     });
     const saved=this.store.read();
     const interrupted=saved.attempts.filter(a=>live(a)&&(a.ended===null||
@@ -694,7 +697,7 @@ export class MissionControl {
       this.update('session.bound','Bound Session '+runtime.session,{worker:id},next=>{
         const selected=member(next.workers,id,'worker');selected.session=runtime.session;
         if(!selected.sessions.includes(runtime.session!))selected.sessions.push(runtime.session!);
-        const mission=next.missions.find(m=>m.state!=='completed');
+        const mission=next.missions.find(m=>m.state!=='completed'&&!m.pendingStart);
         if(mission)(selected.sessionScopes??={})[runtime.session!]??={mission:mission.id,isolation:runtime.commandMap?.isolation};
         const attempt=next.attempts.findLast(a=>a.worker===id&&a.state==='running');
         if(attempt)attempt.session=runtime.session;
@@ -735,7 +738,7 @@ export class MissionControl {
       }
     }
     this.workbench.events.changed();
-    if(runtime.ready)this.schedule();
+    if(runtime.ready||(!runtime.active&&worker.commander&&data.missions.some(m=>m.pendingStart?.requested)))this.schedule();
   }
   private schedule() {
     if(this.closing)return;
@@ -965,7 +968,7 @@ export class MissionControl {
       }
       if(worker.defaultsSyncSession!==undefined)continue;
       if(message.graph?member(data.missions,message.graph.mission,'mission').state!=='active':
-        data.missions.some(m=>m.state==='paused'&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&(i.worker===message.worker||i.eligibleWorkers?.includes(message.worker))))))continue;
+        data.missions.some(m=>m.state==='paused'&&!m.pendingStart&&(m.commander===message.worker||data.items.some(i=>i.mission===m.id&&(i.worker===message.worker||i.eligibleWorkers?.includes(message.worker))))))continue;
       if(!connection?.runtime.ready)continue;
       if(attempt&&(attempt.state!=='awaiting_report'||attempt.session!==connection.runtime.session||
         this.full(data,member(data.items,attempt.item,'task').mission)))continue;
@@ -1015,6 +1018,9 @@ export class MissionControl {
             }
           }
         });
+        // A direct operator turn after completion can hand off once. An assignment
+        // delivered for an active mission cannot start another one on its own.
+        connection.operatorTurnSession=worker.commander&&message.kind==='operator'&&!mission?connection.runtime.session??undefined:undefined;
         if(attempt)this.update('attempt.continued','Delivered follow-up work at the next input boundary',{worker:message.worker,item:attempt.item},next=>{
           clearMissingReport(next,attempt.id);
           Object.assign(member(next.attempts,attempt.id,'attempt'),{state:'running',ended:null});
@@ -1045,6 +1051,22 @@ export class MissionControl {
       }
     }
     data=this.store.read();
+    const waiting=data.missions.find(m=>m.pendingStart?.requested);
+    if(waiting) {
+      const worker=member(data.workers,waiting.commander,'worker'),runtime=this.connections.get(worker.id)?.runtime;
+      if(!runtime?.active||runtime.ready&&!runtime.turnInProgress&&!runtime.activeProcesses&&
+        !data.inbox.some(row=>row.worker===worker.id&&pendingMessage(row))) {
+        try {
+          if(!runtime?.active||needsRecovery(runtime))throw new Conflict('Inspect the previous Session before starting the mission.');
+          await this.startMission(waiting,worker,waiting.pendingStart!.selection);
+        } catch(error) {
+          this.update('mission.start_failed',errorMessage(error),{mission:waiting.id},next=>{
+            const pending=member(next.missions,waiting.id,'mission').pendingStart!;
+            pending.requested=false;pending.error=errorMessage(error);
+          });
+        }
+      }
+    }
     await this.archiveReviewedSessions(data);
     for(const item of data.items) {
       if(this.eligible(item,this.store.read()))await this.dispatch(item);
@@ -1248,6 +1270,30 @@ export class MissionControl {
       state:'queued',dispatched:false,blocker:null,created:now()};
   }
 
+  private async startMission(mission:Mission,commander:Worker,selection?:Record<string,unknown>) {
+    if(commander.session)await this.releaseWorker(commander);
+    if(selection)await this.configure(commander,selection,true);
+    const connection=await this.open(commander,commander.session!==null);
+    const {pendingStart,...definition}=mission;
+    const active={...definition,state:'active' as const};
+    this.update(pendingStart?'mission.started':'mission.created',mission.title,{mission:mission.id},data=>{
+      if(pendingStart) {
+        const saved=member(data.missions,mission.id,'mission');
+        saved.state='active';
+        delete saved.pendingStart;
+      } else data.missions.push(active);
+      const worker=member(data.workers,commander.id,'worker');
+      (worker.sessionScopes??={})[connection.runtime.session!]={mission:mission.id};
+      const assignment={mission:active,sourceProject:this.workbench.runtime.project,
+        children:data.workers.filter(w=>!w.commander).map(({id,purpose})=>({id,purpose})),
+        controlContext:join(commander.project,'command-context.json')};
+      data.inbox.push({id:randomUUID(),worker:commander.id,kind:'operator',state:'queued',created:now(),
+        text:'Echidna mission assignment\n'+JSON.stringify(assignment,null,2)});
+    });
+    this.schedule();
+    return active;
+  }
+
   private async perform(action:string,input:Record<string,unknown>,checkCaller?:()=>void):Promise<unknown> {
     if(input.native_session!==undefined) {
       const worker=this.worker(input.actor),runtime=this.connections.get(worker.id)?.runtime;
@@ -1362,6 +1408,7 @@ export class MissionControl {
         });return {id:message.id,state:'unknown',resolved:true};
       }
       case 'mission.create': {
+        if(input.actor!==undefined&&input.actor!=='commander')throw new Conflict('Only the commander or operator can create a mission.');
         const title=text(input.title,'a mission title'),goal=text(input.goal,'a mission goal'),acceptance=strings(input.acceptance,'mission criteria');
         const limits=optionalText(input.limits,'explicit user limits');
         if(!acceptance.length||new Set(acceptance).size!==acceptance.length)throw new BadRequest('Mission criteria must be nonempty and distinct.');
@@ -1370,22 +1417,40 @@ export class MissionControl {
         let commander=this.store.read().workers.find(w=>w.id==='commander');
         if(!commander)commander=await this.createWorker({id:'commander',name:'Mission commander',purpose:'Plan, delegate, observe, verify and retain sourced lessons.',rsi:boolean(input.rsi)},true);
         if(this.store.read().missions.some(m=>m.state!=='completed'))throw new Conflict('Complete the current mission before starting another with this commander.');
-        if(commander.session) {
-          if(this.pendingInput(commander.id,this.store.read()))throw new Conflict('Resolve the previous mission’s queued inputs before starting a new mission.');
-          await this.releaseWorker(commander);
+        const data=this.store.read();
+        if(commander.session&&data.inbox.some(row=>row.worker===commander.id&&pendingMessage(row)))
+          throw new Conflict('Resolve the previous mission’s queued inputs before starting a new mission.');
+        const mission:Mission={id:randomUUID(),title,goal,acceptance,...(limits?{limits}:{}),state:'paused',commander:commander.id,parallelism:Number(parallelism),created:now(),report:null,verification:[]};
+        const selection=input.selection==null?undefined:object(input.selection);
+        if(selection)this.manageWorker(commander,input.actor);
+        const connection=this.connections.get(commander.id);
+        if(connection?.runtime.active&&(!connection.runtime.ready||connection.runtime.turnInProgress||connection.runtime.activeProcesses)) {
+          // A user conversation can request its successor while the calling tool still owns this turn.
+          const requested=input.actor===undefined||
+            (connection.runtime.turnInProgress&&connection.operatorTurnSession===commander.session);
+          mission.pendingStart={requested,selection};
+          this.update('mission.queued',title,{mission:mission.id},next=>next.missions.push(mission));
+          return mission;
         }
-        if(input.selection)await this.configure(commander,object(input.selection),true);
-        const mission={id:randomUUID(),title,goal,acceptance,...(limits?{limits}:{}),state:'active' as const,commander:commander.id,parallelism:Number(parallelism),created:now(),report:null,verification:[]};
-        this.update('mission.created',title,{mission:mission.id},data=>data.missions.push(mission));
-        await this.open(commander,commander.session!==null);
-        this.addMessage(commander.id,'Echidna mission assignment\n'+JSON.stringify({mission,sourceProject:this.workbench.runtime.project,
-          children:this.store.read().workers.filter(w=>!w.commander).map(({id,purpose})=>({id,purpose})),
-          controlContext:join(commander.project,'command-context.json')},null,2),'operator');
-        return mission;
+        return this.startMission(mission,commander,selection);
       }
       case 'mission.pause':case 'mission.resume': {
         const mission=member(this.store.read().missions,input.mission,'mission');
         if(mission.state==='completed')throw new Conflict('This mission is complete.');
+        if(mission.pendingStart) {
+          if(input.actor!==undefined)throw new Conflict('Use the workbench to start or hold this pending mission.');
+          const worker=this.worker(mission.commander),runtime=this.connections.get(worker.id)?.runtime;
+          const selection=input.selection===null?undefined:input.selection===undefined?mission.pendingStart.selection:object(input.selection);
+          if(action==='mission.resume'&&!runtime?.turnInProgress&&!runtime?.activeProcesses&&
+            !this.store.read().inbox.some(row=>row.worker===worker.id&&pendingMessage(row))) {
+            await this.startMission(mission,worker,selection);
+            return {ok:true};
+          }
+          this.update(action,'Updated pending mission start',{mission:mission.id},data=>{
+            member(data.missions,mission.id,'mission').pendingStart={requested:action==='mission.resume',selection};
+          });
+          return {ok:true};
+        }
         if(action==='mission.resume') {
           if(!this.connections.get(mission.commander)?.runtime.active)await this.open(this.worker(mission.commander));
           // An unsent answer survives a pause and restart. Reopen only its original
@@ -1411,6 +1476,7 @@ export class MissionControl {
         const verification=await finishVerification(data,mission,items,input.verification,unmet);
         this.update(action,unmet.length?'Mission closed with unmet criteria':'Mission completed',{mission:mission.id},next=>{
           Object.assign(member(next.missions,mission.id,'mission'),{state:'completed',report,verification,reportSession:input.native_session,...(unmet.length?{unmet_criteria:unmet}:{})});
+          delete member(next.missions,mission.id,'mission').pendingStart;
           retirePlans(next,items.map(i=>i.id));
         });return input.native_session===undefined?{ok:true}:{ok:true,mission:mission.id,state:'completed',...(unmet.length?{unmet_criteria:unmet}:{})};
       }

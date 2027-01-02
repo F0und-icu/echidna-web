@@ -4,6 +4,7 @@ import type {InputRecovery,SessionStatus,Usage} from './workbench.js';
 
 export type WorkState = 'queued' | 'running' | 'awaiting_report' | 'review' | 'accepted' | 'failed' | 'cancelled' | 'unknown';
 export interface Mission {
+  pendingStart?:{requested:boolean;selection?:Record<string,unknown>;error?:string};
   limits?:string;
   id:string; title:string; goal:string; acceptance:string[]; state:'active' | 'paused' | 'completed';
   commander:string; parallelism:number; created:string; report:string | null; reportSession?:string; verification:{criterion:string;reports:string[]}[];

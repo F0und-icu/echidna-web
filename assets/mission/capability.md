@@ -238,6 +238,11 @@ Actions and fields (strings unless indicated):
   that checked a superseded input, cite a recheck that directly depends on
   that task and the replacement producer. Give the recheck the exact file
   path as a read-only input and cite the producer too.
+- `mission.create` requires the previous mission to be completed. In a running
+  commander turn it can return a mission ID with `state: "paused"` and
+  `pendingStart`. Finish the current turn after receiving that acknowledgement.
+  A requested start opens a fresh Session after the old input and background
+  work settle. A held start or a failed start is visible in the workbench.
 - `mission.pause` / `mission.resume`: mission. Pause holds queued inputs and new
   dispatch; running work continues. Resume reopens the commander without replay
   and does not retry unknown attempts. A restarted workspace begins paused.
